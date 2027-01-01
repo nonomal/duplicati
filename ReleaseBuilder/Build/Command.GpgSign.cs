@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -42,7 +42,8 @@ public static partial class Command
             if (File.Exists(tmpfile))
                 File.Delete(tmpfile);
 
-            var (gpgid, passphrase) = GetGpgIdAndPassphrase(rtcfg);
+            var (gpgid, passphrase) = rtcfg.GpgIdAndPassphrase;
+
             using (var zip = ZipFile.Open(tmpfile, ZipArchiveMode.Create))
             {
                 foreach (var file in files)
@@ -76,20 +77,6 @@ public static partial class Command
             }
 
             File.Move(tmpfile, signaturefile, true);
-        }
-
-        /// <summary>
-        /// Gets the GPG ID and passphrase from the keyfile
-        /// </summary>
-        /// <param name="rtcfg">The runtime configuration</param>
-        /// <returns>The GPG ID and passphrase</returns>
-        static (string GpgId, string GpgPassphrase) GetGpgIdAndPassphrase(RuntimeConfig rtcfg)
-        {
-            using var ms = new MemoryStream();
-            using var fs = File.OpenRead(rtcfg.Configuration.ConfigFiles.GpgKeyfile);
-            SharpAESCrypt.SharpAESCrypt.Decrypt(rtcfg.KeyfilePassword, fs, ms);
-            var parts = System.Text.Encoding.UTF8.GetString(ms.ToArray()).Split('\n', 2, StringSplitOptions.RemoveEmptyEntries);
-            return (parts[0], parts[1]);
         }
     }
 }

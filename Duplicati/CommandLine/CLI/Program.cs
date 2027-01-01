@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -44,15 +44,23 @@ namespace Duplicati.CommandLine
         {
             PreloadSettingsLoader.ConfigurePreloadSettings(ref args, PackageHelper.NamedExecutable.CommandLine);
 
+            // Check for controller server mode
+            if (ControllerProcessEntry.IsControllerServerMode(args))
+                return ControllerProcessEntry.Run(args);
+
             Library.UsageReporter.Reporter.Initialize();
             FROM_COMMANDLINE = true;
+            // Ctrl+C stops the operation cleanly instead of killing the process in the middle of it
+            var cancelKeyHandler = new CancelKeyHandler(Console.Error);
             try
             {
                 CrashlogHelper.OnUnobservedTaskException += LogUnobservedTaskExceptions;
-                return RunCommandLine(Console.Out, Console.Error, c => { }, args);
+                Console.CancelKeyPress += cancelKeyHandler.OnCancelKeyPress;
+                return RunCommandLine(Console.Out, Console.Error, cancelKeyHandler.Track, args, rejectUnsupportedOptions: true);
             }
             finally
             {
+                Console.CancelKeyPress -= cancelKeyHandler.OnCancelKeyPress;
                 Library.UsageReporter.Reporter.ShutDown();
                 CrashlogHelper.OnUnobservedTaskException -= LogUnobservedTaskExceptions;
             }
@@ -61,18 +69,18 @@ namespace Duplicati.CommandLine
         private static void LogUnobservedTaskExceptions(Exception ex) => Console.Error.WriteLine("UnobservedTaskException: {0}", ex);
 
 
-        private static Dictionary<string, Func<TextWriter, Action<Library.Main.Controller>, List<string>, Dictionary<string, string>, Library.Utility.IFilter, int>> CommandMap
+        private static Dictionary<string, Func<TextWriter, Action<Library.Main.Controller>, List<string>, Dictionary<string, string?>, Library.Utility.IFilter?, int>> CommandMap
         {
             get
             {
                 var knownCommands =
                     new Dictionary<string, Func<TextWriter, Action<Library.Main.Controller>, List<string>,
-                        Dictionary<string, string>, Library.Utility.IFilter, int>>(StringComparer.OrdinalIgnoreCase)
+                        Dictionary<string, string?>, Library.Utility.IFilter?, int>>(StringComparer.OrdinalIgnoreCase)
                     {
                         ["help"] = Commands.Help,
                         ["example"] = Commands.Examples,
                         ["examples"] = Commands.Examples,
-                        ["find"] = Commands.List,
+                        ["find"] = Commands.Find,
                         ["list"] = Commands.List,
                         ["list-filesets"] = Commands.ListFilesets,
                         ["list-folder-content"] = Commands.ListFolderContent,
@@ -91,15 +99,30 @@ namespace Duplicati.CommandLine
                         ["compact"] = Commands.Compact,
                         ["create-report"] = Commands.CreateBugReport,
                         ["compare"] = Commands.ListChanges,
+                        ["compare-source"] = Commands.CompareSource,
                         ["test"] = Commands.Test,
                         ["verify"] = Commands.Test,
+                        ["restore-test"] = Commands.RestoreTest,
+                        ["restoretest"] = Commands.RestoreTest,
+                        ["serve-disk-image"] = Commands.ServeDiskImage,
                         ["test-filters"] = Commands.TestFilters,
                         ["test-filter"] = Commands.TestFilters,
                         ["affected"] = Commands.Affected,
+                        ["list-restore-volumes"] = Commands.ListRestoreVolumes,
+                        ["unfreeze"] = Commands.Unfreeze,
                         ["vacuum"] = Commands.Vacuum,
+                        ["set-locks"] = Commands.SetLocks,
+                        ["setlocks"] = Commands.SetLocks,
+                        ["set-version-label"] = Commands.SetVersionLabel,
+                        ["setversionlabel"] = Commands.SetVersionLabel,
+                        ["list-failed-paths"] = Commands.ListFailedPaths,
+                        ["listfailedpaths"] = Commands.ListFailedPaths,
+                        ["read-lock-info"] = Commands.ReadLockInfo,
+                        ["readlockinfo"] = Commands.ReadLockInfo,
                         ["system-info"] = Commands.SystemInfo,
                         ["systeminfo"] = Commands.SystemInfo,
-                        ["send-mail"] = Commands.SendMail
+                        ["send-mail"] = Commands.SendMail,
+                        ["sync"] = Commands.Sync
                     };
 
                 return knownCommands;
@@ -148,13 +171,25 @@ namespace Duplicati.CommandLine
             }
         }
 
-        private static int ParseCommandLine(TextWriter outwriter, Action<Library.Main.Controller> setup, ref bool verboseErrors, string[] args)
+        private static int ParseCommandLine(TextWriter outwriter, Action<Library.Main.Controller> setup, ref bool verboseErrors, string[] args, bool rejectUnsupportedOptions)
         {
             List<string> cargs = new List<string>(args);
 
             var tmpparsed = Library.Utility.FilterCollector.ExtractOptions(cargs);
             var options = tmpparsed.Item1;
             var filter = tmpparsed.Item2;
+
+            // The options of this tool, such as --quiet-console, are handled here and not by the controller.
+            // When rejecting, only the typed options count; the ones read from a parameters file below keep the warning
+            var toolOptions = new HashSet<string>(SupportedOptions.SelectMany(x => (x.Aliases ?? []).Append(x.Name)), StringComparer.OrdinalIgnoreCase);
+            var typedOptions = rejectUnsupportedOptions ? new HashSet<string>(options.Keys, StringComparer.OrdinalIgnoreCase) : null;
+            var outerSetup = setup;
+            setup = c =>
+            {
+                c.OptionsHandledByCaller = toolOptions;
+                c.RejectUnsupportedOptions = typedOptions;
+                outerSetup(c);
+            };
 
             verboseErrors = Library.Utility.Utility.ParseBoolOption(options, "debug-output");
 
@@ -179,9 +214,8 @@ namespace Duplicati.CommandLine
             // try and parse all parameter file aliases
             foreach (string parameterOption in new[] { "parameters-file", "parameter-file", "parameterfile" })
             {
-                if (options.ContainsKey(parameterOption) && !string.IsNullOrEmpty(options[parameterOption]))
+                if (options.TryGetValue(parameterOption, out var filename) && !string.IsNullOrEmpty(filename))
                 {
-                    string filename = options[parameterOption];
                     options.Remove(parameterOption);
                     if (!ReadOptionsFromFile(outwriter, filename, ref filter, cargs, options))
                         return 100;
@@ -192,6 +226,19 @@ namespace Duplicati.CommandLine
             // Don't pass these options into the controller
             options.Remove(Library.AutoUpdater.DataFolderManager.SERVER_DATAFOLDER_OPTION);
             options.Remove(Library.AutoUpdater.DataFolderManager.PORTABLE_MODE_OPTION);
+
+            // Unload any modules that are not allowed
+            Library.DynamicLoader.BackendLoader.OnlyAllowBackends(options.GetValueOrDefault("allowed-backend-modules") ?? "");
+            Library.DynamicLoader.EncryptionLoader.OnlyAllowModules(options.GetValueOrDefault("allowed-encryption-modules") ?? "");
+            Library.DynamicLoader.CompressionLoader.OnlyAllowModules(options.GetValueOrDefault("allowed-compression-modules") ?? "");
+
+            // An AuthID is only sent to the built-in OAuth servers and the ones listed in the option
+            Library.Utility.OAuthServerAllowList.RestrictFromOptions(options);
+
+            // These options are only used by the command line tool
+            options.Remove("allowed-backend-modules");
+            options.Remove("allowed-encryption-modules");
+            options.Remove("allowed-compression-modules");
 
             if (!options.ContainsKey("passphrase"))
                 if (!string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("PASSPHRASE")))
@@ -205,8 +252,8 @@ namespace Duplicati.CommandLine
                 if (!string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("AUTH_USERNAME")))
                     options["auth-username"] = System.Environment.GetEnvironmentVariable("AUTH_USERNAME");
 
-            if (options.ContainsKey("tempdir") && !string.IsNullOrEmpty(options["tempdir"]))
-                Library.Utility.SystemContextSettings.DefaultTempPath = options["tempdir"];
+            if (options.TryGetValue("tempdir", out var tempdir) && !string.IsNullOrEmpty(tempdir))
+                Library.Utility.SystemContextSettings.DefaultTempPath = tempdir;
 
             var showDeletionErrors = verboseErrors;
             Duplicati.Library.Utility.TempFile.RemoveOldApplicationTempFiles((path, ex) =>
@@ -229,6 +276,13 @@ namespace Duplicati.CommandLine
                 outwriter.WriteLine("Input options: ");
                 foreach (var n in options)
                     outwriter.WriteLine("{0}: {1}", n.Key, n.Value);
+                outwriter.WriteLine();
+
+                // --include and --exclude are taken out of the options and into the filter, so they are listed here
+                outwriter.WriteLine("Input filters: ");
+                if (filter != null)
+                    foreach (var f in FilterExpression.Serialize(filter))
+                        outwriter.WriteLine("\t{0}", f);
                 outwriter.WriteLine();
             }
 
@@ -254,12 +308,22 @@ namespace Duplicati.CommandLine
             }
         }
 
-        public static int RunCommandLine(TextWriter outwriter, TextWriter errwriter, Action<Library.Main.Controller> setup, string[] args)
+        /// <summary>
+        /// Runs the command line
+        /// </summary>
+        /// <param name="outwriter">The output</param>
+        /// <param name="errwriter">The error output</param>
+        /// <param name="setup">Called with each controller before it runs</param>
+        /// <param name="args">The arguments</param>
+        /// <param name="rejectUnsupportedOptions">Whether a typed option that is not supported stops the command, instead of a warning.
+        /// Only for a person typing the command: the web UI runs it with the options of saved jobs.</param>
+        /// <returns>The exit code</returns>
+        public static int RunCommandLine(TextWriter outwriter, TextWriter errwriter, Action<Library.Main.Controller> setup, string[] args, bool rejectUnsupportedOptions = false)
         {
             bool verboseErrors = false;
             try
             {
-                return ParseCommandLine(outwriter, setup, ref verboseErrors, args);
+                return ParseCommandLine(outwriter, setup, ref verboseErrors, args, rejectUnsupportedOptions);
             }
             catch (Exception ex)
             {
@@ -304,24 +368,30 @@ namespace Duplicati.CommandLine
             new CommandLineArgument("auto-update", CommandLineArgument.ArgumentType.Boolean, Strings.Program.AutoUpdateOptionShort, Strings.Program.AutoUpdateOptionLong, "false"),
             new CommandLineArgument(DataFolderManager.PORTABLE_MODE_OPTION, CommandLineArgument.ArgumentType.Boolean, Strings.Program.PortableModeOptionShort, Strings.Program.PortableModeOptionLong, DataFolderManager.PORTABLE_MODE.ToString().ToLowerInvariant()),
             new CommandLineArgument(DataFolderManager.SERVER_DATAFOLDER_OPTION, CommandLineArgument.ArgumentType.Path, Strings.Program.DataFolderOptionShort, Strings.Program.DataFolderOptionLong, DataFolderManager.GetDataFolder(DataFolderManager.AccessMode.ProbeOnly)),
+            new CommandLineArgument("allowed-backend-modules", CommandLineArgument.ArgumentType.String, Strings.Program.AllowedBackendModulesShort, Strings.Program.AllowedBackendModulesLong),
+            new CommandLineArgument("allowed-encryption-modules", CommandLineArgument.ArgumentType.String, Strings.Program.AllowedEncryptionModulesShort, Strings.Program.AllowedEncryptionModulesLong),
+            new CommandLineArgument("allowed-compression-modules", CommandLineArgument.ArgumentType.String, Strings.Program.AllowedCompressionModulesShort, Strings.Program.AllowedCompressionModulesLong),
+            .. Library.Utility.OAuthServerAllowList.CommandLineArguments
         ];
 
-        private static bool ReadOptionsFromFile(TextWriter outwriter, string filename, ref Library.Utility.IFilter filter, List<string> cargs, Dictionary<string, string> options)
+        private static bool ReadOptionsFromFile(TextWriter outwriter, string filename, ref Library.Utility.IFilter? filter, List<string> cargs, Dictionary<string, string?> options)
         {
             try
             {
                 List<string> fargs = new List<string>(Library.Utility.Utility.ReadFileWithDefaultEncoding(Environment.ExpandEnvironmentVariables(filename)).Replace("\r\n", "\n").Replace("\r", "\n").Split(new String[] { "\n" }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()));
                 var newsource = new List<string>();
-                string newtarget = null;
-                string prependfilter = null;
-                string appendfilter = null;
-                string replacefilter = null;
+                string? newtarget = null;
+                string? prependfilter = null;
+                string? appendfilter = null;
+                string? replacefilter = null;
 
                 var tmpparsed = Library.Utility.FilterCollector.ExtractOptions(fargs, (key, value) =>
                 {
                     if (key.Equals("source", StringComparison.OrdinalIgnoreCase))
                     {
-                        newsource.Add(value);
+                        // A --source without a value names no path
+                        if (value != null)
+                            newsource.Add(value);
                         return false;
                     }
                     else if (key.Equals("target", StringComparison.OrdinalIgnoreCase))
@@ -353,7 +423,7 @@ namespace Duplicati.CommandLine
 
                 // If the user specifies parameters-file, all filters must be in the file.
                 // Allowing to specify some filters on the command line could result in wrong filter ordering
-                if (!filter.Empty && !newfilter.Empty)
+                if (filter != null && !filter.Empty && !newfilter.Empty)
                     throw new Duplicati.Library.Interface.UserInformationException(Strings.Program.FiltersCannotBeUsedWithFileError2, "FiltersCannotBeUsedOnCommandLineAndInParameterFile");
 
                 if (!newfilter.Empty)
@@ -368,18 +438,28 @@ namespace Duplicati.CommandLine
                 if (!string.IsNullOrWhiteSpace(replacefilter))
                     filter = Library.Utility.FilterExpression.Deserialize(replacefilter.Split(new string[] { System.IO.Path.PathSeparator.ToString() }, StringSplitOptions.RemoveEmptyEntries));
 
-                foreach (KeyValuePair<String, String> keyvalue in opt)
+                foreach (KeyValuePair<String, String?> keyvalue in opt)
                     options[keyvalue.Key] = keyvalue.Value;
+
+                var command = cargs.Count >= 1 ? cargs[0] : string.Empty;
+                var isBackup = command.Equals("backup", StringComparison.OrdinalIgnoreCase);
+                var isTestFilters = command.Equals("test-filters", StringComparison.OrdinalIgnoreCase)
+                                 || command.Equals("test-filter", StringComparison.OrdinalIgnoreCase);
 
                 if (!string.IsNullOrEmpty(newtarget))
                 {
-                    if (cargs.Count <= 1)
+                    // test-filters takes source paths as positional arguments and has no target, so a
+                    // --target from the parameters file must not become a bogus positional source (#4812).
+                    if (isTestFilters)
+                        Library.Logging.Log.WriteVerboseMessage(LOGTAG, "NotUsingTarget", Strings.Program.SkippingTargetArgumentOnTestFilters);
+                    else if (cargs.Count <= 1)
                         cargs.Add(newtarget);
                     else
                         cargs[1] = newtarget;
                 }
 
-                if (cargs.Count >= 1 && cargs[0].Equals("backup", StringComparison.OrdinalIgnoreCase))
+                // These commands take source paths as positional arguments.
+                if (isBackup || isTestFilters || command.Equals("compare-source", StringComparison.OrdinalIgnoreCase))
                     cargs.AddRange(newsource);
                 else if (newsource.Count > 0)
                     Library.Logging.Log.WriteVerboseMessage(LOGTAG, "NotUsingBackupSources", Strings.Program.SkippingSourceArgumentsOnNonBackupOperation);

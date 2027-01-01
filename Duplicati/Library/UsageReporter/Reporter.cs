@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -39,12 +39,12 @@ namespace Duplicati.Library.UsageReporter
         /// <summary>
         /// The primary input channel for new report messages
         /// </summary>
-        private static IWriteChannel<ReportItem> _eventChannel;
+        private static IWriteChannel<ReportItem>? _eventChannel;
 
         /// <summary>
         /// The task to await before shutdown
         /// </summary>
-        private static Task ShutdownTask;
+        private static Task? ShutdownTask;
 
         /// <summary>
         /// Reports an event, information by default
@@ -52,10 +52,10 @@ namespace Duplicati.Library.UsageReporter
         /// <param name="key">The event name</param>
         /// <param name="data">The event data</param>
         /// <param name="type">The event type</param>
-        public static void Report(string key, string data = null, ReportType type = ReportType.Information)
+        public static void Report(string key, string? data = null, ReportType type = ReportType.Information)
         {
             if (_eventChannel != null && type >= MaxReportLevel)
-                try { _eventChannel.WriteNoWait(new ReportItem(type, null, key, data)); }
+                try { QueueBestEffort(_eventChannel, new ReportItem(type, null, key, SensitiveDataFilter.RedactPaths(data))); }
                 catch { }
         }
 
@@ -68,7 +68,7 @@ namespace Duplicati.Library.UsageReporter
         public static void Report(string key, long count, ReportType type = ReportType.Information)
         {
             if (_eventChannel != null && type >= MaxReportLevel)
-                try { _eventChannel.WriteNoWait(new ReportItem(type, count, key, count.ToString())); }
+                try { QueueBestEffort(_eventChannel, new ReportItem(type, count, key, count.ToString())); }
                 catch { }
         }
 
@@ -80,8 +80,68 @@ namespace Duplicati.Library.UsageReporter
         public static void Report(Exception ex, ReportType type = ReportType.Warning)
         {
             if (_eventChannel != null && type >= MaxReportLevel)
-                try { _eventChannel.WriteNoWait(new ReportItem(type, null, "EXCEPTION", ex.ToString())); }
+                try { QueueBestEffort(_eventChannel, new ReportItem(type, null, "EXCEPTION", DescribeException(ex))); }
                 catch { }
+        }
+
+        /// <summary>
+        /// Queues a usage report without blocking the caller, even if the reader has not started.
+        /// </summary>
+        /// <typeparam name="T">The channel item type</typeparam>
+        /// <param name="channel">The report channel</param>
+        /// <param name="value">The report item or filename</param>
+        internal static void QueueBestEffort<T>(IWriteChannel<T> channel, T value)
+            => _ = ObserveWriteAsync(channel, value);
+
+        /// <summary>
+        /// Observes asynchronous failures as well as synchronous ones. CoCoL's WriteNoWait
+        /// discards the write task, so retiring a channel with pending writes can otherwise
+        /// raise an unobserved task exception on the finalizer thread.
+        /// </summary>
+        private static async Task ObserveWriteAsync<T>(IWriteChannel<T> channel, T value)
+        {
+            try
+            {
+                await channel.WriteAsync(value, CoCoL.Timeout.Infinite).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Usage reporting is best effort. Retired or overflowing queues may drop
+                // reports, but must not produce unrelated errors in the main operation.
+            }
+        }
+
+        /// <summary>
+        /// Describes an exception for the usage report: the exception type chain and stack frames only.
+        /// Messages are left out on purpose, since they can carry paths, names and other data from the
+        /// user's machine that the path filter cannot reliably remove.
+        /// The frames are built from the method metadata rather than read from the exception's own
+        /// stack trace text, which an exception can override, and without file information, so they
+        /// carry type and method names only and no file paths.
+        /// </summary>
+        /// <param name="ex">The exception</param>
+        /// <returns>The description</returns>
+        public static string DescribeException(Exception ex)
+        {
+            if (ex == null)
+                return string.Empty;
+
+            var sb = new System.Text.StringBuilder();
+            var current = ex;
+            var depth = 0;
+            while (current != null && depth < 10)
+            {
+                if (depth > 0)
+                    sb.AppendLine(" ---> ");
+                sb.AppendLine(current.GetType().FullName);
+                var frames = new System.Diagnostics.StackTrace(current, fNeedFileInfo: false).ToString();
+                if (!string.IsNullOrWhiteSpace(frames))
+                    sb.AppendLine(frames.TrimEnd());
+                current = current.InnerException;
+                depth++;
+            }
+
+            return sb.ToString();
         }
 
         /// <summary>
@@ -213,6 +273,10 @@ namespace Duplicati.Library.UsageReporter
         {
             get
             {
+                // Support the DO_NOT_TRACK=1 environment variable
+                if (Environment.GetEnvironmentVariable("DO_NOT_TRACK")?.Trim() == "1")
+                    return true;
+
                 var str = Environment.GetEnvironmentVariable(string.Format(DISABLED_ENVNAME_TEMPLATE, AutoUpdater.AutoUpdateSettings.AppName));
 #if DEBUG
                 // Default to not report crashes etc from debug builds

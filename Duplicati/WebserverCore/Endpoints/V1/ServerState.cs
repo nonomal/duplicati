@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -43,6 +43,19 @@ public class ServerState : IEndpointV1
         group.MapPost("/serverstate/resume",
             ([FromServices] IStatusService statusService, [FromServices] LiveControls liveControls) =>
                 ExecuteResume(liveControls)).RequireAuthorization();
+
+        group.MapPost("/serverstate/restart",
+            ([FromServices] IUpdateInstallService updateInstallService) => updateInstallService.BeginRestart()).RequireAuthorization();
+
+        group.MapGet("/serverstate/queue-completion-action",
+            async ([FromServices] IQueueCompletionActionService queueCompletionActionService, CancellationToken cancellationToken) =>
+                new QueueCompletionActionDto(
+                    queueCompletionActionService.PendingAction,
+                    await queueCompletionActionService.GetSupportedActionsAsync(cancellationToken).ConfigureAwait(false))).RequireAuthorization();
+
+        group.MapPost("/serverstate/queue-completion-action",
+            ([FromServices] IQueueCompletionActionService queueCompletionActionService, [FromBody] QueueCompletionActionInputDto input, CancellationToken cancellationToken) =>
+                queueCompletionActionService.SetPendingActionAsync(input.Action, cancellationToken)).RequireAuthorization();
     }
 
     private static ServerStatusDto Execute(long? lastEventId, bool longpoll, string? duration,

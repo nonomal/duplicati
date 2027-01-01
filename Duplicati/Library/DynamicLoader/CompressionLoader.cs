@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -49,11 +49,6 @@ namespace Duplicati.Library.DynamicLoader
             }
 
             /// <summary>
-            /// Returns the subfolders searched for compression modules
-            /// </summary>
-            protected override string[] Subfolders => ["compression"];
-
-            /// <summary>
             /// The built-in modules
             /// </summary>
             protected override IEnumerable<ICompression> BuiltInModules => CompressionModules.BuiltInCompressionModules;
@@ -66,7 +61,7 @@ namespace Duplicati.Library.DynamicLoader
             /// <param name="mode">The mode for compression/decompression</param>
             /// <param name="options">The options to pass to the instance constructor</param>
             /// <returns>The instanciated encryption module or null if the file extension is not supported</returns>
-            public ICompression GetModule(string fileExtension, Stream stream, ArchiveMode mode, Dictionary<string, string> options)
+            public ICompression? GetModule(string fileExtension, Stream stream, ArchiveMode mode, Dictionary<string, string?> options)
             {
                 if (string.IsNullOrEmpty(fileExtension))
                     throw new ArgumentNullException(nameof(fileExtension));
@@ -76,7 +71,7 @@ namespace Duplicati.Library.DynamicLoader
                 lock (m_lock)
                 {
                     if (m_interfaces.ContainsKey(fileExtension))
-                        return (ICompression)Activator.CreateInstance(m_interfaces[fileExtension].GetType(), stream, mode, options);
+                        return (ICompression?)Activator.CreateInstance(m_interfaces[fileExtension].GetType(), stream, mode, options);
                     else
                         return null;
                 }
@@ -87,7 +82,7 @@ namespace Duplicati.Library.DynamicLoader
             /// </summary>
             /// <param name="key">The key to find commands for</param>
             /// <returns>The supported commands or null if the key was not found</returns>
-            public IReadOnlyList<ICommandLineArgument> GetSupportedCommands(string key)
+            public IReadOnlyList<ICommandLineArgument>? GetSupportedCommands(string key)
             {
                 if (string.IsNullOrEmpty(key))
                     throw new ArgumentNullException(nameof(key));
@@ -96,7 +91,7 @@ namespace Duplicati.Library.DynamicLoader
 
                 lock (m_lock)
                 {
-                    ICompression b;
+                    ICompression? b;
                     if (m_interfaces.TryGetValue(key, out b) && b != null)
                         return GetSupportedCommandsCached(b).ToList();
                     else
@@ -123,11 +118,21 @@ namespace Duplicati.Library.DynamicLoader
         public static string[] Keys { get { return _compressionLoader.Keys; } }
 
         /// <summary>
+        /// Gets the key as reported by the compression module, for a key that may differ in casing
+        /// </summary>
+        /// <param name="key">The key to look up</param>
+        /// <returns>The key reported by the module, or the unmodified key if no module matches</returns>
+        public static string GetCanonicalKey(string key)
+        {
+            return _compressionLoader.GetCanonicalKey(key);
+        }
+
+        /// <summary>
         /// Gets the supported commands for a given compression module
         /// </summary>
         /// <param name="key">The compression module to find the commands for</param>
         /// <returns>The supported commands or null if the key is not supported</returns>
-        public static IReadOnlyList<ICommandLineArgument> GetSupportedCommands(string key)
+        public static IReadOnlyList<ICommandLineArgument>? GetSupportedCommands(string key)
         {
             return _compressionLoader.GetSupportedCommands(key);
         }
@@ -140,11 +145,33 @@ namespace Duplicati.Library.DynamicLoader
         /// <param name="mode">The mode for compression/decompression</param>
         /// <param name="options">The options to pass to the instance constructor</param>
         /// <returns>The instanciated compression module or null if the file extension is not supported</returns>
-        public static ICompression GetModule(string fileextension, Stream stream, ArchiveMode mode, Dictionary<string, string> options)
+        public static ICompression? GetModule(string fileextension, Stream stream, ArchiveMode mode, Dictionary<string, string?> options)
         {
             return _compressionLoader.GetModule(fileextension, stream, mode, options);
         }
+
+        /// <summary>
+        /// Instanciates a specific compression module for reading, given the file extension and options
+        /// </summary>
+        /// <param name="fileextension">The file extension to create the instance for</param>
+        /// <param name="stream">The stream of the file used to decompress contents</param>
+        /// <param name="options">The options to pass to the instance constructor</param>
+        /// <param name="archiveName">The name to use for the archive in log messages, or null if it is not known</param>
+        /// <returns>The instanciated compression module or null if the file extension is not supported</returns>
+        public static ICompression? GetReader(string fileextension, Stream stream, Dictionary<string, string?> options, string? archiveName)
+        {
+            if (!string.IsNullOrWhiteSpace(archiveName))
+                options = new Dictionary<string, string?>(options, options.Comparer) { [ICompression.ARCHIVE_NAME_OPTION] = archiveName };
+
+            return _compressionLoader.GetModule(fileextension, stream, ArchiveMode.Read, options);
+        }
         #endregion
 
+        /// <summary>
+        /// Removes all compression modules except the specified ones
+        /// </summary>
+        /// <param name="allowedModules">The module keys to keep, comma-separated</param>
+        public static void OnlyAllowModules(string allowedModules)
+            => _compressionLoader.RemoveAllModulesExcept(allowedModules);
     }
 }

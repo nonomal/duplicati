@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -28,6 +28,41 @@ namespace Duplicati.Library.AutoUpdater
     /// </summary>
     public static class PackageHelper
     {
+        /// <summary>
+        /// The environment variable a parent process sets on a child it starts,
+        /// so the child reports the top-level executable the user started
+        /// instead of its own entry assembly
+        /// </summary>
+        public const string ENTRY_ASSEMBLY_ENV_NAME = "DUPLICATI_ENTRY_ASSEMBLY";
+
+        /// <summary>
+        /// The lazily resolved entry assembly name of the top-level executable
+        /// </summary>
+        private static readonly Lazy<string> _entryAssemblyName = new Lazy<string>(ResolveEntryAssemblyName);
+
+        /// <summary>
+        /// The entry assembly name of the top-level executable the user started, such as
+        /// <c>Duplicati.CommandLine</c>, <c>Duplicati.GUI.TrayIcon</c>, <c>Duplicati.Server</c>,
+        /// <c>Duplicati.Service</c>, <c>Duplicati.WindowsService</c> or <c>Duplicati.Agent</c>.
+        /// A process started by another Duplicati process reports the executable of its parent,
+        /// passed via <see cref="ENTRY_ASSEMBLY_ENV_NAME"/>.
+        /// </summary>
+        public static string EntryAssemblyName => _entryAssemblyName.Value;
+
+        /// <summary>
+        /// Resolves the entry assembly name of the top-level executable
+        /// </summary>
+        /// <returns>The entry assembly name of the top-level executable</returns>
+        private static string ResolveEntryAssemblyName()
+        {
+            var inherited = Environment.GetEnvironmentVariable(ENTRY_ASSEMBLY_ENV_NAME);
+            if (!string.IsNullOrWhiteSpace(inherited))
+                return inherited.Trim();
+
+            var assemblyName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
+            return string.IsNullOrWhiteSpace(assemblyName) ? "Unknown" : assemblyName;
+        }
+
         /// <summary>
         /// The named executables that are installed via packages
         /// </summary>
@@ -101,6 +136,18 @@ namespace Duplicati.Library.AutoUpdater
             /// The database tool
             /// </summary>
             DatabaseTool,
+            /// <summary>
+            /// The configure tool
+            /// </summary>
+            ConfigureTool,
+            /// <summary>
+            /// The auto tune tool
+            /// </summary>
+            AutoTuneTool,
+            /// <summary>
+            /// The stand-alone update helper
+            /// </summary>
+            UpdateHelper
         }
 
         /// <summary>
@@ -116,7 +163,7 @@ namespace Duplicati.Library.AutoUpdater
                 NamedExecutable.CommandLine => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.exe" : "duplicati-cli",
                 NamedExecutable.AutoUpdater => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.AutoUpdater.exe" : "duplicati-autoupdater",
                 NamedExecutable.Server => OperatingSystem.IsWindows() ? "Duplicati.Server.exe" : "duplicati-server",
-                NamedExecutable.WindowsService => "Duplicati.WindowsServer.exe",
+                NamedExecutable.WindowsService => "Duplicati.WindowsService.exe",
                 NamedExecutable.BackendTool => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.BackendTool.exe" : "duplicati-backend-tool",
                 NamedExecutable.RecoveryTool => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.RecoveryTool.exe" : "duplicati-recovery-tool",
                 NamedExecutable.BackendTester => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.BackendTester.exe" : "duplicati-backend-tester",
@@ -127,8 +174,11 @@ namespace Duplicati.Library.AutoUpdater
                 NamedExecutable.Agent => OperatingSystem.IsWindows() ? "Duplicati.Agent.exe" : "duplicati-agent",
                 NamedExecutable.SecretTool => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.SecretTool.exe" : "duplicati-secret-tool",
                 NamedExecutable.SyncTool => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.SyncTool.exe" : "duplicati-sync-tool",
-                NamedExecutable.SourceTool => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.Sourcetool.exe" : "duplicati-source-tool",
+                NamedExecutable.SourceTool => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.SourceTool.exe" : "duplicati-source-tool",
                 NamedExecutable.DatabaseTool => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.DatabaseTool.exe" : "duplicati-database-tool",
+                NamedExecutable.ConfigureTool => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.ConfigureTool.exe" : "duplicati-configure",
+                NamedExecutable.AutoTuneTool => OperatingSystem.IsWindows() ? "Duplicati.CommandLine.AutoTuneTool.exe" : "duplicati-autotune-tool",
+                NamedExecutable.UpdateHelper => OperatingSystem.IsWindows() ? "Duplicati.UpdateHelper.exe" : "duplicati-update-helper",
                 _ => throw new ArgumentException($"Named executable not known: {exe}", nameof(exe))
             };
 

@@ -1,3 +1,12 @@
 {
-  "extends": "stylelint-config-standard-less"
+  "extends": "stylelint-config-standard",
+  "ignoreFiles": ["**/*.min.css"],
+  "overrides": [
+    {
+      "files": ["Duplicati/Server/webroot/ngax/styles/base.css"],
+      "rules": {
+        "no-descending-specificity": null
+      }
+    }
+  ]
 }

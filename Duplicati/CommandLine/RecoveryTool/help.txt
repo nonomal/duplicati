@@ -41,8 +41,9 @@ Usage:
 %RECOVERY_EXE% download <remoteurl> <localfolder> [options]
 
 Downloads all files matching the Duplicati filenames from <remoteurl> to <localfolder>, and decrypts them in the process.
+If an encrypted volume is damaged, the part that could be decrypted is kept, so the intact data in it can be restored.
 The remote url must be one supported by Duplicati.
-Use `%CLI_EXE% help backends` to see backends and options.
+Use `%CLI_EXE% help` to see the supported backends (listed as "Targets"), and `%CLI_EXE% help <backend>` to see the options for a backend.
 
 
 
@@ -61,7 +62,8 @@ Restore
 %RECOVERY_EXE% restore <localfolder> [version] [options]
 
 Restores all files to their respective destinations. Use --targetpath to choose another folder where the files are restored into.
-Use the filters, --exclude, to perform a partial restore.
+Use the filters, --include and --exclude, to perform a partial restore.
+Files get the modification time they had, and empty folders are restored. Permissions, other attributes and symbolic links are not restored.
 Version can be either a number, a filename or a date. If omitted the most recent backup is used.
 
 The restore process requires a fast lookup, which is optimal if all the hashes can be kept in memory.
@@ -81,18 +83,19 @@ List
 Lists contents of <localfolder> backups.
 Version can be either a number, a filename or a date. 
 If [version] is omitted a list of backup versions are shown, if [version] is supplied, files from that version are listed.
-Use the filters, --exclude, to show a subset of files.
+Use the filters, --include and --exclude, to show a subset of files.
 
 
 
 Recompress
 ----
-%RECOVERY_EXE% recompress <targetcompression> <remoteurl> <localfolder> --reupload --reencrypt [options]
+%RECOVERY_EXE% recompress <targetcompression> <remoteurl> <localfolder> --reupload --reencrypt --add-encryption [options]
 
 1) Downloads whole remote storage to <localfolder>.
 2) Recompress from existing compression type to <targetcompression>
-3) If --reencrypt is supplied, again reencrypts using same passphrase (needs to be decrypted for compression type change)
-4) If --reupload is supplied, files with old compression are deleted and recompressed files are uploaded back to remote storage (it is recommended to take at least temporary copy of remote storage before enabling this switch)
+3) If --reencrypt is supplied, again reencrypts using same passphrase. If the --new-passphrase option is present, encryption happens using the new passphrase instead (needs to be decrypted for compression type change). Files that were not encrypted are left unencrypted by --reencrypt.
+   If --add-encryption is supplied, files that were not encrypted are encrypted with the module from --encryption-module (default: aes), using --new-passphrase if present, otherwise --passphrase. Already encrypted files are handled as described above.
+4) If --reupload is supplied, each recompressed file is uploaded back to remote storage, and then the original file is deleted, unless the upload replaced it because the name did not change (it is recommended to take at least temporary copy of remote storage before enabling this switch)
 
 If --reupload is supplied it is advisable to specify --reencrypt for perfect security.
 

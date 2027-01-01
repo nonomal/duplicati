@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -38,4 +38,17 @@ public sealed record ListFolderContentRequestDto : PaginatedRequest
     /// The time to list the folder contents for
     /// </summary>
     public required string? Time { get; init; }
+
+    /// <summary>
+    /// If true, return extended information
+    /// </summary>
+    public bool? ReturnExtended { get; init; }
+
+    /// <summary>
+    /// If true and no path is given, the root list is split into pages by <see cref="PaginatedRequest.PageSize"/>
+    /// and <see cref="PaginatedRequest.Page"/> as well. Without it, all the roots come on one page, as before.
+    /// Servers that support this report the API extension "v2:backup:list-folder-root-paging"
+    /// </summary>
+    public bool? PageRoots { get; init; }
+
 }

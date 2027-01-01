@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,8 +20,9 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System;
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 using System.Collections.Generic;
+using Duplicati.Library.Utility;
 
 namespace Duplicati.Library.UsageReporter
 {
@@ -31,19 +32,19 @@ namespace Duplicati.Library.UsageReporter
     /// </summary>
     internal class ReportSet
     {
-        private static string Cached_UserID;
-        private static string Cached_OSType;
-        private static string Cached_OSVersion;
-        private static string Cached_CLRVersion;
-        private static string Cached_AppName;
-        private static string Cached_AppVersion;
-        private static string Cached_Assembly;
-        private static string Cached_PackageTypeId;
+        private static string? Cached_UserID;
+        private static string? Cached_OSType;
+        private static string? Cached_OSVersion;
+        private static string? Cached_CLRVersion;
+        private static string? Cached_AppName;
+        private static string? Cached_AppVersion;
+        private static string? Cached_Assembly;
+        private static string? Cached_PackageTypeId;
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static void DoInitUID()
         {
-            Cached_UserID = Library.AutoUpdater.DataFolderManager.InstallID;
+            Cached_UserID = Library.AutoUpdater.DataFolderManager.GetInstallID();
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -83,7 +84,7 @@ namespace Duplicati.Library.UsageReporter
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static void DoInitAssembly()
         {
-            Cached_Assembly = System.Reflection.Assembly.GetEntryAssembly().GetName().Name;
+            Cached_Assembly = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
         }
 
 
@@ -111,25 +112,25 @@ namespace Duplicati.Library.UsageReporter
         }
 
 
-        [JsonProperty("uid")]
-        public string ReporterID { get; set; }
-        [JsonProperty("ostype")]
-        public string OSType { get; set; }
-        [JsonProperty("osversion")]
-        public string OSVersion { get; set; }
-        [JsonProperty("clrversion")]
-        public string CLRVersion { get; set; }
-        [JsonProperty("pkgid")]
-        public string PackageTypeId { get; set; }
-        [JsonProperty("appname")]
-        public string AppName { get; set; }
-        [JsonProperty("appversion")]
-        public string AppVersion { get; set; }
-        [JsonProperty("setid")]
+        [JsonPropertyName("uid")]
+        public string? ReporterID { get; set; }
+        [JsonPropertyName("ostype")]
+        public string? OSType { get; set; }
+        [JsonPropertyName("osversion")]
+        public string? OSVersion { get; set; }
+        [JsonPropertyName("clrversion")]
+        public string? CLRVersion { get; set; }
+        [JsonPropertyName("pkgid")]
+        public string? PackageTypeId { get; set; }
+        [JsonPropertyName("appname")]
+        public string? AppName { get; set; }
+        [JsonPropertyName("appversion")]
+        public string? AppVersion { get; set; }
+        [JsonPropertyName("setid")]
         public string SetID { get; set; }
-        [JsonProperty("assembly")]
-        public string Assembly { get; set; }
-        [JsonProperty("items")]
+        [JsonPropertyName("assembly")]
+        public string? Assembly { get; set; }
+        [JsonPropertyName("items")]
         public List<ReportItem> Items { get; set; }
 
         public ReportSet()

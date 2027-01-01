@@ -1,26 +1,49 @@
 name: Tests
+permissions:
+  contents: read
+  issues: none
+  pull-requests: none
 
-on: [pull_request, workflow_dispatch]
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Nightly, for the macOS build that pull requests skip
+    - cron: "30 1 * * *"
+
+concurrency:
+  # A newer push to the same pull request replaces the older run, so superseded commits do not hold
+  # scarce runners (macOS in particular). Manual runs get their own group and are never cancelled.
+  # The prefix is literal because tests.yml shares the workflow name "Tests".
+  group: build-packages-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build_packages:
     name: Build packages
     runs-on: ${{ matrix.os }}
+    # Successful runs take up to ~90 minutes; fail a stalled build instead of holding the runner for 6 hours
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # Both systems build the same targets, so pull requests only build on Windows, which is twice
+        # as fast and leaves the few macOS runners to the tests. The nightly run builds on macOS,
+        # and a manual run builds on both.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || github.event_name == 'schedule' && '["macos-latest"]' || '["macos-latest", "windows-latest"]') }}
         # Super slow on ubuntu-latest
         # os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 8.x
+          dotnet-version: 10.x
 
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Create dummy changelog file
         working-directory: ./ReleaseBuilder
@@ -37,6 +60,6 @@ jobs:
   # selenium:
   #   runs-on: ubuntu-latest
   #   steps:
-  #     - uses: actions/checkout@v4
+  #     - uses: actions/checkout@v7
   #     - name: Selenium
   #       run: pipeline/selenium/test.sh

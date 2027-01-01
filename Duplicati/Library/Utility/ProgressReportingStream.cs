@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -60,6 +60,36 @@ namespace Duplicati.Library.Utility
             ReportProgress();
             await BaseStream.WriteAsync(buffer, offset, count, cancellationToken);
             m_streamOffset += count;
+            ReportProgress();
+        }
+
+        // A reader can read the stream and then rewind it, such as the AWS SDK that hashes the
+        // content before it sends it. The progress then follows the position, so it never
+        // passes the length of the stream.
+        public override long Position
+        {
+            get => base.Position;
+            set
+            {
+                var previous = base.Position;
+                base.Position = value;
+                MoveProgress(value - previous);
+            }
+        }
+
+        public override long Seek(long offset, System.IO.SeekOrigin origin)
+        {
+            var previous = base.Position;
+            var position = base.Seek(offset, origin);
+            MoveProgress(position - previous);
+            return position;
+        }
+
+        private void MoveProgress(long delta)
+        {
+            if (delta == 0)
+                return;
+            m_streamOffset = Math.Max(0, m_streamOffset + delta);
             ReportProgress();
         }
 

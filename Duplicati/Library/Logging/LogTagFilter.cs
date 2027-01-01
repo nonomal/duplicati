@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -47,7 +47,7 @@ namespace Duplicati.Library.Logging
         /// <summary>
         /// Initializes a new instance of the <see cref="T:Duplicati.Library.Logging.LogTagFilter"/> class.
         /// </summary>
-        public LogTagFilter(LogMessageType logLevel, string[] excludeTags, string[] includeTags)
+        public LogTagFilter(LogMessageType logLevel, string[]? excludeTags, string[]? includeTags)
         {
             m_logLevel = logLevel;
             m_excludeTags = excludeTags ?? new string[0];

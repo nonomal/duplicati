@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -40,6 +40,7 @@ public class AlternateFTPBackend : FTP
     protected override string CONFIG_KEY_FTP_ENCRYPTION_MODE => "aftp-encryption-mode";
     protected override string CONFIG_KEY_FTP_DATA_CONNECTION_TYPE => "aftp-data-connection-type";
     protected override string CONFIG_KEY_FTP_SSL_PROTOCOLS => "aftp-ssl-protocols";
+    protected override string CONFIG_KEY_FTP_TLS_IMPLEMENTATION => "aftp-tls-implementation";
     protected override string CONFIG_KEY_FTP_UPLOAD_DELAY => "aftp-upload-delay";
     protected override string CONFIG_KEY_FTP_LOGTOCONSOLE => "aftp-log-to-console";
     protected override string CONFIG_KEY_FTP_LOGPRIVATEINFOTOCONSOLE => "aftp-log-privateinfo-to-console";

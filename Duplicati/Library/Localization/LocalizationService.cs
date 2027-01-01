@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -22,6 +22,8 @@
 using System;
 using System.Linq;
 using System.Globalization;
+using System.Diagnostics.CodeAnalysis;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using Duplicati.Library.Logging;
@@ -34,9 +36,9 @@ namespace Duplicati.Library.Localization
     public static class LocalizationService
     {
         /// <summary>
-        /// The cache of services
+        /// The cache of services, which is used by several threads at the same time
         /// </summary>
-        private static readonly Dictionary<CultureInfo, ILocalizationService> Services = new Dictionary<CultureInfo, ILocalizationService>();
+        private static readonly ConcurrentDictionary<CultureInfo, ILocalizationService> Services = new ConcurrentDictionary<CultureInfo, ILocalizationService>();
 
         /// <summary>
         /// Regular expression to match a locale
@@ -48,12 +50,42 @@ namespace Duplicati.Library.Localization
         /// </summary>
         /// <returns>The context that must be disposed.</returns>
         /// <param name="ci">The locale to use.</param>
-        public static IDisposable TemporaryContext(CultureInfo ci)
+        public static IDisposable? TemporaryContext(CultureInfo? ci)
         {
             if (ci == null)
                 return null;
 
             return new LocalizationContext(ci);
+        }
+
+        /// <summary>
+        /// The placeholder that a translated string uses for the name of the application
+        /// </summary>
+        public const string AppNamePlaceholder = "{AppName}";
+
+        /// <summary>
+        /// The name of the application, which replaces <see cref="AppNamePlaceholder"/> in translated strings.
+        /// The executables set it when they start, so builds with another name show that name.
+        /// </summary>
+        public static string AppName { get; set; } = "Duplicati";
+
+        /// <summary>
+        /// Replaces the application name placeholder in a string
+        /// </summary>
+        /// <param name="message">The string with the placeholder</param>
+        /// <param name="forFormat"><c>true</c> if the string is used as a format string afterwards, so braces in the name are escaped</param>
+        /// <returns>The string with the application name</returns>
+        [return: NotNullIfNotNull(nameof(message))]
+        internal static string? ApplyAppName(string? message, bool forFormat)
+        {
+            if (message == null || !message.Contains(AppNamePlaceholder, StringComparison.Ordinal))
+                return message;
+
+            var name = AppName ?? string.Empty;
+            if (forFormat)
+                name = name.Replace("{", "{{").Replace("}", "}}");
+
+            return message.Replace(AppNamePlaceholder, name, StringComparison.Ordinal);
         }
 
         /// <summary>
@@ -72,7 +104,7 @@ namespace Duplicati.Library.Localization
         /// <returns>The parsed culture.</returns>
         /// <param name="culture">The culture string.</param>
         /// <param name="returninvariant">Set to <c>true</c> to return the invariant culture if the string is not valid, otherwise null is returned.</param>
-        public static CultureInfo ParseCulture(string culture, bool returninvariant = false)
+        public static CultureInfo? ParseCulture(string culture, bool returninvariant = false)
         {
             var ci = returninvariant ? CultureInfo.InvariantCulture : null;
             culture = culture.Replace("_", "-");
@@ -125,11 +157,7 @@ namespace Duplicati.Library.Localization
             if (ci.Equals(CultureInfo.InvariantCulture))
                 return InvariantService;
 
-            ILocalizationService service;
-            if (!Services.TryGetValue(ci, out service))
-                service = Services[ci] = new MoLocalizationService(ci);
-
-            return service;
+            return Services.GetOrAdd(ci, static c => new MoLocalizationService(c));
         }
 
         /// <summary>

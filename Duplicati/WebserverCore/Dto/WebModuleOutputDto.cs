@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -25,4 +25,4 @@ namespace Duplicati.WebserverCore.Dto;
 /// </summary>
 /// <param name="Status">The status</param>
 /// <param name="Result">The result</param>
-public record WebModuleOutputDto(string Status, IDictionary<string, string> Result);
+public record WebModuleOutputDto(string Status, IDictionary<string, string?> Result);

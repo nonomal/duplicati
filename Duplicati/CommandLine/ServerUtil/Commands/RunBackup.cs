@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,39 +20,61 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System.CommandLine;
-using System.CommandLine.NamingConventionBinder;
+using Duplicati.Library.Interface;
 
 namespace Duplicati.CommandLine.ServerUtil.Commands;
 
 public static class RunBackup
 {
-    public static Command Create() =>
-        new Command("run", "Runs a backup")
+    public static Command Create()
+    {
+        var backupArgument = new Argument<string>("backup")
         {
-            new Argument<string>("backup", "The backup to run, either ID or exact name (case-insensitive)") {
-                Arity = ArgumentArity.ExactlyOne
-            },
-            new Option<bool>("--wait", "Wait for the backup to finish before returning") {
-                IsRequired = false
-            },
-            new Option<bool>("--skip-queue", "Insert the backup as the first task in the queue, instead of putting it at the end") {
-                IsRequired = false
-            },
-            new Option<int>("--poll-interval", description: "The interval in seconds to poll for backup status", getDefaultValue: () => 5) {
-                IsRequired = false
-            },
-            new Option<bool>("--quiet", "Do not print progress messages") {
-                IsRequired = false
-            }
-        }
-        .WithHandler(CommandHandler.Create<Settings, OutputInterceptor, string, bool, bool, int, bool>(async (settings, output, backup, wait, skipqueue, pollinterval, quiet) =>
+            Description = "The backup to run, either ID or exact name (case-insensitive)",
+            Arity = ArgumentArity.ExactlyOne
+        };
+        var waitOption = new Option<bool>("--wait")
         {
+            Description = "Wait for the backup to finish before returning"
+        };
+        var skipQueueOption = new Option<bool>("--skip-queue")
+        {
+            Description = "Insert the backup as the first task in the queue, instead of putting it at the end"
+        };
+        var pollIntervalOption = new Option<int>("--poll-interval")
+        {
+            Description = "The interval in seconds to poll for backup status",
+            DefaultValueFactory = _ => 5
+        };
+        var quietOption = new Option<bool>("--quiet")
+        {
+            Description = "Do not print progress messages"
+        };
+
+        var cmd = new Command("run", "Runs a backup")
+        {
+            backupArgument,
+            waitOption,
+            skipQueueOption,
+            pollIntervalOption,
+            quietOption
+        };
+        cmd.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var settings = SettingsBinder.GetSettings(parseResult);
+            var output = OutputInterceptorBinder.GetConsoleInterceptor(parseResult);
+            var backup = parseResult.GetValue(backupArgument)!;
+            var wait = parseResult.GetValue(waitOption);
+            var skipqueue = parseResult.GetValue(skipQueueOption);
+            var pollinterval = parseResult.GetValue(pollIntervalOption);
+            var quiet = parseResult.GetValue(quietOption);
+
             if (pollinterval < 1)
                 throw new UserReportedException("Poll interval must be at least 1 second");
 
-            var connection = await settings.GetConnection(output);
+            var connection = await settings.GetConnectionAsync(output);
 
-            var matchingBackup = (await connection.ListBackups())
+            var matchingBackup = (await connection.ListBackupsAsync())
                 .FirstOrDefault(b => string.Equals(b.Name, backup, StringComparison.OrdinalIgnoreCase) || string.Equals(b.ID, backup));
 
             if (matchingBackup == null)
@@ -61,24 +83,62 @@ public static class RunBackup
             if (!quiet)
                 output.AppendConsoleMessage($"Running backup {matchingBackup.Name} (ID: {matchingBackup.ID})");
 
-            await connection.RunBackup(matchingBackup.ID, skipqueue);
+            var taskId = await connection.RunBackupAsync(matchingBackup.ID, skipqueue);
 
             if (wait)
             {
                 if (!quiet)
                     output.AppendConsoleMessage("Waiting for backup to finish...");
 
-                await WaitForBackupWithRetries(connection, settings, matchingBackup.ID, pollinterval, output, msg =>
+                connection = await WaitForBackupWithRetriesAsync(connection, settings, matchingBackup.ID, pollinterval, output, msg =>
                 {
                     if (!quiet)
                         output.AppendConsoleMessage($"[{DateTime.Now}]: {msg}");
                 });
 
+                // The log is in the local database, so a backup that fails before it has one
+                // writes no log. The task of this run is asked first, as it has the error.
+                var task = taskId == null ? null : await connection.GetTaskStateAsync(taskId.Value);
+                if (task?.Status == "Failed")
+                {
+                    if (!quiet)
+                        output.AppendConsoleMessage($"Backup failed: {task.ErrorMessage}");
+
+                    output.ExitCode = 4;
+                    output.SetResult(false);
+                    return;
+                }
+
+                var response = await connection.GetBackupStatusAsync(matchingBackup.ID);
                 if (!quiet)
-                    output.AppendConsoleMessage("Backup finished");
+                    output.AppendConsoleMessage("Backup status: " + response);
+
+                // Map the parsed backup result to a process exit code so that callers
+                // (scripts, CI) can detect a backup that finished with warnings/errors.
+                // Codes mirror the main Duplicati CLI: warnings = 2, errors = 3, fatal = 4.
+                // Without a result in the log, only the server can tell that the backup went well.
+                var parsedResult = Enum.TryParse<ParsedResultType>(response, ignoreCase: true, out var pr)
+                    ? pr
+                    : ParsedResultType.Unknown;
+
+                output.ExitCode = parsedResult switch
+                {
+                    ParsedResultType.Warning => 2,
+                    ParsedResultType.Error => 3,
+                    ParsedResultType.Fatal => 4,
+                    ParsedResultType.Success => 0,
+                    _ => task is { Status: "Completed", ErrorMessage: null } ? 0 : 1
+                };
+                output.SetResult(output.ExitCode == 0);
             }
-            output.SetResult(true);
-        }));
+            else
+            {
+                // Without --wait the backup is only queued; its outcome is unknown here.
+                output.SetResult(true);
+            }
+        });
+        return cmd;
+    }
 
     /// <summary>
     /// Waits for a backup to finish with retries
@@ -89,26 +149,24 @@ public static class RunBackup
     /// <param name="pollInterval">The interval in seconds to poll for backup status</param>
     /// <param name="output">The output interceptor to use</param>
     /// <param name="onPoll">The action to perform on each poll</param>
-    /// <returns>A task that represents the asynchronous operation</returns>
-    private static async Task WaitForBackupWithRetries(Connection connection, Settings settings, string backupId, int pollInterval, OutputInterceptor output, Action<string> onPoll)
+    /// <returns>The connection to use after the wait, which is a new one if the server had to be connected again</returns>
+    private static async Task<Connection> WaitForBackupWithRetriesAsync(Connection connection, Settings settings, string backupId, int pollInterval, OutputInterceptor output, Action<string> onPoll)
     {
-        var retry = true;
-
-        while (retry)
+        while (true)
         {
             try
             {
-                await connection.WaitForBackup(backupId, TimeSpan.FromSeconds(pollInterval), onPoll);
-                return;
+                await connection.WaitForBackupAsync(backupId, TimeSpan.FromSeconds(pollInterval), onPoll);
+                return connection;
             }
             catch (Exception)
             {
-                retry = false;
+                var retry = false;
                 try
                 {
                     // See if we can get a new connection (re-connect)
                     onPoll("Re-authenticating...");
-                    connection = await settings.GetConnection(output);
+                    connection = await settings.ReloadPersistedSettings().GetConnectionAsync(output);
                     retry = true;
                 }
                 catch (Exception)
@@ -119,7 +177,6 @@ public static class RunBackup
                 if (!retry)
                     throw;
             }
-
-        } while (retry) ;
+        }
     }
 }

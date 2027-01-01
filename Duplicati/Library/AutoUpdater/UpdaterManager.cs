@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2025, The Duplicati Team
+﻿// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,18 +19,19 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
-
 using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.IO;
 using Duplicati.Library.Utility;
-using System.Diagnostics;
 using System.Text.Json;
 using System.Net.Http;
 using System.Threading;
 using Duplicati.Library.Common.IO;
+using JsonSignature;
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("Duplicati.UnitTest")]
 
 namespace Duplicati.Library.AutoUpdater
 {
@@ -60,9 +61,21 @@ namespace Duplicati.Library.AutoUpdater
         /// </summary>
         public static readonly string INSTALLATIONDIR;
         /// <summary>
-        /// Env variable that allows fully disabling all update checks
+        /// The default value for disabling update checks, when the environment variable is not set.
+        /// Debug builds do not check for updates unless explicitly enabled.
         /// </summary>
-        public static readonly bool DISABLE_UPDATE_CHECK = Debugger.IsAttached || Utility.Utility.ParseBool(Environment.GetEnvironmentVariable(string.Format(SKIPUPDATE_ENVNAME_TEMPLATE, APPNAME)), false);
+        private const bool DISABLE_UPDATE_CHECK_DEFAULT =
+#if DEBUG
+            true;
+#else
+            false;
+#endif
+        /// <summary>
+        /// Flag that indicates if all update checks are disabled.
+        /// Defaults to disabled for debug builds and enabled for release builds,
+        /// and can be overridden with the environment variable <see cref="SKIPUPDATE_ENVNAME_TEMPLATE"/>.
+        /// </summary>
+        public static readonly bool DISABLE_UPDATE_CHECK = Utility.Utility.ParseBool(Environment.GetEnvironmentVariable(string.Format(SKIPUPDATE_ENVNAME_TEMPLATE, APPNAME)), DISABLE_UPDATE_CHECK_DEFAULT);
         /// <summary>
         /// The operating system display name
         /// </summary>
@@ -77,10 +90,6 @@ namespace Duplicati.Library.AutoUpdater
         /// </summary>
         public static event Action<Exception>? OnError;
 
-        /// <summary>
-        /// Common formatting string for date-time values
-        /// </summary>
-        private const string DATETIME_FORMAT = "yyyymmddhhMMss";
         /// <summary>
         /// The template for the environment variable that toggles disabling updates
         /// </summary>
@@ -100,6 +109,16 @@ namespace Duplicati.Library.AutoUpdater
         public static UpdateInfo? LastUpdateCheckVersion { get; private set; }
 
         /// <summary>
+        /// The signed manifest text of <see cref="LastUpdateCheckVersion"/> as downloaded, handed to the update helper so it can verify the package
+        /// </summary>
+        public static string? LastUpdateCheckManifest { get; private set; }
+
+        /// <summary>
+        /// The maximum size of a manifest, which is kept in memory
+        /// </summary>
+        private const long MAX_MANIFEST_SIZE = 1024 * 1024;
+
+        /// <summary>
         /// The default timeout in seconds for download operations
         /// </summary>
         private const int DOWNLOAD_OPERATION_TIMEOUT_SECONDS = 3600;
@@ -115,7 +134,7 @@ namespace Duplicati.Library.AutoUpdater
         static UpdaterManager()
         {
             // Set the installation path
-            INSTALLATIONDIR = Util.AppendDirSeparator(Path.GetDirectoryName(Utility.Utility.getEntryAssembly().Location));
+            INSTALLATIONDIR = Util.AppendDirSeparator(Path.GetDirectoryName(Utility.Utility.getEntryAssembly().Location) ?? "");
 
             // Attempt to read the installed manifest file
             UpdateInfo? selfVersion = null;
@@ -172,7 +191,7 @@ namespace Duplicati.Library.AutoUpdater
         /// </summary>
         private static readonly Lazy<string> _packageTypeId = new(() =>
         {
-            try { return File.ReadAllLines(Path.Combine(INSTALLATIONDIR!, PACKAGE_TYPE_FILE)).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x))?.Trim() ?? ""; }
+            try { return PackageTypeIds.Normalize(File.ReadAllLines(Path.Combine(INSTALLATIONDIR!, PACKAGE_TYPE_FILE)).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x))?.Trim() ?? ""); }
             catch { }
 
 #if DEBUG
@@ -187,13 +206,43 @@ namespace Duplicati.Library.AutoUpdater
         /// Checks for updates and returns the update information if available
         /// </summary>
         /// <param name="channel">The release channel to check for updates</param>
-        /// <returns>The update information if available, or null if no updates are available</returns>
+        /// <returns>The update information if available, or null if no updates are available or update checks are disabled</returns>
         public static UpdateInfo? CheckForUpdate(ReleaseType channel = ReleaseType.Unknown)
+            => CheckForUpdate(channel, out _);
+
+        /// <summary>
+        /// Checks for updates and reports when the check could not be done
+        /// </summary>
+        /// <param name="channel">The release channel to check for updates</param>
+        /// <param name="error">Why the check could not be done: update checks are disabled, or no update server returned a valid manifest. Null when the check was done, whether or not it found an update</param>
+        /// <returns>The update information if available, or null if no updates are available or the check could not be done</returns>
+        public static UpdateInfo? CheckForUpdate(ReleaseType channel, out Exception? error)
         {
+            if (DISABLE_UPDATE_CHECK)
+            {
+                error = new InvalidOperationException("Update checks are disabled");
+                return null;
+            }
+
+            return CheckForUpdate(channel, MANIFEST_URLS, out error);
+        }
+
+        /// <summary>
+        /// Checks the given manifest URLs for updates
+        /// </summary>
+        /// <param name="channel">The release channel to check for updates</param>
+        /// <param name="manifestUrls">The manifest URLs, tried in order until one returns a valid manifest</param>
+        /// <param name="error">The error from the last URL when none returned a valid manifest, otherwise null</param>
+        /// <returns>The update information if available, or null if no updates are available or the check could not be done</returns>
+        internal static UpdateInfo? CheckForUpdate(ReleaseType channel, IEnumerable<string> manifestUrls, out Exception? error)
+        {
+            error = null;
+            Exception? lastError = null;
+
             if (channel == ReleaseType.Unknown)
                 channel = AutoUpdateSettings.DefaultUpdateChannel;
 
-            foreach (var rawurl in MANIFEST_URLS)
+            foreach (var rawurl in manifestUrls)
             {
                 var url = rawurl;
 
@@ -219,70 +268,81 @@ namespace Duplicati.Library.AutoUpdater
                     if (SIGN_KEYS.Length == 0)
                         throw new Exception("No signing keys are available, cannot check update");
 
-                    using (var tmpfile = new TempFile())
+                    // The manifest is small and is kept in memory, so the bytes that are verified are the bytes that are used
+                    using (var manifest = new MemoryStream())
                     {
-
                         using var request = new HttpRequestMessage(HttpMethod.Get, url);
 
-                        request.Headers.Add(System.Net.HttpRequestHeader.UserAgent.ToString(), string.Format("{0} v{1}{2}", APPNAME, SelfVersion.Version, string.IsNullOrWhiteSpace(DataFolderManager.InstallID) ? "" : " -" + DataFolderManager.InstallID));
-                        request.Headers.Add("X-Install-ID", DataFolderManager.InstallID);
+                        var installId = DataFolderManager.GetInstallID();
+
+                        request.Headers.Add("User-Agent", string.Format("{0} v{1}{2}", APPNAME, SelfVersion.Version, string.IsNullOrWhiteSpace(installId) ? "" : " -" + installId));
+                        request.Headers.Add("X-Install-ID", installId);
                         request.Headers.Add("X-Package-Type-ID", PackageTypeId);
 
                         using var timeoutToken = new CancellationTokenSource();
                         timeoutToken.CancelAfter(TimeSpan.FromSeconds(SHORT_OPERATION_TIMEOUT_SECONDS));
                         using (var client = HttpClientHelper.CreateClient())
-                            client.DownloadFile(request, tmpfile, null, timeoutToken.Token).Await();
-
-                        using (var fs = File.OpenRead(tmpfile))
                         {
-                            var verifyOps = SIGN_KEYS.Select(k => new JSONSignature.VerifyOperation(
-                                Algorithm: JSONSignature.RSA_SHA256,
-                                PublicKey: k.ToXmlString(false)
-                            ));
-
-                            if (!JSONSignature.VerifyAtLeastOne(fs, verifyOps))
-                                throw new Exception("No valid signature found in manifest file");
-
-                            var update = JsonSerializer.Deserialize<UpdateInfo>(fs);
-                            if (update == null)
-                                return null;
-
-                            if (TryParseVersion(update.Version) <= TryParseVersion(SelfVersion.Version))
-                                return null;
-
-                            // Don't install a debug update on a release build and vice versa
-                            if (string.Equals(SelfVersion.ReleaseType, "Debug", StringComparison.OrdinalIgnoreCase) && !string.Equals(update.ReleaseType, SelfVersion.ReleaseType, StringComparison.OrdinalIgnoreCase))
-                                return null;
-
-                            ReleaseType rt;
-                            if (!Enum.TryParse<ReleaseType>(update.ReleaseType, true, out rt))
-                                rt = ReleaseType.Unknown;
-
-                            // If the update is too low to be considered, skip it
-                            // Should never happen, but protects against mistakes in deployment
-                            if (rt > channel)
-                                return null;
-
-                            // In case the manifest does not contain a URL, use the one from this assembly
-                            if (string.IsNullOrWhiteSpace(update.GenericUpdatePageUrl))
-                                update = update with { GenericUpdatePageUrl = SelfVersion.GenericUpdatePageUrl };
-
-                            // In case there is no url, fall back to the project download page
-                            if (string.IsNullOrWhiteSpace(update.GenericUpdatePageUrl))
-                                update = update with { GenericUpdatePageUrl = "https://duplicati.com/download" };
-
-                            LastUpdateCheckVersion = update;
-                            return update;
+                            client.Timeout = Timeout.InfiniteTimeSpan;
+                            client.DownloadFile(request, manifest, bytesRead =>
+                            {
+                                if (bytesRead > MAX_MANIFEST_SIZE)
+                                    throw new Exception($"The manifest exceeds the maximum size of {MAX_MANIFEST_SIZE} bytes");
+                            }, timeoutToken.Token).Await();
                         }
+
+                        manifest.Position = 0;
+                        var verifyOps = SIGN_KEYS.Select(k => new JSONSignature.VerifyOperation(
+                            Algorithm: JSONSignature.RSA_SHA256,
+                            PublicKey: k.ToXmlString(false)
+                        ));
+
+                        if (!JSONSignature.VerifyAtLeastOne(manifest, verifyOps))
+                            throw new Exception("No valid signature found in manifest file");
+
+                        var update = JsonSerializer.Deserialize<UpdateInfo>(manifest);
+                        if (update == null)
+                            return null;
+
+                        if (TryParseVersion(update.Version) <= TryParseVersion(SelfVersion.Version))
+                            return null;
+
+                        // Don't install a debug update on a release build and vice versa
+                        if (string.Equals(SelfVersion.ReleaseType, "Debug", StringComparison.OrdinalIgnoreCase) && !string.Equals(update.ReleaseType, SelfVersion.ReleaseType, StringComparison.OrdinalIgnoreCase))
+                            return null;
+
+                        ReleaseType rt;
+                        if (!Enum.TryParse<ReleaseType>(update.ReleaseType, true, out rt))
+                            rt = ReleaseType.Unknown;
+
+                        // If the update is too low to be considered, skip it
+                        // Should never happen, but protects against mistakes in deployment
+                        if (rt > channel)
+                            return null;
+
+                        // In case the manifest does not contain a URL, use the one from this assembly
+                        if (string.IsNullOrWhiteSpace(update.GenericUpdatePageUrl))
+                            update = update with { GenericUpdatePageUrl = SelfVersion.GenericUpdatePageUrl };
+
+                        // In case there is no url, fall back to the project download page
+                        if (string.IsNullOrWhiteSpace(update.GenericUpdatePageUrl))
+                            update = update with { GenericUpdatePageUrl = "https://duplicati.com/download" };
+
+                        LastUpdateCheckVersion = update;
+                        LastUpdateCheckManifest = System.Text.Encoding.UTF8.GetString(manifest.ToArray());
+                        return update;
                     }
                 }
                 catch (Exception ex)
                 {
+                    lastError = ex;
                     if (OnError != null)
                         OnError(ex);
                 }
             }
 
+            // Every URL that was tried failed, as a valid manifest returns above
+            error = lastError ?? new InvalidOperationException("No update server is configured");
             return null;
         }
 
@@ -322,6 +382,39 @@ namespace Duplicati.Library.AutoUpdater
         }
 
         /// <summary>
+        /// Builds the list of urls to try when downloading an update package.
+        /// Each alternate url is pointed at the package name taken from the first package
+        /// url, and the alternates are tried first, in the order they were configured.
+        /// </summary>
+        /// <param name="packageUrls">The urls listed in the update package.</param>
+        /// <param name="alternateUrls">The configured alternate urls, empty if none.</param>
+        /// <returns>The urls to try, in order.</returns>
+        internal static List<string> BuildDownloadUrls(IEnumerable<string> packageUrls, IEnumerable<string> alternateUrls)
+        {
+            var updates = packageUrls.ToList();
+            var alternates = alternateUrls.ToArray();
+            if (alternates.Length == 0)
+                return updates;
+
+            var packagepath = new Uri(updates[0]).AbsolutePath.TrimStart('/');
+            var packagename = packagepath.Split('/').Last();
+
+            foreach (var alt_url in alternates.Reverse())
+            {
+                var alt_uri = new Uri(alt_url);
+                var path_components = alt_uri.AbsolutePath.TrimStart('/').Split('/');
+                // Concat, not Union: Union de-duplicates across the whole sequence, so a
+                // mirror path that repeats a component lost it, and a component named
+                // after the package swallowed the filename.
+                var path = string.Join("/", path_components.Take(path_components.Count() - 1).Concat(new string[] { packagename }));
+
+                updates.Insert(0, new UriBuilder(alt_uri) { Path = path }.Uri.ToString());
+            }
+
+            return updates;
+        }
+
+        /// <summary>
         /// Downloads the update package
         /// </summary>
         /// <param name="version">The version to download</param>
@@ -331,25 +424,11 @@ namespace Duplicati.Library.AutoUpdater
         /// <returns>True if the download was successful, otherwise false</returns>
         public static bool DownloadUpdate(UpdateInfo version, PackageEntry package, string targetPath, Action<double>? progress = null)
         {
-            var updates = package.RemoteUrls.ToList();
-
             // If alternate update URLs are specified,
             // we look for packages there as well
-            if (AutoUpdateSettings.UsesAlternateURLs)
-            {
-                var packagepath = new Library.Utility.Uri(updates[0]).Path;
-                var packagename = packagepath.Split('/').Last();
-
-                foreach (var alt_url in AutoUpdateSettings.URLs.Reverse())
-                {
-                    var alt_uri = new Library.Utility.Uri(alt_url);
-                    var path_components = alt_uri.Path.Split('/');
-                    var path = string.Join("/", path_components.Take(path_components.Count() - 1).Union(new string[] { packagename }));
-
-                    var new_path = alt_uri.SetPath(path);
-                    updates.Insert(0, new_path.ToString());
-                }
-            }
+            var updates = BuildDownloadUrls(
+                package.RemoteUrls,
+                AutoUpdateSettings.UsesAlternateURLs ? AutoUpdateSettings.URLs : []);
 
             using (var tempfilename = new Library.Utility.TempFile())
             {
@@ -365,14 +444,17 @@ namespace Duplicati.Library.AutoUpdater
 
                             using var request = new HttpRequestMessage(HttpMethod.Get, url);
 
-                            request.Headers.Add(System.Net.HttpRequestHeader.UserAgent.ToString(), string.Format("{0} v{1}", APPNAME, SelfVersion.Version));
-                            request.Headers.Add("X-Install-ID", DataFolderManager.InstallID);
+                            request.Headers.Add("User-Agent", string.Format("{0} v{1}", APPNAME, SelfVersion.Version));
+                            request.Headers.Add("X-Install-ID", DataFolderManager.GetInstallID());
 
                             using var timeoutToken = new CancellationTokenSource();
                             timeoutToken.CancelAfter(TimeSpan.FromSeconds(DOWNLOAD_OPERATION_TIMEOUT_SECONDS));
 
                             using (var client = HttpClientHelper.CreateClient())
+                            {
+                                client.Timeout = Timeout.InfiniteTimeSpan;
                                 client.DownloadFile(request, tempfile, cb, timeoutToken.Token).Await();
+                            }
 
                             var sha256 = System.Security.Cryptography.SHA256.Create();
                             var md5 = System.Security.Cryptography.MD5.Create();
@@ -409,7 +491,7 @@ namespace Duplicati.Library.AutoUpdater
         /// <summary>
         /// Helper method to create a signed manifest file
         /// </summary>
-        /// <param name="key">The key used for signing the manifest</param>
+        /// <param name="keys">The keys used for signing the manifest</param>
         /// <param name="sourcedata">The template content in JSON format</param>
         /// <param name="outputfolder">The folder where the signed manifest will be written to</param>
         /// <param name="version">The version of the manifest</param>

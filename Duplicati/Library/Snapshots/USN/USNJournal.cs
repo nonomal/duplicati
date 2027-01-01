@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -77,7 +77,7 @@ namespace Duplicati.Library.Snapshots.USN
         /// <summary>
         /// This is a cache of all the filesystem entries found on the drive
         /// </summary>
-        private IReadOnlyCollection<Record> m_entryList;
+        private IReadOnlyCollection<Record>? m_entryList;
 
         /// <summary>
         /// The current USN journal from the device
@@ -92,7 +92,12 @@ namespace Duplicati.Library.Snapshots.USN
         /// <summary>
         /// The safe filehandle
         /// </summary>
-        private SafeFileHandle m_volumeHandle;
+        private SafeFileHandle? m_volumeHandle;
+
+        /// <summary>
+        /// The volume handle, until the instance is disposed
+        /// </summary>
+        private SafeFileHandle VolumeHandle => m_volumeHandle ?? throw new ObjectDisposedException(nameof(USNJournal));
 
         /// <summary>
         /// Constructs a new USN helper instance
@@ -113,7 +118,7 @@ namespace Duplicati.Library.Snapshots.USN
                 if (m_volumeHandle == null || m_volumeHandle.IsInvalid)
                     throw new Win32Exception(Marshal.GetLastWin32Error());
 
-                Win32USN.ControlWithOutput(m_volumeHandle, Win32USN.FsCtl.QueryUSNJournal, ref m_journal);
+                Win32USN.ControlWithOutput(VolumeHandle, Win32USN.FsCtl.QueryUSNJournal, ref m_journal);
 
                 m_volumeRootRefNumber = GetFileRefNumber(volumeRoot);
             }
@@ -162,10 +167,12 @@ namespace Duplicati.Library.Snapshots.USN
             {
                 if (r.UsnRecord.Usn >= startUsn
                     && (reason == ChangeReason.Any || (MapChangeReason(r.UsnRecord.Reason) & reason) != 0)
-                    && (r.FullPath.Equals(sourceFileOrFolder, Utility.Utility.ClientFilenameStringComparison)
-                        || isFolder && Utility.Utility.IsPathBelowFolder(r.FullPath, sourceFileOrFolder)))
+                    // The resolved records all have a path
+                    && r.FullPath is { } fullPath
+                    && (fullPath.Equals(sourceFileOrFolder, Utility.Utility.ClientFilenameStringComparison)
+                        || isFolder && Utility.Utility.IsPathBelowFolder(fullPath, sourceFileOrFolder)))
                 {
-                    yield return Tuple.Create(r.FullPath,
+                    yield return Tuple.Create(fullPath,
                         r.UsnRecord.FileAttributes.HasFlag(Win32USN.FileAttributes.Directory)
                             ? EntryType.Directory
                             : EntryType.File);
@@ -178,7 +185,7 @@ namespace Duplicati.Library.Snapshots.USN
             if (path == null)
                 throw new Exception(Strings.USNHelper.UnexpectedPathFormat);
 
-            return SystemIO.IO_OS.GetPathRoot(path);
+            return SystemIO.IO_OS.GetPathRoot(path) ?? throw new Exception(Strings.USNHelper.UnexpectedPathFormat);
         }
 
         public static string GetDeviceNameFromPath(string path)
@@ -236,14 +243,14 @@ namespace Duplicati.Library.Snapshots.USN
         private static Win32USN.USN_RECORD_V2 GetBufferedEntry(IntPtr bufferPointer, long offset, out string fileName)
         {
             var entryPointer = new IntPtr(bufferPointer.ToInt64() + offset);
-            var nativeEntry = (Win32USN.USN_RECORD_V2)Marshal.PtrToStructure(entryPointer, typeof(Win32USN.USN_RECORD_V2));
+            var nativeEntry = Marshal.PtrToStructure<Win32USN.USN_RECORD_V2>(entryPointer);
 
             //TODO: add support for V3 records
             if (nativeEntry.MajorVersion != 2)
                 throw new Exception(Strings.USNHelper.UnsupportedUsnVersion);
 
             var filenamePointer = new IntPtr(bufferPointer.ToInt64() + offset + nativeEntry.FileNameOffset);
-            fileName = Marshal.PtrToStringUni(filenamePointer, nativeEntry.FileNameLength / sizeof(char));
+            fileName = RawFileName.FromWindows(Marshal.PtrToStringUni(filenamePointer, nativeEntry.FileNameLength / sizeof(char)));
             return nativeEntry;
         }
 
@@ -268,7 +275,7 @@ namespace Duplicati.Library.Snapshots.USN
                     Reset();
                 }
 
-                public Record Current { get; private set; }
+                public Record Current { get; private set; } = null!; // Set by MoveNext
 
                 object IEnumerator.Current => this.Current;
 
@@ -360,7 +367,7 @@ namespace Duplicati.Library.Snapshots.USN
             var bufferSize = 4096; // larger buffer returns more record, but prevents user from cancelling operation for a longer time
             while (readData.StartUsn < m_journal.NextUsn)
             {
-                if (!Win32USN.ControlWithInput(m_volumeHandle, Win32USN.FsCtl.ReadUSNJournal,
+                if (!Win32USN.ControlWithInput(VolumeHandle, Win32USN.FsCtl.ReadUSNJournal,
                     ref readData, bufferSize, out var entryData))
                 {
                     var e = Marshal.GetLastWin32Error();
@@ -374,7 +381,9 @@ namespace Duplicati.Library.Snapshots.USN
                     }
 
                     if (e == Win32USN.ERROR_JOURNAL_ENTRY_DELETED)
-                        throw new UsnJournalSoftFailureException(Strings.USNHelper.JournalEntriesDeleted, new Win32Exception(e));
+                        throw new UsnJournalPurgedException(
+                            Strings.USNHelper.JournalEntriesPurged(m_volume.TrimEnd('\\'), Utility.Utility.FormatSizeString(m_journal.MaximumSize)),
+                            new Win32Exception(e));
 
                     throw new Win32Exception(e);
                 }
@@ -393,7 +402,7 @@ namespace Duplicati.Library.Snapshots.USN
         /// </summary>
         /// <param name="frn">File reference number</param>
         /// <returns>Returned entry if successful; null otherwise</returns>
-        private Record GetRecordByFileRef(ulong frn)
+        private Record? GetRecordByFileRef(ulong frn)
         {
             var enumData = new Win32USN.MFT_ENUM_DATA
             {
@@ -404,7 +413,7 @@ namespace Duplicati.Library.Snapshots.USN
 
             var bufferSize = 512;
             byte[] entryData;
-            while (!Win32USN.ControlWithInput(m_volumeHandle, Win32USN.FsCtl.EnumUSNData,
+            while (!Win32USN.ControlWithInput(VolumeHandle, Win32USN.FsCtl.EnumUSNData,
                 ref enumData, bufferSize, out entryData))
             {
                 var e = Marshal.GetLastWin32Error();
@@ -457,7 +466,7 @@ namespace Duplicati.Library.Snapshots.USN
             foreach (var rec in records)
             {
                 // Add entry to list of unresolved entries, and try to resolve them at the end of the scan
-                if (!recordsByFileRefNumber.TryGetValue(rec.UsnRecord.FileReferenceNumber, out List<Record> fileRefHistory))
+                if (!recordsByFileRefNumber.TryGetValue(rec.UsnRecord.FileReferenceNumber, out List<Record>? fileRefHistory))
                 {
                     fileRefHistory = new List<Record>();
                     recordsByFileRefNumber.Add(rec.UsnRecord.FileReferenceNumber, fileRefHistory);
@@ -555,7 +564,12 @@ namespace Duplicati.Library.Snapshots.USN
                 FlushRecords(tempRecords, result);
             }
 
-            return result.Values;
+            // We rely on the USN record order,
+            // specifically for rename where the old name
+            // is emitted before the new name
+            var sorted = result.Values.ToList();
+            sorted.Sort((a, b) => a.UsnRecord.Usn.CompareTo(b.UsnRecord.Usn));
+            return sorted;
         }
 
         private static void FlushRecords(List<Record> tempRecords, Dictionary<string, Record> resultRecords)
@@ -623,7 +637,7 @@ namespace Duplicati.Library.Snapshots.USN
             private bool m_isSorted;
             private readonly List<Record> m_records;
 
-            public SortedRecords(List<Record> recs = null)
+            public SortedRecords(List<Record>? recs = null)
             {
                 m_records = recs ?? new List<Record>();
                 m_isSorted = false;
@@ -644,7 +658,7 @@ namespace Duplicati.Library.Snapshots.USN
                 }
             }
 
-            public Record GetParentOf(Record usnRecord)
+            public Record? GetParentOf(Record usnRecord)
             {
                 Sort();
 
@@ -700,7 +714,7 @@ namespace Duplicati.Library.Snapshots.USN
 
             public string FileName { get; }
 
-            public string FullPath { get; set; }
+            public string? FullPath { get; set; }
         }
     }
 
@@ -716,6 +730,18 @@ namespace Duplicati.Library.Snapshots.USN
         }
 
         public UsnJournalSoftFailureException(string message, Exception innerException) : base(message, innerException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// The journal no longer holds the entries since the previous backup,
+    /// because it is too small for the changes made between backups
+    /// </summary>
+    [Serializable]
+    public class UsnJournalPurgedException : UsnJournalSoftFailureException
+    {
+        public UsnJournalPurgedException(string message, Exception innerException) : base(message, innerException)
         {
         }
     }

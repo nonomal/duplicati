@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,12 +19,16 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-using Newtonsoft.Json;
+
 using System;
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using HttpMethod = System.Net.Http.HttpMethod;
@@ -37,6 +41,62 @@ namespace Duplicati.Library;
 /// <param name="httpClient">HttpClient reference</param>
 public class JsonWebHelperHttpClient(HttpClient httpClient)
 {
+    /// <summary>
+    /// The options for reading and writing JSON. They ignore the case of the names, allow numbers in strings,
+    /// strings that are sent as numbers and dates that are not in the ISO 8601 format, and write the characters
+    /// that only need to be escaped inside HTML as they are.
+    /// </summary>
+    public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new LenientStringConverter(), new LenientDateTimeConverter() }
+    };
+
+    /// <summary>
+    /// Reads a string that can also be sent as a number, such as an id
+    /// </summary>
+    private sealed class LenientStringConverter : JsonConverter<string>
+    {
+        /// <inheritdoc/>
+        public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType != JsonTokenType.Number)
+                return reader.GetString();
+
+            using var number = JsonDocument.ParseValue(ref reader);
+            return number.RootElement.GetRawText();
+        }
+
+        /// <inheritdoc/>
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+            => writer.WriteStringValue(value);
+    }
+
+    /// <summary>
+    /// Reads a date that is not in the ISO 8601 format, as some servers that implement the API of another send.
+    /// Without this, a single such date makes the whole reply unreadable.
+    /// </summary>
+    private sealed class LenientDateTimeConverter : JsonConverter<DateTime>
+    {
+        /// <inheritdoc/>
+        public override DateTime Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.String)
+            {
+                if (reader.TryGetDateTime(out var value))
+                    return value;
+                if (DateTime.TryParse(reader.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out value))
+                    return value;
+            }
+
+            throw new JsonException($"The JSON value could not be converted to {typeToConvert}.");
+        }
+
+        /// <inheritdoc/>
+        public override void Write(Utf8JsonWriter writer, DateTime value, JsonSerializerOptions options)
+            => writer.WriteStringValue(value);
+    }
+
     /// <summary>
     /// HttpClient reference for inheritors
     /// </summary>
@@ -60,6 +120,17 @@ public class JsonWebHelperHttpClient(HttpClient httpClient)
         return Task.FromResult(request);
     }
 
+    /// <summary>
+    /// Centralized method to prepare a request with the given URL and method setting useragent
+    /// </summary>
+    /// <param name="url">Url</param>
+    /// <param name="method">Method</param>
+    public virtual HttpRequestMessage CreateRequest(string url, string? method = null)
+    {
+        var request = new HttpRequestMessage(method != null ? HttpMethod.Parse(method) : HttpMethod.Get, url);
+        request.Headers.Add("User-Agent", UserAgent);
+        return request;
+    }
     /// <summary>
     /// Performs a multipart post and parses the response as JSON
     /// </summary>
@@ -86,7 +157,9 @@ public class JsonWebHelperHttpClient(HttpClient httpClient)
     {
         using var req = await CreateRequestAsync(url, HttpMethod.Post, cancellationToken).ConfigureAwait(false);
         req.Content = parts;
-        return await _httpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        // Reading the content here keeps the response body available to the error
+        // handler, and matches the completion option used for the other requests
+        return await GetResponseAsync(req, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -96,7 +169,7 @@ public class JsonWebHelperHttpClient(HttpClient httpClient)
     /// <param name="cancellationToken">Cancellation Token</param>
     /// <param name="setup">Setup Actions for customizing the request</param>
     /// <typeparam name="T">Destination Type</typeparam>
-    protected virtual async Task<T> GetJsonDataAsync<T>(string url, CancellationToken cancellationToken, Action<HttpRequestMessage> setup = null)
+    protected virtual async Task<T> GetJsonDataAsync<T>(string url, CancellationToken cancellationToken, Action<HttpRequestMessage>? setup = null)
     {
         using var req = await CreateRequestAsync(url, HttpMethod.Get, cancellationToken).ConfigureAwait(false);
 
@@ -115,7 +188,7 @@ public class JsonWebHelperHttpClient(HttpClient httpClient)
     /// <typeparam name="T">Destination Type</typeparam>
     public virtual async Task<T> PostAndGetJsonDataAsync<T>(string url, object item, CancellationToken cancellationToken)
     {
-        var data = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(item));
+        var data = JsonSerializer.SerializeToUtf8Bytes(item, item.GetType(), JsonOptions);
 
         return await GetJsonDataAsync<T>(
             url,
@@ -156,10 +229,22 @@ public class JsonWebHelperHttpClient(HttpClient httpClient)
     /// <param name="req">Request object</param>
     /// <param name="cancellationToken">Cancellation Token</param>
     /// <typeparam name="T">Destination Type</typeparam>
-    protected virtual async Task<T> ReadJsonResponseAsync<T>(HttpRequestMessage req, CancellationToken cancellationToken)
+    public virtual async Task<T> ReadJsonResponseAsync<T>(HttpRequestMessage req, CancellationToken cancellationToken)
     {
         using var resp = await GetResponseAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         return await ReadJsonResponseAsync<T>(resp, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Exposes GetStreamAsync to the inheritors
+    /// </summary>
+    /// <param name="req">Request object</param>
+    /// <param name="cancellationToken">Cancellation Token</param>
+    /// <returns></returns>
+    public virtual async Task<Stream> GetStreamAsync(HttpRequestMessage req, CancellationToken cancellationToken)
+    {
+        using var resp = await GetResponseAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        return await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -176,17 +261,13 @@ public class JsonWebHelperHttpClient(HttpClient httpClient)
         await using var ps = new StreamPeekReader(rs);
         try
         {
-            using var tr = new StreamReader(ps);
-            await using var jr = new JsonTextReader(tr);
-            return new JsonSerializer().Deserialize<T>(jr);
+            return await JsonSerializer.DeserializeAsync<T>(ps, JsonOptions, cancellationToken).ConfigureAwait(false)
+                ?? throw new IOException($"Failed to deserialize JSON response to type {typeof(T).FullName}");
         }
-        catch (Exception ex)
+        catch (JsonException ex)
         {
             // If we get invalid JSON, report the peek value
-            if (ex is JsonReaderException)
-                throw new IOException($"Invalid JSON data: \"{ps.PeekData()}\"", ex);
-            // Otherwise, we have no additional help to offer
-            throw;
+            throw new IOException($"Invalid JSON data: \"{ps.PeekData()}\"", ex);
         }
     }
 
@@ -194,7 +275,7 @@ public class JsonWebHelperHttpClient(HttpClient httpClient)
     /// Use this method to register an exception handler,
     /// which can throw another, more meaningful exception
     /// </summary>
-    public virtual Task AttemptParseAndThrowExceptionAsync(Exception ex, HttpResponseMessage responseContext, CancellationToken cancellationToken)
+    public virtual Task AttemptParseAndThrowExceptionAsync(Exception ex, HttpResponseMessage? responseContext, CancellationToken cancellationToken)
     {
         return Task.CompletedTask;
     }
@@ -207,7 +288,7 @@ public class JsonWebHelperHttpClient(HttpClient httpClient)
     /// <returns></returns>
     public async Task<HttpResponseMessage> GetResponseAsync(HttpRequestMessage req, HttpCompletionOption httpCompletionOption, CancellationToken cancellationToken)
     {
-        HttpResponseMessage response = null;
+        HttpResponseMessage? response = null;
         try
         {
             response = await _httpClient.SendAsync(req, httpCompletionOption, cancellationToken).ConfigureAwait(false);
@@ -217,7 +298,35 @@ public class JsonWebHelperHttpClient(HttpClient httpClient)
         }
         catch (Exception ex)
         {
-            await AttemptParseAndThrowExceptionAsync(ex, response, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await AttemptParseAndThrowExceptionAsync(ex, response, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                response?.Dispose();
+            }
+            throw;
+        }
+    }
+
+    public async Task<HttpResponseMessage> GetResponseUncheckedAsync(HttpRequestMessage req, HttpCompletionOption httpCompletionOption, CancellationToken cancellationToken)
+    {
+        HttpResponseMessage? response = null;
+        try
+        {
+            return await _httpClient.SendAsync(req, httpCompletionOption, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                await AttemptParseAndThrowExceptionAsync(ex, response, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                response?.Dispose();
+            }
             throw;
         }
     }
@@ -248,8 +357,8 @@ public class JsonWebHelperHttpClient(HttpClient httpClient)
         public override long Seek(long offset, SeekOrigin origin) => source.Seek(offset, origin);
         public override void SetLength(long value) => source.SetLength(value);
         public override void Write(byte[] buffer, int offset, int count) => source.Write(buffer, offset, count);
-        public override IAsyncResult BeginRead(byte[] buffer, int offset, int count, AsyncCallback callback, object state) => source.BeginRead(buffer, offset, count, callback, state);
-        public override IAsyncResult BeginWrite(byte[] buffer, int offset, int count, AsyncCallback callback, object state) => source.BeginWrite(buffer, offset, count, callback, state);
+        public override IAsyncResult BeginRead(byte[] buffer, int offset, int count, AsyncCallback? callback, object? state) => source.BeginRead(buffer, offset, count, callback, state);
+        public override IAsyncResult BeginWrite(byte[] buffer, int offset, int count, AsyncCallback? callback, object? state) => source.BeginWrite(buffer, offset, count, callback, state);
         public override bool CanTimeout => source.CanTimeout;
         public override void Close() => source.Close();
         public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken) => source.CopyToAsync(destination, bufferSize, cancellationToken);

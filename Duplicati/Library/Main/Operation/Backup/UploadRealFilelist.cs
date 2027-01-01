@@ -1,22 +1,22 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a 
-// copy of this software and associated documentation files (the "Software"), 
-// to deal in the Software without restriction, including without limitation 
-// the rights to use, copy, modify, merge, publish, distribute, sublicense, 
-// and/or sell copies of the Software, and to permit persons to whom the 
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
 // Software is furnished to do so, subject to the following conditions:
-// 
-// The above copyright notice and this permission notice shall be included in 
+//
+// The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS 
-// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, 
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE 
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
 using System;
@@ -32,22 +32,33 @@ internal static class UploadRealFilelist
     /// </summary>
     private static readonly string LOGTAG = Logging.Log.LogTagFromType(typeof(UploadRealFilelist));
 
-    public static async Task Run(BackupResults result, BackupDatabase db, IBackendManager backendManager, Options options, FilesetVolumeWriter filesetvolume, long filesetid, Common.ITaskReader taskreader, bool lastWasPartial)
+    public static async Task<bool> RunAsync(BackupResults result, BackupDatabase db, IBackendManager backendManager, Options options, FilesetVolumeWriter filesetvolume, long filesetid, Common.ITaskReader taskreader, bool lastWasPartial, bool stoppedBeforeProcessing)
     {
         // We ignore the stop signal, but not the pause and terminate
-        await taskreader.ProgressRendevouz().ConfigureAwait(false);
+        await taskreader.ProgressRendevouzAsync().ConfigureAwait(false);
 
-        // Update the reported source and backend changes
-        using (new Logging.Timer(LOGTAG, "UpdateChangeStatistics", "UpdateChangeStatistics"))
-            await db.UpdateChangeStatisticsAsync(result);
+        // A backup stopped before it processed any files has an empty fileset, which would
+        // count every file of the previous version as deleted and become a version of its own
+        if (stoppedBeforeProcessing)
+        {
+            Logging.Log.WriteInformationMessage(LOGTAG, "StoppedBeforeProcessing", "The backup was stopped before any files were processed, so no new version is created");
+        }
+        else
+        {
+            // Update the reported source and backend changes
+            using (new Logging.Timer(LOGTAG, "UpdateChangeStatistics", "UpdateChangeStatistics"))
+                await db.UpdateChangeStatisticsAsync(result, taskreader.ProgressToken).ConfigureAwait(false);
+        }
 
         var changeCount =
             result.AddedFiles + result.ModifiedFiles + result.DeletedFiles +
             result.AddedFolders + result.ModifiedFolders + result.DeletedFolders +
             result.AddedSymlinks + result.ModifiedSymlinks + result.DeletedSymlinks;
 
+        var doUpload = !stoppedBeforeProcessing && (options.UploadUnchangedBackups || changeCount > 0 || lastWasPartial);
+
         //Changes in the filelist triggers a filelist upload
-        if (options.UploadUnchangedBackups || changeCount > 0 || lastWasPartial)
+        if (doUpload)
         {
             using (new Logging.Timer(LOGTAG, "UploadNewFileset", "Uploading a new fileset"))
             {
@@ -56,18 +67,32 @@ internal static class UploadRealFilelist
                         filesetvolume.AddControlFile(p, options.GetCompressionHintFromFilename(p));
 
                 // We ignore the stop signal, but not the pause and terminate
-                await taskreader.ProgressRendevouz().ConfigureAwait(false);
+                await taskreader.ProgressRendevouzAsync().ConfigureAwait(false);
 
-                await db.WriteFilesetAsync(filesetvolume, filesetid).ConfigureAwait(false);
+                await db.WriteFilesetAsync(filesetvolume, filesetid, taskreader.ProgressToken).ConfigureAwait(false);
+
+                // Best effort: store the current set of labels with the backup,
+                // so they can be recovered if the local database is recreated
+                var labels = await db.GetFilesetLabelsAsync(taskreader.ProgressToken).ConfigureAwait(false);
+                if (labels.Length > 0)
+                    filesetvolume.AddLabelsFile(labels);
+
                 filesetvolume.Close();
 
                 // We ignore the stop signal, but not the pause and terminate
-                await taskreader.ProgressRendevouz().ConfigureAwait(false);
+                await taskreader.ProgressRendevouzAsync().ConfigureAwait(false);
 
-                await db.UpdateRemoteVolumeAsync(filesetvolume.RemoteFilename, RemoteVolumeState.Uploading, -1, null).ConfigureAwait(false);
-                await db.CommitTransactionAsync("CommitUpdateRemoteVolume").ConfigureAwait(false);
+                await db.UpdateRemoteVolumeAsync(filesetvolume.RemoteFilename, RemoteVolumeState.Uploading, -1, null, false, default, null, taskreader.ProgressToken).ConfigureAwait(false);
 
-                await backendManager.PutAsync(filesetvolume, null, null, false, () => db.FlushBackendMessagesAndCommitAsync(backendManager), taskreader.ProgressToken).ConfigureAwait(false);
+                if (options.Dryrun)
+                {
+                    Logging.Log.WriteDryrunMessage(LOGTAG, "WouldUploadFile", "Would upload file: {0}", filesetvolume.RemoteFilename);
+                }
+                else
+                {
+                    await db.CommitTransactionAsync("CommitUpdateRemoteVolume", true, taskreader.ProgressToken).ConfigureAwait(false);
+                    await backendManager.PutAsync(filesetvolume, null, null, false, () => db.FlushBackendMessagesAndCommitAsync(backendManager, taskreader.ProgressToken), taskreader.ProgressToken).ConfigureAwait(false);
+                }
             }
         }
         else
@@ -75,14 +100,19 @@ internal static class UploadRealFilelist
             if (result.TimestampChangedFiles != 0)
             {
                 Logging.Log.WriteInformationMessage(LOGTAG, "DetectedTimestampChanges", "Detected timestamp changes, but no data needs to be uploaded, pushing timestamp changes to the latest fileset");
-                await db.PushTimestampChangesToPreviousVersionAsync(filesetid).ConfigureAwait(false);
+                await db.PushTimestampChangesToPreviousVersionAsync(filesetid, taskreader.ProgressToken).ConfigureAwait(false);
             }
 
+            // The dropped fileset has the same content as the one before it, so the change
+            // tracking state the enumeration ended with describes that fileset too
+            await db.MoveSourceProviderStateToPreviousFilesetAsync(filesetid, taskreader.ProgressToken).ConfigureAwait(false);
+
             Logging.Log.WriteVerboseMessage(LOGTAG, "RemovingLeftoverTempFile", "removing temp files, as no data needs to be uploaded");
-            await db.RemoveRemoteVolumeAsync(filesetvolume.RemoteFilename);
+            await db.RemoveRemoteVolumeAsync(filesetvolume.RemoteFilename, taskreader.ProgressToken).ConfigureAwait(false);
         }
 
-        await db.CommitTransactionAsync("CommitUpdateRemoteVolume");
+        await db.CommitTransactionAsync("CommitUpdateRemoteVolume", true, taskreader.ProgressToken).ConfigureAwait(false);
+        return doUpload;
     }
 }
 

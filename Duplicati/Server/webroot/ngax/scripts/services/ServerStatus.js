@@ -12,14 +12,17 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
         lastNotificationUpdateId: -1,
         estimatedPauseEnd: new Date("0001-01-01T00:00:00"),
         activeTask: null,
+        activeTasks: [],
         programState: null,
         lastErrorMessage: null,
         connectionState: 'connected',
         connectionAttemptTimer: 0,
         failedConnectionAttempts: 0,
         failedAuthAttempts: 0,
-        lastPgEvent: null,
+        taskProgress: {}, // The progress of every running task that has reported it, by task ID
         updaterState: 'waiting',
+        updateCheckError: null,
+        updateCheckFinished: null,
         updateDownloadLink: null,
         updatedVersion: null,
         updateDownloadProgress: 0,
@@ -33,7 +36,9 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
 
     function reloadTexts() {
         self.progress_state_text = {
+            'Starting_Operation': gettextCatalog.getString('Starting operation …'),
             'Backup_Begin': gettextCatalog.getString('Starting backup …'),
+            'Backup_VerifyDatabase': gettextCatalog.getString('Verifying local database …'),
             'Backup_PreBackupVerify': gettextCatalog.getString('Verifying backend data …'),
             'Backup_PostBackupTest': gettextCatalog.getString('Verifying remote data …'),
             'Backup_PreviousBackupFinalize': gettextCatalog.getString('Completing previous backup …'),
@@ -42,9 +47,12 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
             'Backup_WaitForUpload': gettextCatalog.getString('Waiting for upload to finish …'),
             'Backup_Delete': gettextCatalog.getString('Deleting unwanted files …'),
             'Backup_Compact': gettextCatalog.getString('Compacting remote data …'),
+            'Backup_Lock': gettextCatalog.getString('Locking remote data …'),
             'Backup_VerificationUpload': gettextCatalog.getString('Uploading verification file …'),
             'Backup_PostBackupVerify': gettextCatalog.getString('Verifying backend data …'),
             'Backup_Complete': gettextCatalog.getString('Backup complete!'),
+            'Backup_RemoteSynchronization': gettextCatalog.getString('Synchronizing secondary destination …'),
+            'Backup_PostBackupRestoreTest': gettextCatalog.getString('Testing restore of backup …'),
             'Restore_Begin': gettextCatalog.getString('Starting restore …'),
             'Restore_RecreateDatabase': gettextCatalog.getString('Rebuilding local database …'),
             'Restore_PreRestoreVerify': gettextCatalog.getString('Verifying remote data …'),
@@ -55,18 +63,34 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
             'Restore_PatchWithLocalBlocks': gettextCatalog.getString('Patching files with local blocks …'),
             'Restore_DownloadingRemoteFiles': gettextCatalog.getString('Downloading files …'),
             'Restore_PostRestoreVerify': gettextCatalog.getString('Verifying restored files …'),
+            'Restore_Finalize': gettextCatalog.getString('Finalizing restore …'),
             'Restore_Complete': gettextCatalog.getString('Restore complete!'),
+            'RestoreTest_Begin': gettextCatalog.getString('Starting restore test …'),
+            'RestoreTest_RecreateDatabase': gettextCatalog.getString('Rebuilding temporary database …'),
+            'RestoreTest_SelectSample': gettextCatalog.getString('Selecting files to test …'),
+            'RestoreTest_Restore': gettextCatalog.getString('Restoring sample files …'),
+            'RestoreTest_Verify': gettextCatalog.getString('Verifying restored files …'),
+            'RestoreTest_CompareSource': gettextCatalog.getString('Comparing restored files with source …'),
+            'RestoreTest_VerifyDiskImage': gettextCatalog.getString('Checking restored disk images …'),
+            'RestoreTest_Cleanup': gettextCatalog.getString('Cleaning up restore test …'),
+            'RestoreTest_Complete': gettextCatalog.getString('Restore test complete!'),
+            'Sync_Begin': gettextCatalog.getString('Starting sync …'),
+            'Sync_CountingFiles': gettextCatalog.getString('Counting files to sync …'),
+            'Sync_ProcessingFiles': gettextCatalog.getString('Processing files to sync …'),
+            'Sync_WaitForUpload': gettextCatalog.getString('Waiting for upload to finish …'),
+            'Sync_Complete': gettextCatalog.getString('Sync complete!'),
             'Recreate_Running': gettextCatalog.getString('Recreating database …'),
+            'ReadLockInfo_Running': gettextCatalog.getString('Reading lock info …'),
             'Vacuum_Running': gettextCatalog.getString('Vacuuming database …'),
-            'Repair_Running': gettextCatalog.getString('Repairing database …'),
             'Verify_Running': gettextCatalog.getString('Verifying files …'),
             'BugReport_Running': gettextCatalog.getString('Creating bug report …'),
+            'RunScript_Running': gettextCatalog.getString('Running script …'),
             'Delete_Listing': gettextCatalog.getString('Listing remote files …'),
             'Delete_Deleting': gettextCatalog.getString('Deleting remote files …'),
-            'PurgeFiles_Begin,': gettextCatalog.getString('Listing remote files for purge …'),
-            'PurgeFiles_Process,': gettextCatalog.getString('Purging files …'),
-            'PurgeFiles_Compact,': gettextCatalog.getString('Compacting remote data …'),
-            'PurgeFiles_Complete,': gettextCatalog.getString('Purging files complete!'),
+            'PurgeFiles_Begin': gettextCatalog.getString('Listing remote files for purge …'),
+            'PurgeFiles_Process': gettextCatalog.getString('Purging files …'),
+            'PurgeFiles_Compact': gettextCatalog.getString('Compacting remote data …'),
+            'PurgeFiles_Complete': gettextCatalog.getString('Purging files complete!'),
             'Error': gettextCatalog.getString('Error!')
         };
     };
@@ -146,7 +170,7 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
 
                     return;
                 }
-                
+
                 checkTaskState(taskid);
             }, 1000);
         }
@@ -162,7 +186,7 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
 
     //     if (lastTaskId != null && currentTaskId != lastTaskId && waitingfortask[lastTaskId] != null)
     //         checkTaskState(lastTaskId);
-        
+
     //     lastTaskId = currentTaskId;
     // });
 
@@ -170,35 +194,62 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
     var progressPollInProgress = false;
     var progressPollWait = 2000;
 
+    // Keeps the progress of the tasks that are still running
+    function setTaskProgress(progress) {
+        var running = {};
+        state.activeTasks.forEach(function (task) {
+            if (progress[task.Item1] != null)
+                running[task.Item1] = progress[task.Item1];
+        });
+
+        state.taskProgress = running;
+    }
+
     function startUpdateProgressPoll() {
         if (progressPollInProgress)
             return;
 
-        if (state.activeTask == null) {
-            if (progressPollTimer != null)
-                clearTimeout(progressPollTimer);
-            progressPollTimer = null;
-            state.lastPgEvent = null;
-        } else {
-            progressPollInProgress = true;
+        if (progressPollTimer != null)
+            clearTimeout(progressPollTimer);
+        progressPollTimer = null;
 
-            if (progressPollTimer != null)
-                clearTimeout(progressPollTimer);
-            progressPollTimer = null;
+        var pending = state.activeTasks.length;
+        if (pending == 0) {
+            setTaskProgress({});
+            return;
+        }
 
-            AppService.get('/progressstate').then(
+        progressPollInProgress = true;
+
+        // Without a task ID the server returns the progress of the task that started last,
+        // which is not the active task when several run, so each task is asked for by its ID
+        var progress = {};
+        function taskDone() {
+            pending--;
+            if (pending > 0)
+                return;
+
+            setTaskProgress(progress);
+            progressPollInProgress = false;
+            progressPollTimer = setTimeout(startUpdateProgressPoll, progressPollWait);
+        }
+
+        state.activeTasks.forEach(function (task) {
+            var taskid = task.Item1;
+            AppService.get('/progressstate?taskid=' + taskid).then(
                 function (resp) {
-                    state.lastPgEvent = resp.data;
-                    progressPollInProgress = false;
-                    progressPollTimer = setTimeout(startUpdateProgressPoll, progressPollWait);
+                    progress[taskid] = resp.data;
+                    taskDone();
                 },
 
                 function (resp) {
-                    progressPollInProgress = false;
-                    progressPollTimer = setTimeout(startUpdateProgressPoll, progressPollWait);
+                    // A task that has no progress gives 404; after other errors the last progress is kept
+                    if (resp == null || resp.status != 404)
+                        progress[taskid] = state.taskProgress[taskid];
+                    taskDone();
                 }
             );
-        }
+        });
     };
 
     let websocketReconnectTimer = null;
@@ -267,10 +318,21 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
             notifyIfChanged(response.data, 'ProgramState', 'programState') |
             notifyIfChanged(response.data, 'EstimatedPauseEnd', 'estimatedPauseEnd') |
             notifyIfChanged(response.data, 'UpdaterState', 'updaterState') |
+            notifyIfChanged(response.data, 'UpdateCheckError', 'updateCheckError') |
+            notifyIfChanged(response.data, 'UpdateCheckFinished', 'updateCheckFinished') |
             notifyIfChanged(response.data, 'UpdateDownloadLink', 'updateDownloadLink') |
             notifyIfChanged(response.data, 'UpdatedVersion', 'updatedVersion') |
             notifyIfChanged(response.data, 'UpdateDownloadProgress', 'updateDownloadProgress');
 
+
+        // Every running task; a server that runs one task at a time does not send the list
+        var activeTasks = response.data.ActiveTasks || (response.data.ActiveTask == null ? [] : [response.data.ActiveTask]);
+        if (!angular.equals(state.activeTasks, activeTasks)) {
+            state.activeTasks = activeTasks;
+            setTaskProgress(state.taskProgress);
+            $rootScope.$broadcast('serverstatechanged.activeTasks', state.activeTasks);
+            anychanged = true;
+        }
 
         if (!angular.equals(state.proposedSchedule, response.data.ProposedSchedule)) {
             state.proposedSchedule.length = 0;
@@ -315,7 +377,24 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
     const webSocketUnauthorizedCode = 4401;
     const unauthorizedCode = 401;
 
+    function isTerminalRefreshFailure(response) {
+        return (response && response.refreshAuthFailure === true)
+            || (AppService.isRefreshFailureResponse && AppService.isRefreshFailureResponse(response));
+    }
+
     function handleConnectionError(response) {
+        if (isTerminalRefreshFailure(response)) {
+            if (websocketReconnectTimer != null) {
+                window.clearInterval(websocketReconnectTimer);
+                websocketReconnectTimer = null;
+            }
+
+            state.failedAuthAttempts++;
+            state.connectionState = 'unauthorized';
+            $rootScope.$broadcast('serverstatechanged');
+            return;
+        }
+
         state.failedConnectionAttempts++;
         if (response.status === webSocketUnauthorizedCode || response.status === unauthorizedCode)
         {
@@ -326,7 +405,7 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
         // First failure, we ignore
         if (state.connectionState == 'connected' && state.failedConnectionAttempts == 1) {
             updateServerState();
-        } else if (state.failedAuthAttempts > 1 && (response.status === webSocketUnauthorizedCode || response.status === unauthorizedCode)) { 
+        } else if (state.failedAuthAttempts > 1 && (response.status === webSocketUnauthorizedCode || response.status === unauthorizedCode)) {
             state.connectionState = 'unauthorized';
             $rootScope.$broadcast('serverstatechanged');
         } else {
@@ -352,9 +431,23 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
         const parts = window.location.pathname.split('/').slice(0, -2); // Remove the last two segments (e.g., index.html and ngax)
         const websocketPath = parts.join('/') + '/notifications';
 
-        const w = new WebSocket(`${websocketProtocol}//${window.location.host}${websocketPath}?token=${AppService.access_token}`);
+        // The token is sent as the first message, so it is not part of the address
+        const w = new WebSocket(`${websocketProtocol}//${window.location.host}${websocketPath}`);
+        w.addEventListener("open", () => {
+            w.send(JSON.stringify({ Version: 1, Token: AppService.access_token || '' }));
+        });
         w.addEventListener("message", (event) => {
             const status = JSON.parse(event.data);
+            // The answer to the token: the state is asked for once the token is accepted,
+            // and a refused token is followed by the server closing the connection
+            if (status != null && status.Type === 'auth') {
+                if (status.Success === true)
+                    w.send(JSON.stringify({ Version: 1, Id: 'ngax-status', Action: 'sub', Service: 'legacystatus' }));
+                return;
+            }
+            // The answer to asking for the state
+            if (status != null && status.Type === 'reply')
+                return;
             handleServerState({data: status});
         });
         w.addEventListener("close", (event) => {
@@ -372,7 +465,7 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
 
     }
 
-    this.reconnect = function (fastcall) {        
+    this.reconnect = function (fastcall) {
         if (websocketReconnectTimer != null) {
             window.clearInterval(websocketReconnectTimer);
             websocketReconnectTimer = null;
@@ -391,3 +484,4 @@ backupApp.service('ServerStatus', function ($rootScope, $timeout, AppService, Ap
     this.reconnect();
 
 });
+

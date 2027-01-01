@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 //
 // Permission is hereby granted, free of charge, to any person obtaining a
@@ -33,7 +33,7 @@ namespace Duplicati.Library.Utility
         /// <summary>
         /// The prefix applied to all temporary files
         /// </summary>
-        public static string APPLICATION_PREFIX = Utility.getEntryAssembly().FullName.Substring(0, 3).ToLower(System.Globalization.CultureInfo.InvariantCulture) + "-";
+        public static string APPLICATION_PREFIX = Utility.getEntryAssembly().FullName!.Substring(0, 3).ToLower(System.Globalization.CultureInfo.InvariantCulture) + "-";
 
         private string m_path;
         private bool m_protect;
@@ -44,7 +44,14 @@ namespace Duplicati.Library.Utility
         private static readonly object m_lock = new object();
         private static readonly Dictionary<string, System.Diagnostics.StackTrace> m_fileTrace = new Dictionary<string, System.Diagnostics.StackTrace>();
 
-        public static System.Diagnostics.StackTrace GetStackTraceForTempFile(string filename)
+        // Process-wide monotonic counter appended to each generated name to guarantee
+        // uniqueness. The timestamp is only second-precision and the Guid is truncated to
+        // 8 characters, so under load (many temp files created in the same second by the
+        // same caller) those alone can collide, which would produce duplicate file paths
+        // and throw from the m_fileTrace.Add below.
+        private static long m_uniqueCounter;
+
+        public static System.Diagnostics.StackTrace? GetStackTraceForTempFile(string filename)
         {
             lock (m_lock)
                 if (m_fileTrace.ContainsKey(filename))
@@ -53,15 +60,20 @@ namespace Duplicati.Library.Utility
                     return null;
         }
 
-        private static string GenerateUniqueName()
+        internal static string GenerateUniqueName()
         {
+            // The trailing sequence number guarantees a unique name even when the caller,
+            // second-precision timestamp, and truncated Guid all coincide.
+            var seq = System.Threading.Interlocked.Increment(ref m_uniqueCounter);
             var st = new System.Diagnostics.StackTrace();
             foreach (var f in st.GetFrames())
-                if (f.GetMethod().DeclaringType.Assembly != typeof(TempFile).Assembly)
+            {
+                var method = f.GetMethod();
+                if (method?.DeclaringType is { } type && type.Assembly != typeof(TempFile).Assembly)
                 {
-                    var n = string.Format("{0}_{1}_{2}_{3}", f.GetMethod().DeclaringType.FullName, f.GetMethod().Name, Library.Utility.Utility.SerializeDateTime(DateTime.UtcNow), Guid.NewGuid().ToString().Substring(0, 8));
+                    var n = string.Format("{0}_{1}_{2}_{3}_{4}", type.FullName, method.Name, Library.Utility.Utility.SerializeDateTime(DateTime.UtcNow), Guid.NewGuid().ToString().Substring(0, 8), seq);
                     if (n.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
-                        n = string.Format("{0}_{1}_{2}_{3}", f.GetMethod().DeclaringType.Name, f.GetMethod().Name, Library.Utility.Utility.SerializeDateTime(DateTime.UtcNow), Guid.NewGuid().ToString().Substring(0, 8));
+                        n = string.Format("{0}_{1}_{2}_{3}_{4}", type.Name, method.Name, Library.Utility.Utility.SerializeDateTime(DateTime.UtcNow), Guid.NewGuid().ToString().Substring(0, 8), seq);
                     if (n.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) < 0)
                     {
                         lock (m_lock)
@@ -69,14 +81,15 @@ namespace Duplicati.Library.Utility
                         return n;
                     }
                 }
+            }
 
-            var s = Guid.NewGuid().ToString();
+            var s = string.Format("{0}_{1}", Guid.NewGuid(), seq);
             lock (m_lock)
                 m_fileTrace.Add(s, st);
             return s;
         }
 #else
-        private static string GenerateUniqueName()
+        internal static string GenerateUniqueName()
         {
             return APPLICATION_PREFIX + Guid.NewGuid().ToString();
         }
@@ -93,9 +106,9 @@ namespace Duplicati.Library.Utility
         private static IEnumerable<string> GetApplicationTempFiles()
         {
 #if DEBUG
-            return SystemIO.IO_OS.GetFiles(TempFolder.SystemTempPath, "Duplicati*");
+            return SystemIO.IO_OS.GetFiles(new PathString(TempFolder.SystemTempPath), "Duplicati*");
 #else
-            return SystemIO.IO_OS.GetFiles(TempFolder.SystemTempPath, APPLICATION_PREFIX + "*");
+            return SystemIO.IO_OS.GetFiles(new PathString(TempFolder.SystemTempPath), APPLICATION_PREFIX + "*");
 #endif
         }
 
@@ -103,7 +116,7 @@ namespace Duplicati.Library.Utility
         /// Removes all old temporary files for this application.
         /// </summary>
         /// <param name="errorcallback">An optional callback method for logging errors</param>
-        public static void RemoveOldApplicationTempFiles(Action<string, Exception> errorcallback = null)
+        public static void RemoveOldApplicationTempFiles(Action<string, Exception>? errorcallback = null)
         {
 #if DEBUG
             var expires = TimeSpan.FromHours(3);
@@ -136,8 +149,60 @@ namespace Duplicati.Library.Utility
             m_path = path;
             m_protect = false;
             if (!System.IO.File.Exists(m_path))
-                using (System.IO.File.Create(m_path))
-                { /*Dispose it immediately*/ }
+                CreateOwnerOnlyFile(m_path);
+        }
+
+        /// <summary>
+        /// Creates an empty file that only the current user can access.
+        /// Code that later opens the file for writing truncates it, which keeps the permissions.
+        /// </summary>
+        /// <param name="path">The path of the file to create</param>
+        private static void CreateOwnerOnlyFile(string path)
+        {
+            // The file must be created here, so a file that another user manages to place
+            // at the path after the check above is refused instead of being reused
+            using (SystemIO.IO_OS.FileOpenReadWriteOwnerOnly(new PathString(path), true, out var limitError))
+            {
+                // Elsewhere the mode is given when the file is created, and a filesystem without
+                // permissions is not reported, as before
+                if (limitError != null && OperatingSystem.IsWindows())
+                    LogPermissionsNotSet(path, limitError);
+            }
+        }
+
+        /// <summary>
+        /// Flag that keeps the warning about permissions that cannot be set to one per process
+        /// </summary>
+        private static int m_permissionWarningLogged;
+
+        /// <summary>
+        /// Applies owner-only permissions to a temporary file or folder on Windows.
+        /// The temporary folder can be on a filesystem without permissions, such as FAT on a RAM disk,
+        /// and that must not prevent the operation, so a failure is logged and otherwise ignored.
+        /// </summary>
+        /// <param name="path">The path the permissions are applied to</param>
+        /// <param name="apply">The method that applies the permissions</param>
+        internal static void TrySetWindowsPermissions(string path, Action apply)
+        {
+            try
+            {
+                apply();
+            }
+            catch (Exception ex)
+            {
+                LogPermissionsNotSet(path, ex);
+            }
+        }
+
+        /// <summary>
+        /// Logs that a temporary file or folder could not be limited to the current user, once per process
+        /// </summary>
+        /// <param name="path">The path of the file or folder</param>
+        /// <param name="ex">The error that prevented it</param>
+        private static void LogPermissionsNotSet(string path, Exception ex)
+        {
+            if (System.Threading.Interlocked.Exchange(ref m_permissionWarningLogged, 1) == 0)
+                Logging.Log.WriteWarningMessage("TempFile", "TempPermissionsNotSet", ex, "Failed to restrict access to the temporary item \"{0}\", other users may be able to read temporary files: {1}", path, ex.Message);
         }
 
         /// <summary>
@@ -150,9 +215,21 @@ namespace Duplicati.Library.Utility
             set { m_protect = value; }
         }
 
-        public static implicit operator string(TempFile path)
+        [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(path))]
+        public static implicit operator string?(TempFile? path)
         {
             return path == null ? null : path.m_path;
+        }
+
+        /// <summary>
+        /// Converts the temporary file to the path it uses, for the file system calls.
+        /// The path is made by Duplicati, so it does not need any other handling.
+        /// </summary>
+        /// <param name="path">The temporary file.</param>
+        /// <returns>The path of the temporary file.</returns>
+        public static implicit operator PathString(TempFile path)
+        {
+            return new PathString(path?.m_path!);
         }
 
         public static implicit operator TempFile(string path)
@@ -189,7 +266,8 @@ namespace Duplicati.Library.Utility
             {
                 if (!m_protect && m_path != null && System.IO.File.Exists(m_path))
                     System.IO.File.Delete(m_path);
-                m_path = null;
+                // Cleared on dispose; a disposed file is not used
+                m_path = null!;
             }
             catch
             {

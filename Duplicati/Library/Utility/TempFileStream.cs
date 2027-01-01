@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,7 +19,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
 
 using System.IO;
 using System.Threading;
@@ -78,6 +77,21 @@ public class TempFileStream : StreamUtil.WrappingAsyncStream
         var tempFile = new TempFile();
         return new TempFileStream(tempFile, File.Open(tempFile.Name, FileMode.Open, FileAccess.ReadWrite, FileShare.None));
     }
+
+    /// <summary>
+    /// Reads from the file directly. The base class runs a read through the asynchronous one and waits for
+    /// it, and the file is not opened for asynchronous use, so each read would go through the thread pool.
+    /// </summary>
+    /// <inheritdoc/>
+    public override int Read(byte[] buffer, int offset, int count)
+        => stream.Read(buffer, offset, count);
+
+    /// <summary>
+    /// Writes to the file directly, for the same reason as <see cref="Read(byte[], int, int)"/>
+    /// </summary>
+    /// <inheritdoc/>
+    public override void Write(byte[] buffer, int offset, int count)
+        => stream.Write(buffer, offset, count);
 
     /// <inheritdoc/>
     protected override Task<int> ReadImplAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)

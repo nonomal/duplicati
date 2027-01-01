@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -18,6 +18,7 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
+
 using Duplicati.Server.Serialization;
 
 namespace Duplicati.GUI.TrayIcon
@@ -29,5 +30,13 @@ namespace Duplicati.GUI.TrayIcon
         long LastEventID { get; }
         long LastDataUpdateID { get; }
         long LastNotificationUpdateID { get; }
+        /// <summary>
+        /// Whether the server is running a task
+        /// </summary>
+        bool HasActiveTask { get; }
+        /// <summary>
+        /// The name of the backup the running task belongs to, or <c>null</c> if there is none or it is not known
+        /// </summary>
+        string? ActiveBackupName { get; }
     }
 }

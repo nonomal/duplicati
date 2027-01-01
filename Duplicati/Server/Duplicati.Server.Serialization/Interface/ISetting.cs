@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -29,7 +29,7 @@ namespace Duplicati.Server.Serialization.Interface
         /// <summary>
         /// The filter expression
         /// </summary>
-        string Filter { get; }
+        string? Filter { get; }
         /// <summary>
         /// The setting option
         /// </summary>
@@ -37,12 +37,12 @@ namespace Duplicati.Server.Serialization.Interface
         /// <summary>
         /// The setting value
         /// </summary>
-        string Value { get; set; }
+        string? Value { get; set; }
 
         /// <summary>
         /// The actual option arguments
         /// </summary>
-        Library.Interface.ICommandLineArgument Argument { get; }
+        Library.Interface.ICommandLineArgument? Argument { get; }
 
     }
 }

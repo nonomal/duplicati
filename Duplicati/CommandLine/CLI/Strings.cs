@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -28,12 +28,14 @@ namespace Duplicati.CommandLine.Strings
         public static string WrongNumberOfCommandsError_v2(int actualcommands, int expectedcommands, string[] commands) { return LC.L(@"Found {0} commands but expected {1}, commands: 
 {2}", actualcommands, expectedcommands, string.Join(System.Environment.NewLine, commands ?? new string[0])); }
         public static string InvalidCommandError(string commandname) { return LC.L(@"Command not supported: {0}", commandname); }
+        public static string InvalidTestSampleCountError(string value) { return LC.L(@"The number of samples to test must be a number, or ""all"", but was: {0}", value); }
         public static string NoFilesetsMatching { get { return LC.L(@"No filesets matched the criteria."); } }
         public static string WouldDeleteBackups { get { return LC.L(@"The following filesets would be deleted:"); } }
         public static string DeletedBackups { get { return LC.L(@"These filesets were deleted:"); } }
         public static string SupportedBackendsHeader { get { return LC.L(@"Supported backends:"); } }
         public static string SupportedCompressionModulesHeader { get { return LC.L(@"Supported compression modules:"); } }
         public static string SupportedEncryptionModulesHeader { get { return LC.L(@"Supported encryption modules:"); } }
+        public static string SupportedParityModulesHeader { get { return LC.L(@"Supported parity modules:"); } }
         public static string SupportedOptionsHeader { get { return LC.L(@"Supported options:"); } }
         public static string ModuleIsLoadedAutomatically { get { return LC.L(@"Module is loaded automatically. Use --{0} to prevent this.", "disable-module"); } }
         public static string ModuleIsNotLoadedAutomatically { get { return LC.L(@"Module is not loaded automatically Use --{0} to load it.", "enable-module"); } }
@@ -54,12 +56,39 @@ namespace Duplicati.CommandLine.Strings
         public static string QuietConsoleOptionLong { get { return LC.L(@"If this option is set, progress reports and other messages that would normally go to the console will be redirected to the log."); } }
         public static string QuietConsoleOptionShort { get { return LC.L(@"Disable console output"); } }
         public static string SkippingSourceArgumentsOnNonBackupOperation { get { return @"The --source argument was specified in the parameter file, but the current operation is not a backup operation, so the argument is ignored."; } }
+        public static string SkippingTargetArgumentOnTestFilters { get { return @"The --target argument was specified in the parameter file, but the test-filters operation has no target, so the argument is ignored."; } }
         public static string AutoUpdateOptionShort { get { return LC.L(@"Toggle automatic updates"); } }
         public static string AutoUpdateOptionLong { get { return LC.L(@"Set this option if you prefer to have the commandline version automatically update"); } }
         public static string PortableModeOptionShort { get { return LC.L(@"Use portable mode"); } }
-        public static string PortableModeOptionLong { get { return LC.L(@"If this option is set, the configuration files will be stored in a data subfolder of the Duplicati installation folder. This is useful for running from a USB stick or other portable media."); } }
+        public static string PortableModeOptionLong { get { return LC.L(@"If this option is set, the configuration files will be stored in a data subfolder of the {AppName} installation folder. This is useful for running from a USB stick or other portable media."); } }
         public static string DataFolderOptionShort { get { return LC.L(@"Data folder"); } }
         public static string DataFolderOptionLong { get { return LC.L(@"The folder where data is stored. This is the folder where the database and other files are stored."); } }
+        public static string AllowedBackendModulesShort { get { return LC.L(@"Allowed backends"); } }
+        public static string AllowedBackendModulesLong { get { return LC.L(@"Comma-separated list of backend protocol keys that are allowed to be used. If this option is not specified, all available backends are allowed. Use this option to restrict the backends that can be used, for example in a managed environment. Example: --allowed-backend-modules=file,ftp,s3"); } }
+        public static string AllowedEncryptionModulesShort { get { return LC.L(@"Allowed encryption modules"); } }
+        public static string AllowedEncryptionModulesLong { get { return LC.L(@"Comma-separated list of encryption module file extensions that are allowed to be used. If this option is not specified, all available encryption modules are allowed. Use this option to restrict the encryption modules that can be used, for example in a managed environment. Example: --allowed-encryption-modules=aes,gpg"); } }
+        public static string AllowedCompressionModulesShort { get { return LC.L(@"Allowed compression modules"); } }
+        public static string AllowedCompressionModulesLong { get { return LC.L(@"Comma-separated list of compression module file extensions that are allowed to be used. If this option is not specified, all available compression modules are allowed. Use this option to restrict the compression modules that can be used, for example in a managed environment. Example: --allowed-compression-modules=zip"); } }
+        public static string RestoreTestStarted(System.DateTime time) { return LC.L(@"Restore test started at {0}", time); }
+        public static string CancelKeyStopping { get { return LC.L(@"Stopping the operation cleanly, this can take a while. Press Ctrl+C again to abort it."); } }
+        public static string CancelKeyAborting { get { return LC.L(@"Aborting the operation. Press Ctrl+C again to exit at once, which can leave the local database to be repaired."); } }
+        public static string BackupRestoreTestStarting { get { return LC.L(@"Testing restore of a sample from the backup ..."); } }
+        public static string BackupRestoreTestSummary(long tested, long passed, long failed, long skipped) { return LC.L(@"  Restore test: {0} file(s) tested, {1} passed, {2} failed, {3} skipped", tested, passed, failed, skipped); }
+        public static string RestoreTestSummary(string mode, long version, int seed) { return LC.L(@"Restore test completed for version {0} in {1} mode (seed {2})", version, mode, seed); }
+        public static string RestoreTestFilesSummary(long tested, long passed, long failed, long skipped) { return LC.L(@"  Files tested: {0}, passed: {1}, failed: {2}, skipped: {3}", tested, passed, failed, skipped); }
+        public static string RestoreTestDiskImagesSummary(long tested, long failed, long skipped) { return LC.L(@"  Disk images checked: {0}, failed: {1}, skipped: {2}", tested, failed, skipped); }
+        public static string RestoreTestDataSummary(string restored, string downloaded, long volumes) { return LC.L(@"  Data verified: {0}, downloaded: {1} in {2} remote volume(s)", restored, downloaded, volumes); }
+        public static string RestoreTestDatabaseRecreated { get { return LC.L(@"  Database: recreated from the remote destination"); } }
+        public static string RestoreTestDatabaseReused { get { return LC.L(@"  Database: existing local database used"); } }
+        public static string RestoreTestDuration(System.TimeSpan duration) { return LC.L(@"  Duration: {0:hh\:mm\:ss}", duration); }
+        public static string RestoreTestBudgetExceeded(string reason) { return LC.L(@"  Budget exceeded: {0}", reason); }
+        public static string RestoreTestFailuresHeader(long count) { return LC.L(@"  {0} file(s) failed verification:", count); }
+        public static string RestoreTestFailureLine(string path, string reason, string expected, string actual) { return LC.L(@"    {0}: {1} (expected: {2}, actual: {3})", path, reason, expected, actual); }
+        public static string RestoreTestSourceDifferencesHeader(long count) { return LC.L(@"  {0} file(s) differ from the source:", count); }
+        public static string RestoreTestSourceDifferenceLine(string path, string reason) { return LC.L(@"    {0}: {1}", path, reason); }
+        public static string RestoreTestAndMore(long count, string optionname) { return LC.L(@"    ... and {0} more (use --{1} to see all)", count, optionname); }
+        public static string RestoreTestNoFilesTested { get { return LC.L(@"No files were tested, is the backup empty or excluded by the filters?"); } }
+        public static string RestoreTestAllPassed(long count) { return LC.L(@"All {0} tested file(s) were restored and verified successfully", count); }
 
         // ReSharper disable once UnusedMember.Global
         // This is a placeholder message that is intended to be used with the code

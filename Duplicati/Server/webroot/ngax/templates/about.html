@@ -9,7 +9,7 @@
     </ul>
 
     <div ng-show="Page == 'general'" class="about-general">
-        <div class="about-general__block"
+        <div class="about-general-block"
             translate
             translate-params-appname="brandingService.appName" 
             translate-params-dev1="'Kenneth Skovhede'" 
@@ -24,21 +24,35 @@
             {{appname}} was primarily developed by <a href="{{mail1}}">{{dev1}}</a> and <a href="{{mail2}}">{{dev2}}</a>. {{appname}} can be downloaded from <a href="{{websitelink}}">{{websitename}}</a>. {{appname}} is licensed under the <a href="{{licenselink}}">{{licensename}}</a>.
         </div>
 
-        <div class="about-general__block">
+        <div class="about-general-block">
             <div translate translate-params-appname="brandingService.appName" translate-params-version="sysinfo.ServerVersionName || 'unknown'">You are currently running {{appname}} {{version}}</div>
 
             <div translate ng-show="state.updatedVersion != null &amp;&amp; state.updateDownloadLink != null &amp;&amp; !state.updateReady &amp;&amp; state.updaterState == 'Waiting'">
                 Update <a href ng-click="doShowUpdateChangelog()">{{state.updatedVersion}}</a> is available. <a href="{{state.updateDownloadLink}}">Download now</a>
             </div>
 
+            <a ng-show="updateInstall.canInstall()" href ng-click="updateInstall.install()" translate>Install update now</a>
+            <div ng-show="state.updatedVersion != null &amp;&amp; state.updaterState == 'Waiting' &amp;&amp; !updateInstall.installSupported() &amp;&amp; updateInstall.unsupportedReason()" translate translate-params-reason="updateInstall.unsupportedReason()">The update cannot be installed automatically: {{reason}}</div>
+            <div ng-show="updateInstall.installing() &amp;&amp; state.updaterState != 'Downloading'">{{updateInstall.stateLabel()}}</div>
+            <a ng-show="updateInstall.canCancel()" href ng-click="updateInstall.cancel()" translate>Cancel update</a>
+
             <a ng-show="state.updaterState == 'Waiting'" href ng-click="doCheckForUpdates()" translate>Check for updates now</a>
             <div ng-show="state.updaterState == 'Checking'"  translate>Checking for updates …</div>
+            <div class="error-color" ng-show="updateCheckResult() == 'error'" translate translate-params-error="state.updateCheckError">Could not check for updates: {{error}}</div>
+            <div ng-show="updateCheckResult() == 'latest'" translate>You are running the latest version</div>
 
             <progress-bar ng-show="state.updaterState == 'Downloading'" ng-text="'Downloading update …'", ng-progress="state.updateDownloadProgress">
             </progress-bar>
         </div>
 
-        <div class="about-general__block">
+        <div class="about-general-block" ng-show="serverRestart.supported() || serverRestart.unsupportedReason()">
+            <a ng-show="serverRestart.canRestart()" href ng-click="serverRestart.restart()" translate translate-params-appname="brandingService.appName">Restart {{appname}}</a>
+            <div ng-show="serverRestart.requestPending" translate>Requesting a restart …</div>
+            <div ng-show="serverRestart.restarting" translate translate-params-appname="brandingService.appName">{{appname}} is restarting. This page reconnects when it is back.</div>
+            <div ng-show="!serverRestart.supported() &amp;&amp; serverRestart.unsupportedReason()" translate translate-params-appname="brandingService.appName" translate-params-reason="serverRestart.unsupportedReason()">{{appname}} cannot be restarted from here: {{reason}}</div>
+        </div>
+
+        <div class="about-general-block">
             <div class="prewrapped-text" ng-show="Acknowledgements">{{Acknowledgements}}</div>
             <div class="prewrapped-text" ng-hide="Acknowledgements" translate="">Loading …</div>
         </div>
@@ -63,9 +77,9 @@
         <h2 translate>System properties</h2>
         <ul style="overflow: auto;">
             <li ng-repeat="(key,value) in sysinfo" ng-if="key != 'Options' &amp;&amp; key != 'CompressionModules' &amp;&amp; key != 'EncryptionModules' &amp;&amp; key != 'BackendModules' &amp;&amp; key != 'GenericModules' &amp;&amp; key != 'WebModules' &amp;&amp; key != 'ConnectionModules' &amp;&amp; key != 'GroupedBackendModules'">{{key}} : {{value}}</li>
-            <li translate>Backend modules: <p style="display: inline" ng-repeat="item in sysinfo.BackendModules">{{item.Key}} </p></li>
-            <li translate>Compression modules: <p style="display: inline" ng-repeat="item in sysinfo.CompressionModules">{{item.Key}} </p></li>
-            <li translate>Encryption modules: <p style="display: inline" ng-repeat="item in sysinfo.EncryptionModules">{{item.Key}} </p></li>
+            <li><span translate>Backend modules:</span> <p style="display: inline" ng-repeat="item in sysinfo.BackendModules">{{item.Key}} </p></li>
+            <li><span translate>Compression modules:</span> <p style="display: inline" ng-repeat="item in sysinfo.CompressionModules">{{item.Key}} </p></li>
+            <li><span translate>Encryption modules:</span> <p style="display: inline" ng-repeat="item in sysinfo.EncryptionModules">{{item.Key}} </p></li>
         </ul>
 
         <h2 translate>Server state properties</h2>

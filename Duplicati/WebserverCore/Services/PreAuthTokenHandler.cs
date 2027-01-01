@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -65,10 +65,6 @@ public class PreAuthTokenHandler(
         var authHeader = Request.Headers["Authorization"].ToString();
         if (!string.IsNullOrWhiteSpace(authHeader) && authHeader.StartsWith(SchemePrefix, StringComparison.OrdinalIgnoreCase))
             token = authHeader.Substring(SchemePrefix.Length).Trim();
-
-        // Support for websocket authentication (should be fixed with messages)
-        if (string.IsNullOrWhiteSpace(authHeader) && string.IsNullOrWhiteSpace(token))
-            token = Request.Query["token"];
 
         if (!string.IsNullOrWhiteSpace(token) && config.AllowedTokens.Contains(token))
         {

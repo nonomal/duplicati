@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,7 +19,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-using System;
 using System.Collections.Generic;
 
 namespace Duplicati.Library.Main
@@ -40,7 +39,7 @@ namespace Duplicati.Library.Main
         /// <summary>
         /// The lookup table of contained metadata values
         /// </summary>
-        Dictionary<string, string> Values { get; }
+        Dictionary<string, string?> Values { get; }
     }
 }
 

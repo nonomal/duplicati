@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -25,16 +25,18 @@ using Duplicati.Server;
 using Duplicati.WebserverCore.Abstractions;
 using Duplicati.WebserverCore.Exceptions;
 using Microsoft.AspNetCore.Mvc;
+using PathString = Duplicati.Library.Common.IO.PathString;
 
 namespace Duplicati.WebserverCore.Endpoints.V1;
 
 public class Filesystem : IEndpointV1
 {
+    private static string LOGTAG = Library.Logging.Log.LogTagFromType<Filesystem>();
     private record FilesystemInput(string path);
     public static void Map(RouteGroupBuilder group)
     {
-        group.MapPost("/filesystem", ([FromQuery] bool? onlyFolders, [FromQuery] bool? showHidden, [FromBody] FilesystemInput input)
-            => Execute(input.path, onlyFolders ?? false, showHidden ?? false))
+        group.MapPost("/filesystem", ([FromServices] Server.Database.Connection connection, [FromQuery] bool? onlyFolders, [FromQuery] bool? showHidden, [FromBody] FilesystemInput input)
+            => Execute(connection, input.path, onlyFolders ?? false, showHidden ?? false))
             .RequireAuthorization();
 
         group.MapPost("/filesystem/validate", ([FromBody] FilesystemInput input)
@@ -71,13 +73,17 @@ public class Filesystem : IEndpointV1
         throw new NotFoundException("The path does not exist");
     }
 
-    private static IEnumerable<Dto.TreeNodeDto> Execute(string path, bool onlyFolders, bool showHidden)
+    private static IReadOnlyDictionary<string, string?> GetApplicationSettings(Server.Database.Connection connection)
+        => connection.Settings.GroupBy(x => x.Name.StartsWith("--") ? x.Name.Substring(2) : x.Name, x => x.Value).ToDictionary(x => x.Key, x=> x.FirstOrDefault());
+
+    private static IEnumerable<Dto.TreeNodeDto> Execute(Server.Database.Connection connection, string path, bool onlyFolders, bool showHidden)
     {
         if (string.IsNullOrEmpty(path))
             throw new BadRequestException("No path was found");
 
         string? specialpath = null;
         string? specialtoken = null;
+        string? pluginkey = null;
 
         if (path.StartsWith("%", StringComparison.Ordinal))
         {
@@ -91,10 +97,14 @@ public class Filesystem : IEndpointV1
                     specialpath = node.resolvedpath;
                     specialtoken = node.id;
                 }
+                else
+                {
+                    pluginkey = tk;
+                }
             }
         }
 
-        path = ExpandPath(path);
+        path = pluginkey == null ? ExpandPath(path) : path;
 
         try
         {
@@ -113,6 +123,25 @@ public class Filesystem : IEndpointV1
                         .Select(TryCreateTreeNodeForDrive) // This will try to create a TreeNode for selected drives
                         .WhereNotNull(); // This filters out such entries that could not be created
             }
+            else if (pluginkey != null)
+            {
+                var plugin = FilesystemPlugins.KnownPlugins.GetPlugins(GetApplicationSettings(connection)).FirstOrDefault(x => x.RootName == pluginkey);
+                if (plugin == null)
+                {
+                    Library.Logging.Log.WriteWarningMessage(LOGTAG, "NonExistingPlugin", null, $"Requested plugin key {pluginkey} which is not supported");
+                    res = Enumerable.Empty<Dto.TreeNodeDto>();
+                }
+                else
+                {
+                    res = plugin.GetEntries(path.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries));
+                }
+            }
+            else if (OperatingSystem.IsWindows() && IsUncPathWithoutShare(path))
+            {
+                // The UI lists every parent of a path such as \\server\share\folder, but \\ and \\server\
+                // are not folders and cannot be listed
+                res = Enumerable.Empty<Dto.TreeNodeDto>();
+            }
             else
             {
                 res = ListFolderAsNodes(path, onlyFolders, showHidden);
@@ -121,7 +150,7 @@ public class Filesystem : IEndpointV1
             if ((path.Equals("/") || path.Equals("")) && specialtoken == null)
             {
                 // Prepend special folders
-                res = SpecialFolders.Nodes
+                res = SpecialFolders.ListedNodes
                     .Select(x => new Dto.TreeNodeDto()
                     {
                         id = x.id,
@@ -135,10 +164,13 @@ public class Filesystem : IEndpointV1
                         systemFile = false,
                         fileSize = -1,
                         resolvedpath = x.resolvedpath,
+                        kind = x.kind,
                         check = false
-
                     })
-                    .Union(res);
+                    // Add plugins for Hyper-V and MSSQL
+                    .Concat(FilesystemPlugins.KnownPlugins.GetPlugins(GetApplicationSettings(connection))
+                        .SelectMany(plugin => plugin.GetEntries(Array.Empty<string>())))
+                    .Concat(res);
             }
 
             if (specialtoken != null && specialpath != null)
@@ -148,24 +180,50 @@ public class Filesystem : IEndpointV1
                     id = specialtoken + x.id.Substring(specialpath.Length),
                     text = x.text,
                     iconCls = x.iconCls,
-                    cls = "folder",
+                    cls = x.cls,
                     leaf = x.leaf,
                     hidden = x.hidden,
                     symlink = x.symlink,
+                    symlinkTarget = x.symlinkTarget,
                     temporary = x.temporary,
                     systemFile = x.systemFile,
-                    fileSize = -1,
+                    fileSize = x.fileSize,
                     resolvedpath = x.id,
+                    kind = x.kind,
                     check = false
                 });
             }
 
             return res.ToList();
         }
+        catch (UserReportedHttpException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             throw new Exception($"Failed to process the path: {ex.Message}", ex);
         }
+    }
+
+    /// <summary>
+    /// Returns true if the path is a UNC path that stops before the share name, such as \\ or \\server\
+    /// </summary>
+    /// <param name="path">The Windows path to check</param>
+    /// <returns>True if the path names no share</returns>
+    public static bool IsUncPathWithoutShare(string path)
+    {
+        string rest;
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            rest = path.Substring(@"\\?\UNC\".Length);
+        else if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
+            return false;
+        else if (path.StartsWith(@"\\", StringComparison.Ordinal))
+            rest = path.Substring(2);
+        else
+            return false;
+
+        return rest.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries).Length < 2;
     }
 
     /// <summary>
@@ -196,6 +254,12 @@ public class Filesystem : IEndpointV1
                         : driveInfo.VolumeLabel + " - " + driveInfo.RootDirectory.FullName.Replace('\\', ' ')
                     ) + "(" + driveInfo.DriveType + ")",
                 iconCls = "x-tree-icon-drive",
+                kind = driveInfo.DriveType switch
+                {
+                    DriveType.Network => "drive:network",
+                    DriveType.Removable => "drive:removable",
+                    _ => "drive"
+                },
                 cls = "folder",
                 leaf = false,
                 hidden = false,
@@ -218,7 +282,7 @@ public class Filesystem : IEndpointV1
     private static IEnumerable<Dto.TreeNodeDto> ListFolderAsNodes(string entrypath, bool skipFiles, bool showHidden)
     {
         //Helper function for finding out if a folder has sub elements
-        Func<string, bool> hasSubElements = (p) => skipFiles ? Directory.EnumerateDirectories(p).Any() : Directory.EnumerateFileSystemEntries(p).Any();
+        Func<string, bool> hasSubElements = (p) => skipFiles ? SystemIO.IO_OS.EnumerateDirectories(new PathString(p)).Any() : SystemIO.IO_OS.EnumerateFileSystemEntries(new PathString(p)).Any();
 
         //Helper function for dealing with exceptions when accessing off-limits folders
         Func<string, bool> isEmptyFolder = (p) =>
@@ -243,16 +307,29 @@ public class Filesystem : IEndpointV1
             return -1;
         };
 
-        foreach (var s in SystemIO.IO_OS.EnumerateFileSystemEntries(entrypath)
+        List<string> entries;
+        try
+        {
+            entries = SystemIO.IO_OS.EnumerateFileSystemEntries(new PathString(entrypath)).ToList();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // The folder may not be listed. The compatibility junctions in a Windows profile, such as
+            // Cookies and Application Data, deny List folder to Everyone, so they cannot be expanded.
+            // The listing of the parent already reports such a folder as locked
+            throw new ForbiddenException($"Access to the folder is denied: {entrypath}");
+        }
+
+        foreach (var s in entries
             // Group directories first
-            .OrderByDescending(f => SystemIO.IO_OS.GetFileAttributes(f) & FileAttributes.Directory)
+            .OrderByDescending(f => SystemIO.IO_OS.GetFileAttributes(new PathString(f)) & FileAttributes.Directory)
             // Sort both groups (directories and files) alphabetically
             .ThenBy(f => f))
         {
             Dto.TreeNodeDto? tn = null;
             try
             {
-                var attr = SystemIO.IO_OS.GetFileAttributes(s);
+                var attr = SystemIO.IO_OS.GetFileAttributes(new PathString(s));
                 var isSymlink = SystemIO.IO_OS.IsSymlink(s, attr);
                 var isFolder = attr.HasFlag(FileAttributes.Directory);
                 var isFile = !isFolder;
@@ -286,10 +363,15 @@ public class Filesystem : IEndpointV1
                     systemFile = isSystem,
                     fileSize = fileSize,
                     iconCls = isFolder ? (accessible ? (isSymlink ? "x-tree-icon-symlink" : "x-tree-icon-parent") : "x-tree-icon-locked") : "x-tree-icon-leaf",
+                    // Symlinks are flagged by the symlink property instead
+                    kind = accessible ? null : "locked",
                     leaf = isLeaf,
                     cls = isFolder ? "folder" : "file",
                     check = false,
-                    resolvedpath = isSymlink ? SystemIO.IO_OS.GetSymlinkTarget(s) : null
+                    // resolvedpath is the path of the entry when it is listed below a special folder
+                    // such as %HOME%, and is not needed otherwise, so the link target has its own field
+                    resolvedpath = null,
+                    symlinkTarget = isSymlink ? SystemIO.IO_OS.GetSymlinkTarget(new PathString(s)) : null
                 };
             }
             catch

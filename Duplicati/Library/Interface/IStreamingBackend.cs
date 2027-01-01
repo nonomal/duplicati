@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -47,5 +47,9 @@ namespace Duplicati.Library.Interface
         /// <param name="cancelToken">Token to cancel the operation.</param>
         Task GetAsync(string remotename, System.IO.Stream stream, CancellationToken cancelToken);
 
+        /// <summary>
+        /// Indicates whether the backend supports streaming operations.
+        /// </summary>
+        bool SupportsStreaming { get; }
     }
 }

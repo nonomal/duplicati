@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -21,6 +21,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Duplicati.Library.Utility;
 using Duplicati.Library.Interface;
 
 namespace Duplicati.Library.Main.Operation.Backup
@@ -32,17 +35,42 @@ namespace Duplicati.Library.Main.Operation.Backup
     {
         private static readonly string METALOGTAG = Logging.Log.LogTagFromType(typeof(MetadataGenerator)) + ".Metadata";
 
-        public static Dictionary<string, string> GenerateMetadata(ISourceProviderEntry entry, System.IO.FileAttributes attributes, Options options)
+        /// <summary>
+        /// Generates the metadata for an entry that is backed up. Reading the metadata is a
+        /// synchronous call that does not look at the cancellation token, and one that is stuck,
+        /// as on a network share that stopped answering, would hold up the backup; so the metadata
+        /// is read on its own, and it is no longer waited for once the operation is aborted.
+        /// </summary>
+        /// <param name="entry">The entry to read the metadata of</param>
+        /// <param name="attributes">The attributes of the entry</param>
+        /// <param name="options">The options for the operation</param>
+        /// <param name="token">The token that aborts the operation</param>
+        /// <returns>The metadata</returns>
+        public static Task<Dictionary<string, string?>> GenerateMetadataUnlessAbortedAsync(ISourceProviderEntry entry, System.IO.FileAttributes attributes, Options options, CancellationToken token)
+            => Task.Run(() => GenerateMetadataAsync(entry, attributes, options, token), CancellationToken.None).UntilCancelledAsync(token);
+
+        public static async Task<Dictionary<string, string?>> GenerateMetadataAsync(ISourceProviderEntry entry, System.IO.FileAttributes attributes, Options options, CancellationToken token)
         {
             try
             {
-                Dictionary<string, string> metadata;
+                Dictionary<string, string?>? metadata;
 
                 if (!options.SkipMetadata)
                 {
-                    metadata = entry.MinorMetadata;
+                    // The minor metadata holds the permissions, which some file systems cannot give;
+                    // that must not cost the timestamps and attributes that are added below
+                    try
+                    {
+                        metadata = await entry.GetMinorMetadata(token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        LogExceptionHelper.LogCommonWarning(ex, METALOGTAG, "MinorMetadataReadFailed", entry.Path, "Failed to read the permissions and extended attributes of \"{0}\", storing the timestamps and attributes only");
+                        metadata = null;
+                    }
+
                     if (metadata == null)
-                        metadata = new Dictionary<string, string>();
+                        metadata = new Dictionary<string, string?>();
 
                     if (!metadata.ContainsKey("CoreAttributes"))
                         metadata["CoreAttributes"] = attributes.ToString();
@@ -73,7 +101,7 @@ namespace Duplicati.Library.Main.Operation.Backup
                 }
                 else
                 {
-                    metadata = new Dictionary<string, string>();
+                    metadata = new Dictionary<string, string?>();
                 }
 
                 return metadata;
@@ -81,7 +109,7 @@ namespace Duplicati.Library.Main.Operation.Backup
             catch (Exception ex)
             {
                 LogExceptionHelper.LogCommonWarning(ex, METALOGTAG, "MetadataProcessFailed", entry.Path, "Failed to process metadata on \"{0}\", storing empty metadata");
-                return new Dictionary<string, string>();
+                return new Dictionary<string, string?>();
             }
         }
     }

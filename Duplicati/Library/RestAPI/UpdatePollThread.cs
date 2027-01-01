@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -33,17 +33,49 @@ namespace Duplicati.Server
     /// </summary>
     public class UpdatePollThread(Connection connection, EventPollNotify eventPollNotify)
     {
-        private Thread m_thread;
+        private static readonly string LOGTAG = Library.Logging.Log.LogTagFromType<UpdatePollThread>();
+
+        /// <summary>
+        /// Raised on the poll thread when an update check finds a version newer than the running one
+        /// </summary>
+        public event Action<UpdateInfo>? UpdateFound;
+
+        private Thread? m_thread;
         private volatile bool m_terminated = false;
         private volatile bool m_forceCheck = false;
         private readonly object m_lock = new object();
-        private AutoResetEvent m_waitSignal;
+        private readonly AutoResetEvent m_waitSignal = new AutoResetEvent(false);
         private double m_downloadProgress;
         private bool m_disableChecks = false;
+        private volatile bool m_installInProgress = false;
 
         public bool IsUpdateRequested { get; private set; } = false;
 
+        /// <summary>
+        /// True while an install is driven from outside the poll thread; checks are suspended and the state is not reset
+        /// </summary>
+        public bool InstallInProgress => m_installInProgress;
+
         public UpdatePollerStates ThreadState { get; private set; }
+
+        /// <summary>
+        /// Why the last update check could not be done, or null if it was done or none has run yet.
+        /// Set before the state returns to waiting, and cleared when a new check starts.
+        /// </summary>
+        public string? LastCheckError { get; private set; }
+
+        /// <summary>
+        /// When the last update check finished, in UTC, or null if none has finished yet.
+        /// Set together with <see cref="LastCheckError"/>, so a client can tell that a check finished
+        /// even when it did not see the checking state.
+        /// </summary>
+        public DateTime? LastCheckFinished { get; private set; }
+
+        /// <summary>
+        /// Checks the update server; replaced by tests
+        /// </summary>
+        internal Func<ReleaseType, (UpdateInfo? Update, Exception? Error)> CheckForUpdate { get; set; }
+            = channel => (UpdaterManager.CheckForUpdate(channel, out var error), error);
         public double DownloadProgess
         {
             get { return m_downloadProgress; }
@@ -60,7 +92,6 @@ namespace Duplicati.Server
         public void Init(bool disableChecks)
         {
             m_disableChecks = disableChecks;
-            m_waitSignal = new AutoResetEvent(false);
             ThreadState = UpdatePollerStates.Waiting;
             m_thread = new Thread(Run)
             {
@@ -74,9 +105,50 @@ namespace Duplicati.Server
         {
             lock (m_lock)
             {
+                if (m_installInProgress)
+                    return;
                 m_forceCheck = true;
                 m_waitSignal.Set();
             }
+        }
+
+        /// <summary>
+        /// Suspends update checks while an install is driven from outside the poll thread
+        /// </summary>
+        public void BeginExternalInstall()
+        {
+            lock (m_lock)
+            {
+                m_installInProgress = true;
+                m_forceCheck = false;
+            }
+        }
+
+        /// <summary>
+        /// Reports the state of an external install
+        /// </summary>
+        /// <param name="state">The state to show</param>
+        /// <param name="progress">The progress, 0 to 1</param>
+        public void SetExternalInstallState(UpdatePollerStates state, double progress)
+        {
+            ThreadState = state;
+            m_downloadProgress = progress;
+            eventPollNotify.SignalNewEvent();
+        }
+
+        /// <summary>
+        /// Resumes update checks after an external install ended without the server exiting
+        /// </summary>
+        public void EndExternalInstall()
+        {
+            lock (m_lock)
+            {
+                m_installInProgress = false;
+                ThreadState = UpdatePollerStates.Waiting;
+                m_downloadProgress = 0;
+                m_waitSignal.Set();
+            }
+            eventPollNotify.SignalNewEvent();
         }
 
         public void Terminate()
@@ -100,6 +172,12 @@ namespace Duplicati.Server
 
             while (!m_terminated)
             {
+                if (m_installInProgress)
+                {
+                    m_waitSignal.WaitOne(TimeSpan.FromSeconds(5), true);
+                    continue;
+                }
+
                 var nextCheck = connection.ApplicationSettings.NextUpdateCheck;
 
                 var maxcheck = TimeSpan.FromDays(7);
@@ -109,6 +187,7 @@ namespace Duplicati.Server
                 }
                 catch
                 {
+                    Database.ServerSettings.ReportUnusableUpdateCheckInterval(connection.ApplicationSettings.UpdateCheckInterval);
                 }
 
                 // If we have some weirdness, just check now
@@ -128,6 +207,7 @@ namespace Duplicati.Server
                     lock (m_lock)
                         m_forceCheck = false;
 
+                    LastCheckError = null;
                     ThreadState = UpdatePollerStates.Checking;
                     eventPollNotify.SignalNewEvent();
 
@@ -139,12 +219,15 @@ namespace Duplicati.Server
 
                     try
                     {
-                        var update = UpdaterManager.CheckForUpdate(rt);
+                        var (update, error) = CheckForUpdate(rt);
                         if (update != null)
                             connection.ApplicationSettings.UpdatedVersion = update;
+                        else if (error != null)
+                            LastCheckError = error.Message;
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        LastCheckError = ex.Message;
                     }
 
                     // It could be that we have registered an update from a more unstable channel, 
@@ -184,7 +267,7 @@ namespace Duplicati.Server
                         connection.RegisterNotification(
                                     NotificationType.Information,
                                     "Found update",
-                                    updatedinfo.Displayname,
+                                    updatedinfo.Displayname ?? "",
                                     null,
                                     null,
                                     "update:new",
@@ -196,15 +279,29 @@ namespace Duplicati.Server
                                         return all.FirstOrDefault(x => x.Action == "update:new") ?? self;
                                     }
                                 );
+
+                        try
+                        {
+                            UpdateFound?.Invoke(updatedinfo);
+                        }
+                        catch (Exception ex)
+                        {
+                            Library.Logging.Log.WriteWarningMessage(LOGTAG, "UpdateFoundHandlerFailed", ex, "Failed to handle the update {0}: {1}", updatedinfo.Displayname, ex.Message);
+                        }
                     }
+
+                    LastCheckFinished = DateTime.UtcNow;
                 }
 
-                DownloadProgess = 0;
-
-                if (ThreadState != UpdatePollerStates.Waiting)
+                if (!m_installInProgress)
                 {
-                    ThreadState = UpdatePollerStates.Waiting;
-                    eventPollNotify.SignalNewEvent();
+                    DownloadProgess = 0;
+
+                    if (ThreadState != UpdatePollerStates.Waiting)
+                    {
+                        ThreadState = UpdatePollerStates.Waiting;
+                        eventPollNotify.SignalNewEvent();
+                    }
                 }
 
                 var waitTime = nextCheck - DateTime.UtcNow;

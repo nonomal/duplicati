@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,6 +20,7 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System.Runtime.CompilerServices;
+using Duplicati.Library.Common.IO;
 using Duplicati.Library.Interface;
 
 namespace Duplicati.Library.SourceProvider;
@@ -32,21 +33,30 @@ public class Combiner(IEnumerable<ISourceProvider> providers) : ISourceProvider
     /// <inheritdoc/>
     public string MountedPath => string.Empty;
 
+    /// <inheritdoc />
+    public bool NeedsStoredMetadata => providers.Any(x => x.NeedsStoredMetadata);
+    /// <inheritdoc />
+    public bool NeedsCaseSensitiveFilters => providers.Any(x => x.NeedsCaseSensitiveFilters);
+
     /// <summary>
     /// The providers to combine
     /// </summary>
     private readonly List<ISourceProvider> providers = providers.SelectMany(x => x is Combiner c ? c.providers.AsEnumerable() : [x]).ToList();
 
     /// <inheritdoc/>
-    public Task Initialize(CancellationToken cancellationToken)
-        => Task.WhenAll(providers.Select(x => x.Initialize(cancellationToken)));
+    public Task InitializeAsync(CancellationToken cancellationToken)
+        => Task.WhenAll(providers.Select(x => x.InitializeAsync(cancellationToken)));
+
+    /// <inheritdoc/>
+    public Task TestAsync(CancellationToken cancellationToken)
+        => Task.WhenAll(providers.Select(x => x.TestAsync(cancellationToken)));
 
     /// <inheritdoc />
-    public async IAsyncEnumerable<ISourceProviderEntry> Enumerate([EnumeratorCancellation] CancellationToken cancellationToken)
+    public async IAsyncEnumerable<ISourceProviderEntry> EnumerateAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         foreach (var provider in providers)
         {
-            await foreach (var entry in provider.Enumerate(cancellationToken).ConfigureAwait(false))
+            await foreach (var entry in provider.EnumerateAsync(cancellationToken).ConfigureAwait(false))
                 yield return entry;
         }
     }
@@ -63,18 +73,26 @@ public class Combiner(IEnumerable<ISourceProvider> providers) : ISourceProvider
     /// <param name="isFolder">True if the path is a folder</param>
     /// <param name="cancellationToken">The cancellation token</param>
     /// <returns>The filesystem entry</returns>
-    public async Task<ISourceProviderEntry?> GetEntry(string path, bool isFolder, CancellationToken cancellationToken)
+    public async Task<ISourceProviderEntry?> GetEntryAsync(string path, bool isFolder, CancellationToken cancellationToken)
     {
-        foreach (var provider in providers)
-            if (!string.IsNullOrWhiteSpace(MountedPath) && provider.MountedPath.StartsWith(path))
-            {
-                var subpath = provider.MountedPath.Substring(path.Length);
-                return await provider.GetEntry(subpath, isFolder, cancellationToken).ConfigureAwait(false);
-            }
+        // A path below a mountpoint belongs to the provider mounted there; the longest
+        // mountpoint wins, so a mountpoint inside another one is found first
+        var pathWithSeparator = Util.AppendDirSeparator(path);
+        var mounted = providers
+            .Where(x => !string.IsNullOrWhiteSpace(x.MountedPath)
+                && pathWithSeparator.StartsWith(Util.AppendDirSeparator(x.MountedPath), Utility.Utility.ClientFilenameStringComparison))
+            .MaxBy(x => Util.AppendDirSeparator(x.MountedPath).Length);
+        if (mounted != null)
+        {
+            // Give the provider the path with its own spelling of the mountpoint
+            var mountpoint = Util.AppendDirSeparator(mounted.MountedPath);
+            var subpath = pathWithSeparator.Length == mountpoint.Length ? "" : path.Substring(mountpoint.Length);
+            return await mounted.GetEntryAsync(mountpoint + subpath, isFolder, cancellationToken).ConfigureAwait(false);
+        }
 
         foreach (var provider in providers.Where(x => string.IsNullOrWhiteSpace(x.MountedPath)))
         {
-            var res = await provider.GetEntry(path, isFolder, cancellationToken).ConfigureAwait(false);
+            var res = await provider.GetEntryAsync(path, isFolder, cancellationToken).ConfigureAwait(false);
             if (res != null)
                 return res;
         }

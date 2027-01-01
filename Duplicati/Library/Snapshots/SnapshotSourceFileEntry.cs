@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,7 +19,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
 
 using System;
 using System.Collections.Generic;
@@ -39,7 +38,9 @@ namespace Duplicati.Library.Snapshots;
 /// <param name="path">The path of the file</param>
 /// <param name="isFolder">True if the entry is a folder, false otherwise</param>
 /// <param name="isRoot">True if the entry is the root entry, false otherwise</param>
-public class SnapshotSourceFileEntry(ISnapshotService service, string path, bool isFolder, bool isRoot) : ISourceProviderEntry
+/// <param name="isAlternateStream">True if the entry is an alternate data stream, false otherwise</param>
+/// <param name="stat">The values already read for the entry, or <c>null</c> to read each value when it is asked for</param>
+public class SnapshotSourceFileEntry(ISnapshotService service, string path, bool isFolder, bool isRoot, bool isAlternateStream, SnapshotEntryStat? stat) : ISourceProviderEntry, IExtendedAttributeKeysEntry, IReadAheadSizeEntry
 {
     /// <summary>
     /// The symlink target
@@ -81,20 +82,16 @@ public class SnapshotSourceFileEntry(ISnapshotService service, string path, bool
             if (attributes != null)
                 return attributes.Value;
 
-            attributes = service.GetAttributes(path);
+            attributes = stat?.Attributes ?? service.GetAttributes(path);
             return attributes.Value;
         }
     }
 
     /// <summary>
-    /// Gets the minor metadata for the file
+    /// Gets a value indicating if the entry is a special file: on Linux and macOS, a block or
+    /// character device, a FIFO or a socket
     /// </summary>
-    public Dictionary<string, string> MinorMetadata => service.GetMetadata(path, IsSymlink);
-
-    /// <summary>
-    /// Gets a value indicating if the entry is a block device
-    /// </summary>
-    public bool IsBlockDevice => service.IsBlockDevice(path);
+    public bool IsSpecialFile => stat?.IsSpecialFile ?? service.IsSpecialFile(path);
 
     /// <summary>
     /// Gets a value indicating if the entry is a character device
@@ -104,7 +101,7 @@ public class SnapshotSourceFileEntry(ISnapshotService service, string path, bool
     /// <summary>
     /// Gets a value indicating if the entry is an alternate stream
     /// </summary>
-    public bool IsAlternateStream => false;
+    public bool IsAlternateStream => isAlternateStream;
 
     /// <summary>
     /// Gets the hardlink target ID, or null if the entry is not a hardlink
@@ -123,21 +120,28 @@ public class SnapshotSourceFileEntry(ISnapshotService service, string path, bool
     public DateTime CreatedUtc => service.GetCreationTimeUtc(path);
 
     /// <inheritdoc/>
-    public DateTime LastModificationUtc => service.GetLastWriteTimeUtc(path);
+    public DateTime LastModificationUtc => stat?.LastWriteTimeUtc ?? service.GetLastWriteTimeUtc(path);
 
     /// <inheritdoc/>
     public string Path => path;
 
     /// <inheritdoc/>
-    public long Size => IsFolder ? -1 : service.GetFileSize(path);
+    public long Size => IsFolder ? -1 : stat?.Size ?? service.GetFileSize(path);
+
+    /// <inheritdoc/>
+    public bool IsSizeRead => IsFolder || stat != null;
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyCollection<string>?> GetExtendedAttributeKeys(CancellationToken cancellationToken) => Task.FromResult(service.GetExtendedAttributeKeys(path, IsSymlink));
 
     /// <inheritdoc/>
     public Task<Stream> OpenRead(CancellationToken cancellationToken) => service.OpenReadAsync(path, cancellationToken);
 
     /// <inheritdoc/>
-    public Task<Stream?> OpenMetadataRead(CancellationToken cancellationToken) => Task.FromResult<Stream?>(new MemoryStream(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(MinorMetadata)));
+    public Task<Dictionary<string, string?>> GetMinorMetadata(CancellationToken cancellationToken) => Task.FromResult(service.GetMetadata(path, IsSymlink));
+
     /// <inheritdoc/>
-    public IAsyncEnumerable<ISourceProviderEntry> Enumerate(CancellationToken cancellationToken) => service.EnumerateFilesystemEntries(this).ToAsyncEnumerable();
+    public virtual IAsyncEnumerable<ISourceProviderEntry> Enumerate(CancellationToken cancellationToken) => service.EnumerateFilesystemEntries(this).ToAsyncEnumerable();
     /// <inheritdoc/>
     public Task<bool> FileExists(string filename, CancellationToken cancellationToken) => Task.FromResult(service.FileExists(System.IO.Path.Combine(path, filename)));
 }

@@ -37,6 +37,21 @@ backupApp.service('SystemInfo', function($rootScope, $timeout, $cookies, AppServ
 
             if (!used)
                 push_with_type(m, 3);
+
+            // Nextcloud and ownCloud are WebDAV servers with a path of their own, so they get a
+            // form that builds that path, but the url is still a WebDAV url
+            if (m.Key == 'webdav') {
+                var nextcloud = angular.copy(m);
+                nextcloud.Key = 'nextcloud';
+                nextcloud.Description = gettextCatalog.getString('Store backups in Nextcloud or ownCloud, through WebDAV.');
+                push_with_type(nextcloud, 2, gettextCatalog.getString('Nextcloud / ownCloud'));
+
+                // Yandex Disk is a WebDAV server on a fixed host
+                var yandex = angular.copy(m);
+                yandex.Key = 'yandex';
+                yandex.Description = gettextCatalog.getString('Store backups in Yandex Disk, through WebDAV.');
+                push_with_type(yandex, 2, gettextCatalog.getString('Yandex Disk'));
+            }
         }
     };
 
@@ -62,7 +77,6 @@ backupApp.service('SystemInfo', function($rootScope, $timeout, $cookies, AppServ
                 'onedrivev2': null,
                 'sharepoint': null,
                 'msgroup': null,
-                'cloudfiles': null,
                 'gcs': null,
                 'openstack': null,
                 'b2': null,
@@ -72,7 +86,6 @@ backupApp.service('SystemInfo', function($rootScope, $timeout, $cookies, AppServ
                 'od4b': null,
                 'mssp': null,
                 'dropbox': null,
-                'sia': null,
                 'storj': null,
                 'jottacloud': null,
 				'rclone': null,
@@ -80,7 +93,8 @@ backupApp.service('SystemInfo', function($rootScope, $timeout, $cookies, AppServ
 				'aliyunoss': null,
                 'pcloud': null,
                 'filen': null,
-                'filejump': null
+                'filejump': null,
+                'internxt': null
             }
         };
 

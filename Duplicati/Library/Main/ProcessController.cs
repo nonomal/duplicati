@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,10 +20,15 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using CoCoL;
 using Duplicati.Library.Utility;
+using Duplicati.Library.Utility.Power;
+using Tmds.DBus.Protocol;
 
 namespace Duplicati.Library.Main
 {
@@ -42,7 +47,7 @@ namespace Duplicati.Library.Main
         /// <summary>
         /// A flag used to control the stop invocation
         /// </summary>
-        private bool m_disposed = true;
+        private volatile bool m_disposed = true;
 
         /// <summary>
         /// A flag indicating if the sleep prevention has been started
@@ -52,37 +57,82 @@ namespace Duplicati.Library.Main
         /// <summary>
         /// A flag indicating if the background IO priority has been started
         /// </summary>
-        private bool m_hasEnabledBackgroundIOPriority;
+        private static bool s_hasEnabledBackgroundIOPriority;
 
         /// <summary>
-        /// The caffeinate process runner
+        /// The macOS power assertion that keeps the system awake, released on dispose
         /// </summary>
-        private System.Diagnostics.Process m_caffeinate;
+        private MacOSSleepAssertion? m_macOSSleepAssertion;
+
+        /// <summary>
+        /// The login1 inhibitor file descriptor, must be kept open to hold the lock
+        /// </summary>
+        private SafeHandle? m_login1InhibitorHandle;
+
+        /// <summary>
+        /// The session bus connection holding the XDG desktop portal inhibition,
+        /// disposing the connection ends the inhibition
+        /// </summary>
+        private DBusConnection? m_portalInhibitConnection;
+
+        /// <summary>
+        /// Lock that guards the Linux sleep prevention state,
+        /// which is assigned on a background thread
+        /// </summary>
+        private readonly object m_sleepPreventionLock = new object();
+
+        /// <summary>
+        /// The maximum time to wait for a D-Bus response when setting up sleep prevention
+        /// </summary>
+        private static readonly TimeSpan DBusTimeout = TimeSpan.FromSeconds(5);
 
         /// <summary>
         /// The nice level to restore the process to
         /// </summary>
-        private int m_originalNiceLevel;
+        private static int s_originalNiceLevel;
 
         /// <summary>
         /// The nice class to restore the process to
         /// </summary>
-        private int m_originalNiceClass;
+        private static int s_originalNiceClass;
 
         /// <summary>
         /// The priority class to restore the process to
         /// </summary>
-        private Win32.IO_PRIORITY_HINT m_originalWinPriorityClass;
+        private static Win32.IO_PRIORITY_HINT s_originalWinPriorityClass;
 
         /// <summary>
         /// A flag indicating if the Windows background mode is started
         /// </summary>
-        private bool m_hasStartedBackgroundMode = false;
+        private static bool s_hasStartedBackgroundMode = false;
 
         /// <summary>
-        /// A timer used to prevent sleep
+        /// Guards the background IO priority, which is a setting of the whole process
         /// </summary>
-        private CancellationTokenSource m_timerCancellation;
+        private static readonly object s_backgroundIOPriorityLock = new object();
+
+        /// <summary>
+        /// The number of operations that use the background IO priority. Operations can run at
+        /// the same time in one process, so the first one sets the priority and the last one
+        /// to finish restores it, and none restores it while another still uses it.
+        /// </summary>
+        private static int s_backgroundIOPriorityUsers;
+
+        /// <summary>
+        /// True if this instance is one of the users of the background IO priority
+        /// </summary>
+        private bool m_usesBackgroundIOPriority;
+
+        /// <summary>
+        /// The thread that keeps Windows awake. The request is made per thread and holds until the
+        /// same thread withdraws it or ends, so one thread makes it and withdraws it.
+        /// </summary>
+        private Thread? m_sleepPreventionThread;
+
+        /// <summary>
+        /// Tells the thread that keeps Windows awake to withdraw the request and end
+        /// </summary>
+        private ManualResetEventSlim? m_sleepPreventionStop;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="T:Duplicati.Library.Main.ProcessController"/> class.
@@ -113,36 +163,47 @@ namespace Duplicati.Library.Main
             {
                 try
                 {
-                    m_timerCancellation?.Cancel();
-                    m_timerCancellation = new CancellationTokenSource();
+                    StopWindowsSleepPrevention();
 
-                    Task.Run(async () =>
+                    // A request made from the thread pool stays with whichever pool thread made
+                    // it, which outlives the operation and keeps the system awake. A thread of its
+                    // own makes the request once (ES_CONTINUOUS keeps it) and withdraws it before
+                    // it ends.
+                    var stop = new ManualResetEventSlim(false);
+                    var thread = new Thread(() =>
                     {
                         if (!OperatingSystem.IsWindows())
                             return;
 
                         try
                         {
-                            while (true)
-                            {
-                                // Capture the cancellation token, so we don't risk it being set to null
-                                var ct = m_timerCancellation;
-                                if (ct == null || ct.Token.IsCancellationRequested)
-                                    break;
-
-                                Win32.SetThreadExecutionState(Win32.EXECUTION_STATE.ES_CONTINUOUS | Win32.EXECUTION_STATE.ES_SYSTEM_REQUIRED);
-                                await Task.Delay(TimeSpan.FromSeconds(10), ct.Token);
-                            }
-                        }
-                        catch (TaskCanceledException)
-                        {
-                            // Ignore
+                            Win32.SetThreadExecutionState(Win32.EXECUTION_STATE.ES_CONTINUOUS | Win32.EXECUTION_STATE.ES_SYSTEM_REQUIRED);
+                            stop.Wait();
                         }
                         catch (Exception ex)
                         {
                             Logging.Log.WriteWarningMessage(LOGTAG, "SleepPreventionError", ex, "Failed to set sleep prevention");
                         }
-                    });
+                        finally
+                        {
+                            try
+                            {
+                                Win32.SetThreadExecutionState(Win32.EXECUTION_STATE.ES_CONTINUOUS);
+                            }
+                            catch (Exception ex)
+                            {
+                                Logging.Log.WriteWarningMessage(LOGTAG, "SleepPreventionDisableError", ex, "Failed to unset sleep prevention");
+                            }
+                        }
+                    })
+                    {
+                        IsBackground = true,
+                        Name = "Sleep prevention"
+                    };
+
+                    m_sleepPreventionStop = stop;
+                    m_sleepPreventionThread = thread;
+                    thread.Start();
 
                     m_runningSleepPrevention = true;
                 }
@@ -155,15 +216,9 @@ namespace Duplicati.Library.Main
             {
                 try
                 {
-                    // -s prevents sleep on AC, -i prevents sleep generally
-                    var psi = new System.Diagnostics.ProcessStartInfo("caffeinate", "-s")
-                    {
-                        RedirectStandardInput = true,
-                        RedirectStandardError = false,
-                        RedirectStandardOutput = false,
-                        UseShellExecute = false
-                    };
-                    m_caffeinate = System.Diagnostics.Process.Start(psi);
+                    // Same assertion as `caffeinate -s`: prevents sleep on AC power only.
+                    // Held in-process so the kernel drops it if the process dies.
+                    m_macOSSleepAssertion = MacOSSleepAssertion.Create(MacOSSleepAssertion.AssertionType.PreventSystemSleep, "Duplicati operation in progress");
                     m_runningSleepPrevention = true;
                 }
                 catch (Exception ex)
@@ -171,10 +226,200 @@ namespace Duplicati.Library.Main
                     Logging.Log.WriteWarningMessage(LOGTAG, "SleepPreventionError", ex, "Failed to set sleep prevention");
                 }
             }
-            else
+            else if (OperatingSystem.IsLinux())
             {
+                // The D-Bus calls are performed on a background thread so startup is not blocked
+                Task.Run(async () =>
+                {
+                    try
+                    {
+                        // Prefer the systemd logind inhibitor, which works both for
+                        // desktop sessions and for system services without a display
+                        var login1Handle = await TryStartLogin1InhibitorAsync().ConfigureAwait(false);
+                        if (login1Handle != null)
+                        {
+                            if (TryAdoptSleepPrevention(login1Handle, null))
+                                Logging.Log.WriteVerboseMessage(LOGTAG, "SleepPreventionStarted", "Sleep prevention activated via systemd-logind");
+                            else
+                                login1Handle.Dispose();
+                            return;
+                        }
 
+                        // Fall back to the XDG desktop portal, which requires a desktop session
+                        var portalConnection = await TryStartPortalInhibitorAsync().ConfigureAwait(false);
+                        if (portalConnection != null)
+                        {
+                            if (TryAdoptSleepPrevention(null, portalConnection))
+                                Logging.Log.WriteVerboseMessage(LOGTAG, "SleepPreventionStarted", "Sleep prevention activated via the XDG desktop portal");
+                            else
+                                portalConnection.Dispose();
+                            return;
+                        }
 
+                        Logging.Log.WriteVerboseMessage(LOGTAG, "SleepPreventionNotAvailable", "Sleep prevention is not available; neither systemd-logind nor the XDG desktop portal responded");
+                    }
+                    catch (Exception ex)
+                    {
+                        Logging.Log.WriteWarningMessage(LOGTAG, "SleepPreventionError", ex, "Failed to set sleep prevention");
+                    }
+                }).FireAndForget();
+            }
+        }
+
+        /// <summary>
+        /// Attempts to adopt the sleep prevention resources obtained on the background thread.
+        /// If the controller has already been disposed, the resources are not adopted and
+        /// the caller is responsible for disposing them.
+        /// </summary>
+        /// <param name="login1Handle">The login1 inhibitor handle, if any</param>
+        /// <param name="portalConnection">The portal inhibit connection, if any</param>
+        /// <returns>True if the resources were adopted; false if the controller is disposed</returns>
+        private bool TryAdoptSleepPrevention(SafeHandle? login1Handle, DBusConnection? portalConnection)
+        {
+            lock (m_sleepPreventionLock)
+            {
+                if (m_disposed)
+                    return false;
+
+                m_login1InhibitorHandle = login1Handle;
+                m_portalInhibitConnection = portalConnection;
+                m_runningSleepPrevention = true;
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Requests a sleep inhibitor lock from systemd-logind via the system bus.
+        /// The lock is held by keeping the returned file descriptor open.
+        /// </summary>
+        /// <returns>The inhibitor handle, or null if the inhibitor could not be taken</returns>
+        private async Task<SafeHandle?> TryStartLogin1InhibitorAsync()
+        {
+            try
+            {
+                var connection = DBusConnection.System;
+                var callTask = connection.CallMethodAsync(
+                    BuildLogin1InhibitMessage(),
+                    (Message m, object? _) => m.GetBodyReader().ReadHandle<Microsoft.Win32.SafeHandles.SafeFileHandle>(),
+                    null);
+
+                // Do not hang forever if the system bus does not respond
+                if (await Task.WhenAny(callTask, Task.Delay(DBusTimeout)).ConfigureAwait(false) != callTask)
+                {
+                    // Observe the result of the abandoned call so a late reply or
+                    // failure does not surface as an unobserved task exception;
+                    // the inhibitor handle is closed again if the call completes
+                    callTask.ContinueWith(t =>
+                    {
+                        if (t.IsFaulted)
+                            Logging.Log.WriteVerboseMessage(LOGTAG, "Login1InhibitFailed", t.Exception, "Failed to inhibit sleep via systemd-logind: {0}", t.Exception.GetBaseException().Message);
+                        else if (!t.IsCanceled)
+                            t.Result.Dispose();
+                    }, TaskContinuationOptions.ExecuteSynchronously).FireAndForget();
+
+                    Logging.Log.WriteVerboseMessage(LOGTAG, "Login1InhibitTimeout", "Timed out waiting for systemd-logind to respond");
+                    return null;
+                }
+
+                return await callTask.ConfigureAwait(false);
+
+                MessageBuffer BuildLogin1InhibitMessage()
+                {
+                    var writer = connection.GetMessageWriter();
+                    writer.WriteMethodCallHeader(
+                        destination: "org.freedesktop.login1",
+                        path: "/org/freedesktop/login1",
+                        @interface: "org.freedesktop.login1.Manager",
+                        signature: "ssss",
+                        member: "Inhibit");
+                    writer.WriteString("sleep");
+                    writer.WriteString("Duplicati");
+                    writer.WriteString("Backup in progress");
+                    writer.WriteString("block");
+                    return writer.CreateMessage();
+                }
+            }
+            catch (Exception ex)
+            {
+                Logging.Log.WriteVerboseMessage(LOGTAG, "Login1InhibitFailed", ex, "Failed to inhibit sleep via systemd-logind: {0}", ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Requests session suspension inhibition via the XDG desktop portal on the session bus.
+        /// The inhibition is held as long as the connection is kept alive.
+        /// </summary>
+        /// <returns>The connection holding the inhibition, or null if the inhibitor could not be taken</returns>
+        private async Task<DBusConnection?> TryStartPortalInhibitorAsync()
+        {
+            DBusConnection? connection = null;
+            try
+            {
+                // A dedicated connection is required because AddMatchAsync and UniqueName
+                // are not supported on the shared auto-connect connection
+                var address = DBusAddress.Session;
+                if (string.IsNullOrWhiteSpace(address))
+                    return null;
+
+                connection = new DBusConnection(address);
+                await connection.ConnectAsync().ConfigureAwait(false);
+
+                // Create a request token path that is unique to this connection
+                var token = $"duplicati_{Guid.NewGuid():N}";
+                // Set once the connection is made
+                var senderPath = connection.UniqueName!.TrimStart(':').Replace('.', '_');
+                var requestPath = $"/org/freedesktop/portal/desktop/request/{senderPath}/{token}";
+
+                MessageBuffer BuildPortalInhibitMessage()
+                {
+                    var writer = connection.GetMessageWriter();
+                    writer.WriteMethodCallHeader(
+                        destination: "org.freedesktop.portal.Desktop",
+                        path: "/org/freedesktop/portal/desktop",
+                        @interface: "org.freedesktop.portal.Inhibit",
+                        signature: "sua{sv}",
+                        member: "Inhibit");
+                    writer.WriteString(""); // No parent window
+                    // Inhibit both suspend (4) and idle (8)
+                    writer.WriteUInt32(12);
+                    var flags = new Dictionary<string, VariantValue>
+                    {
+                        ["reason"] = VariantValue.String("Backup in progress"),
+                        ["handle_token"] = VariantValue.String(token)
+                    };
+                    writer.WriteDictionary(flags);
+                    return writer.CreateMessage();
+                }
+
+                // Listen for the Response signal (older/interactive portal backends emit it).
+                var subscription = await connection.AddMatchAsync(
+                    new MatchRule
+                    {
+                        Type = MessageType.Signal,
+                        Interface = "org.freedesktop.portal.Request",
+                        Member = "Response",
+                        Path = requestPath
+                    },
+                    (Message m, object? _) => m.GetBodyReader().ReadUInt32(),
+                    _ => { },
+                    false, ObserverFlags.None, null).ConfigureAwait(false);
+                using (subscription)
+                    await connection.CallMethodAsync(BuildPortalInhibitMessage(), (Message m, object? _) => m.GetBodyReader().ReadObjectPathAsString(), null).ConfigureAwait(false);
+
+                // Keep the connection alive; disposing it ends the inhibition
+                var keepAlive = connection;
+                connection = null;
+                return keepAlive;
+            }
+            catch (Exception ex)
+            {
+                Logging.Log.WriteVerboseMessage(LOGTAG, "PortalInhibitFailed", ex, "Failed to inhibit sleep via the XDG desktop portal: {0}", ex.Message);
+                return null;
+            }
+            finally
+            {
+                connection?.Dispose();
             }
         }
 
@@ -182,6 +427,21 @@ namespace Duplicati.Library.Main
         /// Activates the process background IO priority
         /// </summary>
         private void ActivateBackgroundIOPriority()
+        {
+            lock (s_backgroundIOPriorityLock)
+            {
+                // Counted only once it is set, as setting it can throw
+                if (s_backgroundIOPriorityUsers == 0)
+                    DoActivateBackgroundIOPriority();
+                s_backgroundIOPriorityUsers++;
+                m_usesBackgroundIOPriority = true;
+            }
+        }
+
+        /// <summary>
+        /// Sets the background IO priority of the process, and records the priority to restore
+        /// </summary>
+        private static void DoActivateBackgroundIOPriority()
         {
             var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
 
@@ -196,13 +456,13 @@ namespace Duplicati.Library.Main
                     if (res != 0)
                         throw new Library.Interface.UserInformationException($"Failed to read process priority {res:x}", "BackgroundPriorityEnableError", new System.ComponentModel.Win32Exception());
 
-                    m_originalWinPriorityClass = mode;
+                    s_originalWinPriorityClass = mode;
                     mode = Win32.IO_PRIORITY_HINT.IoPriorityVeryLow;
                     res = Win32.NtSetInformationProcess(handle, Win32.PROCESS_INFORMATION_CLASS.ProcessIoPriority, ref mode, sizeof(Win32.IO_PRIORITY_HINT));
                     if (res != 0)
                         throw new Library.Interface.UserInformationException($"Failed to set process priority {res:x}", "BackgroundPriorityEnableError", new System.ComponentModel.Win32Exception());
 
-                    m_hasEnabledBackgroundIOPriority = true;
+                    s_hasEnabledBackgroundIOPriority = true;
                 }
                 catch (Exception ex)
                 {
@@ -213,7 +473,7 @@ namespace Duplicati.Library.Main
                 {
                     if (!Win32.SetPriorityClass(handle, Win32.PROCESS_PRIORITY_CLASS.PROCESS_MODE_BACKGROUND_BEGIN))
                         throw new Library.Interface.UserInformationException($"Failed to start process background mode", "BackgroundPriorityEnableError", new System.ComponentModel.Win32Exception());
-                    m_hasStartedBackgroundMode = true;
+                    s_hasStartedBackgroundMode = true;
                 }
                 catch (Exception ex)
                 {
@@ -231,13 +491,13 @@ namespace Duplicati.Library.Main
                     }
                     else
                     {
-                        m_originalNiceLevel = int.Parse(data.Item2.Split(new string[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries).Last());
+                        s_originalNiceLevel = int.Parse(data.Item2.Split(new string[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries).Last());
 
                         data = RunProcessAndGetResult("renice", $"20 -p {pid}");
                         if (data.Item1 != 0)
                             Logging.Log.WriteWarningMessage(LOGTAG, "BackgroundPriorityError", null, "Failed to get background IO priority, exitcode: {0}, stderr: {1}", data.Item1, data.Item3);
                         else
-                            m_hasEnabledBackgroundIOPriority = true;
+                            s_hasEnabledBackgroundIOPriority = true;
                     }
                 }
                 else
@@ -247,31 +507,31 @@ namespace Duplicati.Library.Main
                     var ioclass = results[0];
                     if (string.Equals(ioclass, "idle", StringComparison.OrdinalIgnoreCase))
                     {
-                        m_originalNiceClass = 3;
+                        s_originalNiceClass = 3;
                         // Only allowed for "best-effort" and "realtime"
-                        m_originalNiceLevel = -1;
+                        s_originalNiceLevel = -1;
                     }
                     else if (string.Equals(ioclass, "none", StringComparison.OrdinalIgnoreCase))
                     {
-                        m_originalNiceClass = 0;
+                        s_originalNiceClass = 0;
                         // Only allowed for "best-effort" and "realtime"
-                        m_originalNiceLevel = -1;
+                        s_originalNiceLevel = -1;
                     }
                     else if (string.Equals(ioclass, "best-effort", StringComparison.OrdinalIgnoreCase))
                     {
-                        m_originalNiceClass = 2;
-                        m_originalNiceLevel = int.Parse(results.Last());
+                        s_originalNiceClass = 2;
+                        s_originalNiceLevel = int.Parse(results.Last());
                     }
                     else if (string.Equals(ioclass, "realtime", StringComparison.OrdinalIgnoreCase))
                     {
-                        m_originalNiceClass = 1;
-                        m_originalNiceLevel = int.Parse(results.Last());
+                        s_originalNiceClass = 1;
+                        s_originalNiceLevel = int.Parse(results.Last());
                     }
                     else
                         throw new Library.Interface.UserInformationException($"Unable to parse priority class {ioclass}", "UnableToParseIONicePriorityClass");
 
                     data = RunProcessAndGetResult("ionice", $"-c 3 -p {pid}");
-                    m_hasEnabledBackgroundIOPriority = true;
+                    s_hasEnabledBackgroundIOPriority = true;
                 }
             }
         }
@@ -317,6 +577,21 @@ namespace Duplicati.Library.Main
         }
 
         /// <summary>
+        /// Tells the thread that keeps Windows awake to withdraw the request, and waits for it
+        /// </summary>
+        private void StopWindowsSleepPrevention()
+        {
+            var stop = m_sleepPreventionStop;
+            var thread = m_sleepPreventionThread;
+            m_sleepPreventionStop = null;
+            m_sleepPreventionThread = null;
+
+            stop?.Set();
+            if (thread == null || thread.Join(TimeSpan.FromSeconds(5)))
+                stop?.Dispose();
+        }
+
+        /// <summary>
         /// Stops the sleep prevention, if it was enabled
         /// </summary>
         private void StopSleepPrevention()
@@ -328,10 +603,7 @@ namespace Duplicati.Library.Main
                     if (m_runningSleepPrevention)
                     {
                         m_runningSleepPrevention = false;
-                        m_timerCancellation?.Dispose();
-                        m_timerCancellation = null;
-
-                        Win32.SetThreadExecutionState(Win32.EXECUTION_STATE.ES_CONTINUOUS);
+                        StopWindowsSleepPrevention();
                     }
                 }
                 catch (Exception ex)
@@ -344,21 +616,45 @@ namespace Duplicati.Library.Main
                 try
                 {
                     m_runningSleepPrevention = false;
-                    if (m_caffeinate != null && !m_caffeinate.HasExited)
-                    {
-                        // Send CTRL+C
-                        m_caffeinate.StandardInput.Write("\x3");
-                        m_caffeinate.StandardInput.Flush();
-                        m_caffeinate.WaitForExit(500);
+                    var assertion = m_macOSSleepAssertion;
+                    m_macOSSleepAssertion = null;
+                    assertion?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Logging.Log.WriteWarningMessage(LOGTAG, "SleepPreventionDisableError", ex, "Failed to unset sleep prevention");
+                }
+            }
+            else if (OperatingSystem.IsLinux())
+            {
+                SafeHandle? login1Handle;
+                DBusConnection? portalConnection;
 
-                        if (!m_caffeinate.HasExited)
-                        {
-                            m_caffeinate.Kill();
-                            m_caffeinate.WaitForExit(500);
-                            if (!m_caffeinate.HasExited)
-                                throw new Exception("Failed to kill the caffeinate process");
-                        }
-                    }
+                // Swap out the resources under the lock so the background
+                // D-Bus setup cannot store new resources after this point
+                lock (m_sleepPreventionLock)
+                {
+                    m_runningSleepPrevention = false;
+                    login1Handle = m_login1InhibitorHandle;
+                    m_login1InhibitorHandle = null;
+                    portalConnection = m_portalInhibitConnection;
+                    m_portalInhibitConnection = null;
+                }
+
+                try
+                {
+                    // Closing the file descriptor releases the login1 inhibitor lock
+                    login1Handle?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Logging.Log.WriteWarningMessage(LOGTAG, "SleepPreventionDisableError", ex, "Failed to unset sleep prevention");
+                }
+
+                try
+                {
+                    // Disposing the connection ends the portal inhibition
+                    portalConnection?.Dispose();
                 }
                 catch (Exception ex)
                 {
@@ -372,13 +668,29 @@ namespace Duplicati.Library.Main
         /// </summary>
         private void DeactivateBackgroundIOPriority()
         {
+            if (!m_usesBackgroundIOPriority)
+                return;
+
+            lock (s_backgroundIOPriorityLock)
+            {
+                m_usesBackgroundIOPriority = false;
+                if (--s_backgroundIOPriorityUsers == 0)
+                    DoDeactivateBackgroundIOPriority();
+            }
+        }
+
+        /// <summary>
+        /// Restores the IO priority the process had before the background IO priority was set
+        /// </summary>
+        private static void DoDeactivateBackgroundIOPriority()
+        {
             if (OperatingSystem.IsWindows())
             {
                 try
                 {
-                    if (m_hasStartedBackgroundMode)
+                    if (s_hasStartedBackgroundMode)
                     {
-                        m_hasStartedBackgroundMode = false;
+                        s_hasStartedBackgroundMode = false;
                         var handle = System.Diagnostics.Process.GetCurrentProcess().Handle;
                         if (!Win32.SetPriorityClass(handle, Win32.PROCESS_PRIORITY_CLASS.PROCESS_MODE_BACKGROUND_END))
                             throw new Library.Interface.UserInformationException($"Failed to stop process background mode", "BackgroundPriorityEnableError", new System.ComponentModel.Win32Exception());
@@ -391,12 +703,12 @@ namespace Duplicati.Library.Main
 
                 try
                 {
-                    if (m_hasEnabledBackgroundIOPriority)
+                    if (s_hasEnabledBackgroundIOPriority)
                     {
-                        m_hasEnabledBackgroundIOPriority = false;
+                        s_hasEnabledBackgroundIOPriority = false;
 
                         var handle = System.Diagnostics.Process.GetCurrentProcess().Handle;
-                        var mode = m_originalWinPriorityClass;
+                        var mode = s_originalWinPriorityClass;
                         var res = Win32.NtSetInformationProcess(handle, Win32.PROCESS_INFORMATION_CLASS.ProcessIoPriority, ref mode, sizeof(Win32.IO_PRIORITY_HINT));
                         if (res != 0)
                             Logging.Log.WriteWarningMessage(LOGTAG, "BackgroundPriorityDisableError", new System.ComponentModel.Win32Exception(), "Failed to reset background IO priority, status code {0}", res);
@@ -409,25 +721,25 @@ namespace Duplicati.Library.Main
             }
             else
             {
-                if (m_hasEnabledBackgroundIOPriority)
+                if (s_hasEnabledBackgroundIOPriority)
                 {
-                    m_hasEnabledBackgroundIOPriority = false;
+                    s_hasEnabledBackgroundIOPriority = false;
                     var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
                     Tuple<int, string, string> data;
 
                     if (OperatingSystem.IsMacOS())
                     {
                         // TODO: We can only give lower priority, thus not reset it ...
-                        data = RunProcessAndGetResult($"renice", $"{m_originalNiceLevel} -p {pid}");
+                        data = RunProcessAndGetResult($"renice", $"{s_originalNiceLevel} -p {pid}");
                         if (data.Item1 != 0)
                             Logging.Log.WriteWarningMessage(LOGTAG, "BackgroundPriorityError", null, "Failed to reset background IO priority, exitcode: {0}, stderr: {1}", data.Item1, data.Item3);
                     }
                     else
                     {
-                        if (m_originalNiceLevel < 0)
-                            data = RunProcessAndGetResult($"ionice", $"-c {m_originalNiceClass} -p {pid}");
+                        if (s_originalNiceLevel < 0)
+                            data = RunProcessAndGetResult($"ionice", $"-c {s_originalNiceClass} -p {pid}");
                         else
-                            data = RunProcessAndGetResult($"ionice", $"-c {m_originalNiceClass} -n {m_originalNiceLevel} -p {pid}");
+                            data = RunProcessAndGetResult($"ionice", $"-c {s_originalNiceClass} -n {s_originalNiceLevel} -p {pid}");
 
                         if (!string.IsNullOrWhiteSpace(data.Item3))
                             Logging.Log.WriteWarningMessage(LOGTAG, "BackgroundPriorityError", null, "Failed to reset background IO priority, exitcode: {0}, stderr: {1}", data.Item1, data.Item3);
@@ -467,7 +779,8 @@ namespace Duplicati.Library.Main
 
             Logging.Log.WriteExplicitMessage(LOGTAG, "RunningCommand", null, "Running: {0} {1}", filename, arguments);
 
-            var pi = System.Diagnostics.Process.Start(psi);
+            var pi = System.Diagnostics.Process.Start(psi)
+                ?? throw new InvalidOperationException($"Failed to start {filename}");
             pi.WaitForExit(5000);
             if (pi.HasExited)
             {

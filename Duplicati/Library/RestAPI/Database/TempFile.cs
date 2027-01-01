@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -26,8 +26,8 @@ namespace Duplicati.Server.Database
     public class TempFile
     {
         public long ID { get; set; }
-        public string Origin { get; set; }
-        public string Path { get; set; }
+        public string Origin { get; set; } = null!; // Set by the database reader or the deserializer
+        public string Path { get; set; } = null!; // Set by the database reader or the deserializer
         public DateTime Timestamp { get; set; }
         public DateTime Expires { get; set; }
     }

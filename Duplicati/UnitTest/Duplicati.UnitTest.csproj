@@ -2,41 +2,78 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsPublishable>false</IsPublishable>
     <RootNamespace>Duplicati.UnitTest</RootNamespace>
-    <Copyright>Copyright © 2025 Team Duplicati, MIT license</Copyright>
+    <Copyright>Copyright © 2026 Team Duplicati, MIT license</Copyright>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="nunit" Version="3.13.3" />
-    <PackageReference Include="NUnit3TestAdapter" Version="4.2.1" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.1.0" />
+    <PackageReference Include="coverlet.collector" Version="10.1.1">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="nunit" Version="4.6.1" />
+    <PackageReference Include="NUnit3TestAdapter" Version="6.4.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="Testcontainers" Version="3.10.0" />
+    <PackageReference Include="TestContainers.Container.Abstractions" Version="1.5.4" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../CommandLine/DatabaseTool/Duplicati.CommandLine.DatabaseTool.csproj" />
+    <ProjectReference Include="..\CommandLine\ServerUtil\Duplicati.CommandLine.ServerUtil.csproj" />
+    <ProjectReference Include="..\CommandLine\SourceTool\Duplicati.CommandLine.SourceTool.csproj" />
     <ProjectReference Include="..\CommandLine\BackendTester\Duplicati.CommandLine.BackendTester.csproj" />
     <ProjectReference Include="..\CommandLine\CLI\Duplicati.CommandLine.csproj" />
+    <ProjectReference Include="..\CommandLine\ConfigureTool\Duplicati.CommandLine.ConfigureTool.csproj" />
     <ProjectReference Include="..\Library\Backend\OAuthHelper\Duplicati.Library.OAuthHelper.csproj" />
     <ProjectReference Include="..\Library\Compression\Duplicati.Library.Compression.csproj" />
     <ProjectReference Include="..\Library\DynamicLoader\Duplicati.Library.DynamicLoader.csproj" />
     <ProjectReference Include="..\Library\Logging\Duplicati.Library.Logging.csproj" />
     <ProjectReference Include="..\Library\Main\Duplicati.Library.Main.csproj" />
+    <ProjectReference Include="..\Library\Parity\Duplicati.Library.Parity.csproj" />
     <ProjectReference Include="..\Library\Utility\Duplicati.Library.Utility.csproj" />
     <ProjectReference Include="..\License\Duplicati.License.csproj" />
     <ProjectReference Include="..\Server\Duplicati.Server.Serialization\Duplicati.Server.Serialization.csproj" />
     <ProjectReference Include="..\Server\Duplicati.Server.csproj" />
+    <ProjectReference Include="..\Agent\Duplicati.Agent.csproj" />
+    <ProjectReference Include="..\Service\Duplicati.Service.csproj" />
     <ProjectReference Include="..\CommandLine\BackendTool\Duplicati.CommandLine.BackendTool.csproj" />
     <ProjectReference Include="..\Library\Snapshots\Duplicati.Library.Snapshots.csproj" />
     <ProjectReference Include="..\Library\SQLiteHelper\Duplicati.Library.SQLiteHelper.csproj" />
+    <ProjectReference Include="..\Library\ChangeTracking\Duplicati.Library.ChangeTracking.csproj" />
     <ProjectReference Include="..\Library\Localization\Duplicati.Library.Localization.csproj" />
     <ProjectReference Include="..\Library\AutoUpdater\Duplicati.Library.AutoUpdater.csproj" />
+    <ProjectReference Include="..\UpdateHelper\Duplicati.UpdateHelper.csproj" Aliases="Helper" />
     <ProjectReference Include="..\CommandLine\RecoveryTool\Duplicati.CommandLine.RecoveryTool.csproj" />
     <ProjectReference Include="..\Library\UsageReporter\Duplicati.Library.UsageReporter.csproj" />
     <ProjectReference Include="..\Tools\Duplicati.Tools.csproj" />
     <ProjectReference Include="..\..\Tools\RemoteSynchronization\RemoteSynchronization.csproj" />
+    <ProjectReference Include="..\Library\SourceProvider\DiskImage\Duplicati.Library.SourceProvider.DiskImage.csproj" />
+    <ProjectReference Include="..\..\proprietary\Office365\Duplicati.Proprietary.Office365.csproj" />
+    <ProjectReference Include="..\..\proprietary\GoogleWorkspace\Duplicati.Proprietary.GoogleWorkspace.csproj" />
+    <ProjectReference Include="..\WebserverCore\Duplicati.WebserverCore.csproj" />
+    <ProjectReference Include="..\Library\Certificates\Duplicati.Library.Certificates.csproj" />
+    <ProjectReference Include="..\GUI\Duplicati.GUI.TrayIcon\Duplicati.GUI.TrayIcon.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The SharePoint backend references this directly, so it does not flow to the tests -->
+    <Reference Include="SharePointPnP.Client">
+      <HintPath>..\..\thirdparty\SharePointPnP-Sites-Core\SharePointPnP.Client.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Copy in WindowsModules on Windows so the tests can load the snapshot providers -->
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">
+    <_CopyWinModules>True</_CopyWinModules>
+  </PropertyGroup>
+  <Import Project="..\Library\WindowsModules\WindowsModules.Runtime.targets" />
+
+  <ItemGroup>
+    <EmbeddedResource Include="PostgreSQLResources\*.dump" />
   </ItemGroup>
 
 </Project>

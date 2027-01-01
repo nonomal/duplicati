@@ -1,4 +1,4 @@
-backupApp.controller('EditBackupController', function ($rootScope, $scope, $routeParams, $location, $timeout, AppService, AppUtils, SystemInfo, DialogService, EditBackupService, gettext, gettextCatalog) {
+backupApp.controller('EditBackupController', function ($rootScope, $scope, $routeParams, $location, $timeout, AppService, AppUtils, SystemInfo, DialogService, EditBackupService, gettext, gettextCatalog, EditUriBackendConfig) {
 
     var SMART_RETENTION = '1W:1D,4W:1W,12M:1M';
 
@@ -73,6 +73,10 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
         return this.ExtendedOptions.includes('--gpg-encryption-command=--encrypt');
     }
 
+    $scope.isMaskedPassphrase = function() {
+        return this.Options && this.Options['passphrase'] && this.Options['passphrase'] == $scope.SystemInfo.PasswordPlaceholder;
+    };
+
     $scope.generatePassphrase = function() {
         this.Options["passphrase"] = this.RepeatPasshrase = AppUtils.generatePassphrase();
         this.ShowPassphrase = true;
@@ -128,6 +132,75 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
         }
     };
 
+    // The remote source that is being added or edited, or null. The source is null for a new one
+    $scope.RemoteSourceEditor = null;
+    $scope.RemoteSources = [];
+
+    function updateRemoteSources() {
+        $scope.RemoteSources = (($scope.Backup || {}).Sources || []).map(function(source) {
+            var remote = EditUriBackendConfig.parse_source(source);
+            return remote == null ? null : {
+                source: source,
+                prefix: remote.prefix,
+                url: remote.url,
+                text: EditUriBackendConfig.describe_source(source),
+                editable: $scope.remoteSourceModules().some(function(m) { return m.Key == remote.key; })
+            };
+        }).filter(function(x) { return x != null; });
+    }
+
+    // The remote sources that both the server and this page support
+    $scope.remoteSourceModules = function() {
+        return EditUriBackendConfig.source_modules();
+    };
+
+    $scope.$watchCollection('Backup.Sources', updateRemoteSources);
+    $scope.$on('systeminfochanged', updateRemoteSources);
+
+    $scope.setSourceBuilduriFn = function(builduriFn) {
+        $scope.buildSourceUri = builduriFn;
+    };
+
+    $scope.addRemoteSource = function() {
+        $scope.RemoteSourceEditor = { source: null, prefix: null, url: '' };
+    };
+
+    $scope.editRemoteSource = function(item) {
+        $scope.RemoteSourceEditor = { source: item.source, prefix: item.prefix, url: item.url };
+    };
+
+    $scope.removeRemoteSource = function(item) {
+        var ix = $scope.Backup.Sources.indexOf(item.source);
+        if (ix >= 0)
+            $scope.Backup.Sources.splice(ix, 1);
+    };
+
+    $scope.closeRemoteSource = function() {
+        $scope.RemoteSourceEditor = null;
+    };
+
+    $scope.saveRemoteSource = function() {
+        var editor = $scope.RemoteSourceEditor;
+        $scope.buildSourceUri(function(url) {
+            var prefix = editor.prefix;
+            if (prefix == null) {
+                // The files of the source are stored below this folder in the backup, so it must not
+                // be the same for two sources, and must stay the same when the source is edited
+                var root = $scope.SystemInfo.DirectorySeparator == '\\' ? 'X:\\' : '/';
+                var id = Math.random().toString(36).substring(2, 10);
+                prefix = '@' + root + 'dupl-' + url.split('://')[0] + '-' + id;
+            }
+
+            var ix = $scope.Backup.Sources.indexOf(editor.source);
+            if (ix >= 0)
+                $scope.Backup.Sources[ix] = prefix + '|' + url;
+            else
+                $scope.Backup.Sources.push(prefix + '|' + url);
+
+            $scope.closeRemoteSource();
+        });
+    };
+
     $scope.addManualSourcePath = function() {
         if (scope.validatingSourcePath)
             return;
@@ -163,10 +236,31 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
             });
         }
 
-        if (scope.manualSourcePath.substr(scope.manualSourcePath.length - 1, 1) != dirsep) {
+        function askIncludeFile() {
             DialogService.dialog(gettextCatalog.getString('Include a file?'), gettextCatalog.getString("The path does not end with a '{{dirsep}}' character, which means that you include a file, not a folder.\n\nDo you want to include the specified file?", {dirsep: dirsep}), [gettextCatalog.getString('No'), gettextCatalog.getString('Yes')], function(ix) {
                 if (ix == 1)
                     continuation();
+            });
+        }
+
+        if (scope.manualSourcePath.substr(scope.manualSourcePath.length - 1, 1) != dirsep) {
+            // Ask the server whether the path is a folder or a file, and only ask the user when it is neither
+            var path = scope.manualSourcePath;
+            scope.validatingSourcePath = true;
+
+            AppService.postJson('/filesystem/validate', {path: path + dirsep}).then(function() {
+                scope.validatingSourcePath = false;
+                scope.Backup.Sources.push(path + dirsep);
+                scope.manualSourcePath = null;
+            }, function() {
+                AppService.postJson('/filesystem/validate', {path: path}).then(function() {
+                    scope.validatingSourcePath = false;
+                    scope.Backup.Sources.push(path);
+                    scope.manualSourcePath = null;
+                }, function() {
+                    scope.validatingSourcePath = false;
+                    askIncludeFile();
+                });
             });
         } else {
             continuation();
@@ -209,6 +303,9 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
         if (!$scope.ExcludeLargeFiles)
             delete opts['--skip-files-larger-than'];
 
+        if (!$scope.LimitBackupSize)
+            delete opts['--keep-size'];
+
         var encryptionEnabled = true;
         if ((opts['encryption-module'] || '').length == 0) {
             opts['--no-encryption'] = 'true';
@@ -245,6 +342,13 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
             return;
         }
 
+        // A tag that starts with ID= names the schedule of one backup on the server
+        if (($scope.Backup.Tags || []).some(function(x) { return x.indexOf('ID=') == 0; })) {
+            DialogService.dialog(gettextCatalog.getString('Invalid tag'), gettextCatalog.getString('A tag cannot start with ID='));
+            $scope.CurrentStep = 0;
+            return;
+        }
+
         if (encryptionEnabled && !$scope.checkGpgAsymmetric()) {
             if ($scope.PassphraseScore === '') {
                 DialogService.dialog(gettextCatalog.getString('Missing passphrase'), gettextCatalog.getString('You must enter a passphrase or disable encryption'));
@@ -257,6 +361,12 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
                 $scope.CurrentStep = 0;
                 return;
             }
+        }
+
+        if ($scope.RemoteSourceEditor != null) {
+            DialogService.dialog(gettextCatalog.getString('Unfinished remote source'), gettextCatalog.getString('A remote source is still being edited. Save it or cancel it first'));
+            $scope.CurrentStep = 2;
+            return;
         }
 
         if ($scope.Backup.Sources == null || $scope.Backup.Sources.length == 0) {
@@ -313,6 +423,13 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
 
         if ($scope.KeepType == 'smart')
             opts['retention-policy'] = SMART_RETENTION;
+
+        if (opts['--keep-size'] != null && !(AppUtils.parseSizeString(opts['--keep-size']) > 0))
+        {
+            DialogService.dialog(gettextCatalog.getString('Invalid backup size'), gettextCatalog.getString('You must enter a positive size for the space the backups may take'));
+            $scope.CurrentStep = 4;
+            return;
+        }
 
 
         result.Backup.Settings = [];
@@ -441,18 +558,30 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
 
         if ($routeParams.backupid == null) {
 
+            // The server keeps the database path of a new backup only when asked to. An imported
+            // configuration has a path only if the user chose to keep using its database
+            var useImportedDb = (result.Backup.DBPath || '') != '';
+            var useExistingDb = useImportedDb;
+
             function postDb() {
-                AppService.postJson('/backups', result).then(function() {
+                AppService.postJson('/backups' + (useExistingDb ? '?existingdb=true' : ''), result).then(function() {
                     $location.path('/');
                 }, AppUtils.connectionError);
             };
 
             function checkForExistingDb(continuation) {
+                if (useImportedDb) {
+                    continuation();
+                    return;
+                }
+
                 AppService.postJson('/remoteoperation/dbpath', { path: $scope.Backup.TargetURL }).then(
                     function(resp) {
                         if (resp.data.Exists) {
                             DialogService.dialog(gettextCatalog.getString('Use existing database?'), gettextCatalog.getString('An existing local database for the storage has been found.\nRe-using the database will allow the command-line and server instances to work on the same remote storage.\n\n Do you wish to use the existing database?'), [gettextCatalog.getString('Cancel'), gettextCatalog.getString('Yes'), gettextCatalog.getString('No')], function(ix) {
-                                if (ix == 2)
+                                // The buttons are Cancel, Yes and No
+                                useExistingDb = ix == 1;
+                                if (useExistingDb)
                                     result.Backup.DBPath = resp.data.Path;
 
                                 if (ix == 1 || ix == 2)
@@ -481,6 +610,11 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
 
 
         } else {
+
+            // The metadata holds the results of the last run, which the server updates while
+            // this page is open; leaving it out keeps the stored results instead of the copy
+            // that was loaded with the page
+            delete result.Backup.Metadata;
 
             function putDb() {
                 AppService.put('/backup/' + $routeParams.backupid, result).then(function() {
@@ -528,6 +662,10 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
         $scope.ExcludeLargeFiles = (extopts['--skip-files-larger-than'] || '').trim().length > 0;
         if ($scope.ExcludeLargeFiles)
             $scope.Options['--skip-files-larger-than'] = extopts['--skip-files-larger-than'];
+
+        $scope.LimitBackupSize = (extopts['--keep-size'] || '').trim().length > 0;
+        if ($scope.LimitBackupSize)
+            $scope.Options['--keep-size'] = extopts['--keep-size'].toUpperCase();
 
         var exclattr = (extopts['--exclude-files-attributes'] || '').split(',');
         var dispattr = [];
@@ -581,7 +719,7 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
                 $scope.KeepType = 'custom';
         }
 
-        var delopts = ['--skip-files-larger-than', '--no-encryption'];
+        var delopts = ['--skip-files-larger-than', '--keep-size', '--no-encryption'];
         for(var n in delopts)
             delete extopts[delopts[n]];
 
@@ -693,6 +831,10 @@ backupApp.controller('EditBackupController', function ($rootScope, $scope, $rout
             $scope.ExcludeFileSize =  AppUtils.parseSizeString(value);
         }
     }, true);
+    $scope.$watch('LimitBackupSize', function(enabled) {
+        if (enabled && $scope.Options != null && ($scope.Options['--keep-size'] || '').trim().length == 0)
+            $scope.Options['--keep-size'] = '100GB';
+    });
     $scope.$watch("Schedule.AllowedDays", checkAllowedDaysConfig, true);
 
     if ($routeParams.backupid == null) {

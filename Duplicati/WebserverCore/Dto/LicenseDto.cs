@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -32,7 +32,7 @@ public sealed record LicenseDto
     /// <summary>
     /// The homepage of the component
     /// </summary>
-    public required string Url { get; init; }
+    public required string? Url { get; init; }
     /// <summary>
     /// The license for the component
     /// </summary>
@@ -40,5 +40,5 @@ public sealed record LicenseDto
     /// <summary>
     /// The json data
     /// </summary>
-    public required string Jsondata { get; init; }
+    public required string? Jsondata { get; init; }
 }

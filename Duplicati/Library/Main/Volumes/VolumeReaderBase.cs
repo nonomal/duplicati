@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -22,6 +22,7 @@ using Duplicati.Library.Interface;
 using Duplicati.Library.Utility;
 using Newtonsoft.Json;
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.IO;
 
@@ -29,20 +30,29 @@ namespace Duplicati.Library.Main.Volumes
 {
     public abstract class VolumeReaderBase : VolumeBase, IDisposable
     {
+        /// <summary>
+        /// The tag used for log messages
+        /// </summary>
+        private static readonly string LOGTAG = Logging.Log.LogTagFromType(typeof(VolumeReaderBase));
+
         public bool IsFullBackup { get; set; }
 
         protected readonly bool m_disposeCompression = false;
+        // Cleared on dispose; a disposed reader is not used
         protected ICompression m_compression;
-        protected Stream m_stream;
+        protected Stream? m_stream;
 
-        private static ICompression LoadCompressor(string compressor, Stream stream, Options options)
+        private static ICompression LoadCompressor(string compressor, Stream stream, Options options, string? remoteName)
         {
-            var tmp = DynamicLoader.CompressionLoader.GetModule(compressor, stream, Interface.ArchiveMode.Read, options.RawOptions);
+            var tmp = DynamicLoader.CompressionLoader.GetReader(compressor, stream, options.RawOptions, remoteName);
             if (tmp == null)
             {
                 var name = "[stream]";
                 if (stream is FileStream fileStream)
                     name = fileStream.Name;
+
+                if (string.Equals(compressor, "7z", StringComparison.OrdinalIgnoreCase))
+                    throw new UserInformationException(Strings.Common.CompressionModuleNotLoaded(compressor, Path.GetFileName(name)), "FailedToLoadCompressionModule");
 
                 throw new Exception(string.Format("Unable to create {0} decompressor on file {1}", compressor, name));
             }
@@ -50,16 +60,16 @@ namespace Duplicati.Library.Main.Volumes
             return tmp;
         }
 
-        private static ICompression LoadCompressor(string compressor, string file, Options options, out Stream stream)
+        private static ICompression LoadCompressor(string compressor, string file, Options options, string? remoteName, out Stream stream)
         {
             stream = new System.IO.FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
-            return LoadCompressor(compressor, stream, options);
+            return LoadCompressor(compressor, stream, options, remoteName);
         }
 
-        protected VolumeReaderBase(string compressor, string file, Options options)
+        protected VolumeReaderBase(string compressor, string file, Options options, string? remoteName)
             : base(options)
         {
-            m_compression = LoadCompressor(compressor, file, options, out m_stream);
+            m_compression = LoadCompressor(compressor, file, options, remoteName, out m_stream);
 
             ReadFileset();
 
@@ -75,6 +85,18 @@ namespace Duplicati.Library.Main.Volumes
             ReadManifests(options);
         }
 
+        /// <summary>
+        /// Creates a reader for an archive that is already open.
+        /// </summary>
+        /// <param name="compression">The archive to read.</param>
+        /// <param name="options">The options.</param>
+        /// <param name="disposeCompression">True if the reader takes ownership of the archive and disposes it.</param>
+        protected VolumeReaderBase(ICompression compression, Options options, bool disposeCompression)
+            : this(compression, options)
+        {
+            m_disposeCompression = disposeCompression;
+        }
+
         private void ReadFileset()
         {
             using (var s = m_compression.OpenRead(FILESET_FILENAME))
@@ -87,35 +109,53 @@ namespace Duplicati.Library.Main.Volumes
                 {
                     using (var fs = new StreamReader(s, ENCODING))
                     {
-                        FilesetData fileset = JsonConvert.DeserializeObject<FilesetData>(fs.ReadToEnd());
+                        FilesetData fileset = JsonConvert.DeserializeObject<FilesetData>(fs.ReadToEnd())
+                            ?? throw new InvalidDataException("The fileset file holds no data");
                         IsFullBackup = fileset.IsFullBackup;
                     }
                 }
             }
         }
 
+        /// <summary>
+        /// <c>true</c> if the manifest says the paths are written as in <see cref="Library.Common.IO.RawFileName"/>
+        /// </summary>
+        public bool HasRawFileNames { get; private set; }
+
         private void ReadManifests(Options options)
         {
-            if (options.DontReadManifests) return;
-
             using (var s = m_compression.OpenRead(MANIFEST_FILENAME))
             {
                 if (s == null)
                 {
+                    if (options.DontReadManifests) return;
                     throw new InvalidManifestException("No manifest file found in volume");
                 }
 
                 using (var fs = new StreamReader(s, ENCODING))
                 {
-                    ManifestData.VerifyManifest(fs.ReadToEnd(), m_blocksize, options.BlockHashAlgorithm, options.FileHashAlgorithm);
+                    ManifestData manifest;
+                    try
+                    {
+                        manifest = ManifestData.Parse(fs.ReadToEnd());
+                    }
+                    catch (Exception ex) when (options.DontReadManifests && (ex is JsonException or InvalidManifestException))
+                    {
+                        return;
+                    }
+
+                    // The form of the paths is needed to read them right, also when the manifest is not verified
+                    HasRawFileNames = manifest.HasRawFileNames;
+                    if (!options.DontReadManifests)
+                        ManifestData.VerifyManifest(manifest, m_blocksize, options.BlockHashAlgorithm, options.FileHashAlgorithm);
                 }
             }
         }
 
-        public static FilesetData GetFilesetData(string compressor, string file, Options options)
+        public static FilesetData GetFilesetData(string compressor, string file, Options options, string? remoteName = null)
         {
             using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (var c = LoadCompressor(compressor, stream, options))
+            using (var c = LoadCompressor(compressor, stream, options, remoteName))
                 return GetFilesetData(c, options);
         }
 
@@ -130,7 +170,87 @@ namespace Duplicati.Library.Main.Volumes
 
                 using (var fs = new StreamReader(s, ENCODING))
                 {
-                    return JsonConvert.DeserializeObject<FilesetData>(fs.ReadToEnd());
+                    return JsonConvert.DeserializeObject<FilesetData>(fs.ReadToEnd())
+                        ?? throw new InvalidDataException("The fileset file holds no data");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reads the failed-paths.json file from a fileset volume, if present.
+        /// </summary>
+        /// <param name="compressor">The compressor to use</param>
+        /// <returns>The source paths the backup failed on; empty if the volume has no such file or the file cannot be parsed</returns>
+        public static IReadOnlyList<FilesetFailedPath> GetFailedPathsData(ICompression compressor)
+        {
+            using (var s = compressor.OpenRead(FAILED_PATHS_FILENAME))
+            {
+                if (s == null)
+                    return [];
+                using (var fs = new StreamReader(s, ENCODING))
+                {
+                    try
+                    {
+                        return JsonConvert.DeserializeObject<List<FilesetFailedPath>>(fs.ReadToEnd())?
+                            .Where(x => !string.IsNullOrWhiteSpace(x?.Path) && !string.IsNullOrWhiteSpace(x.Reason))
+                            .ToList() ?? [];
+                    }
+                    catch (Exception ex)
+                    {
+                        // A damaged list should not fail the operation using the volume, as the version is still usable
+                        Logging.Log.WriteWarningMessage(LOGTAG, "InvalidFailedPathsFile", ex, "Failed to parse the {0} file in the volume, ignoring it", FAILED_PATHS_FILENAME);
+                        return [];
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reads the labels.json file from a fileset volume, if present.
+        /// </summary>
+        /// <param name="compressor">The compressor to use</param>
+        /// <returns>A dictionary mapping backup timestamps (UTC) to labels; empty if the volume has no labels file or the file cannot be parsed</returns>
+        public static IReadOnlyDictionary<DateTime, string> GetLabelsData(ICompression compressor)
+        {
+            using (var s = compressor.OpenRead(LABELS_FILENAME))
+            {
+                if (s == null)
+                    return new Dictionary<DateTime, string>();
+
+                using (var fs = new StreamReader(s, ENCODING))
+                {
+                    Dictionary<string, string>? data;
+                    try
+                    {
+                        data = JsonConvert.DeserializeObject<Dictionary<string, string>>(fs.ReadToEnd());
+                    }
+                    catch (Exception ex)
+                    {
+                        // A corrupt labels file should not fail the operation using the volume
+                        Logging.Log.WriteWarningMessage(LOGTAG, "InvalidLabelsFile", ex, "Failed to parse the {0} file in the volume, ignoring it", LABELS_FILENAME);
+                        return new Dictionary<DateTime, string>();
+                    }
+
+                    if (data == null)
+                        return new Dictionary<DateTime, string>();
+
+                    var res = new Dictionary<DateTime, string>();
+                    foreach (var kv in data)
+                    {
+                        if (string.IsNullOrWhiteSpace(kv.Value))
+                            continue;
+
+                        try
+                        {
+                            res[Library.Utility.Utility.DeserializeDateTime(kv.Key).ToUniversalTime()] = kv.Value;
+                        }
+                        catch
+                        {
+                            // Ignore entries with unparseable timestamps
+                        }
+                    }
+
+                    return res;
                 }
             }
         }
@@ -141,37 +261,47 @@ namespace Duplicati.Library.Main.Volumes
         /// <param name="compressor">The compressor to use</param>
         /// <param name="file">The file to read the manifest from</param>
         /// <param name="options">The options to update</param>
-        public static void UpdateOptionsFromManifest(string compressor, string file, Options options)
+        /// <param name="remoteName">The name of the volume at the destination, for log messages</param>
+        public static void UpdateOptionsFromManifest(string compressor, string file, Options options, string? remoteName = null)
         {
             using (var stream = new System.IO.FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (var c = LoadCompressor(compressor, stream, options))
+            using (var c = LoadCompressor(compressor, stream, options, remoteName))
                 UpdateOptionsFromManifest(c, options);
 
         }
 
         /// <summary>
+        /// Opens a file in the archive that the volume format requires
+        /// </summary>
+        /// <param name="compression">The archive to read from</param>
+        /// <param name="filename">The name of the file in the archive</param>
+        /// <returns>The stream with the file contents</returns>
+        internal static Stream OpenRequiredFile(ICompression compression, string filename)
+            => compression.OpenRead(filename) ?? throw new FileNotFoundException("The file was not found in the archive", filename);
+
+        /// <summary>
         /// Updates the options with data from the manifest file, but does not overwrite existing values
         /// </summary>
         /// <param name="compressor">The compressor to use</param>
-        /// <param name="file">The file to read the manifest from</param>
         /// <param name="options">The options to update</param>
         public static void UpdateOptionsFromManifest(ICompression compressor, Options options)
         {
-            using (var s = compressor.OpenRead(MANIFEST_FILENAME))
+            using (var s = OpenRequiredFile(compressor, MANIFEST_FILENAME))
             using (var fs = new StreamReader(s, ENCODING))
             {
-                var d = JsonConvert.DeserializeObject<ManifestData>(fs.ReadToEnd());
+                var d = JsonConvert.DeserializeObject<ManifestData>(fs.ReadToEnd())
+                    ?? throw new InvalidManifestException("The manifest file holds no data");
                 if (d.Version > ManifestData.VERSION)
                     throw new InvalidManifestException("Version", d.Version.ToString(), ManifestData.VERSION.ToString());
 
-                string n;
-
-                if (!options.RawOptions.TryGetValue("blocksize", out n) || string.IsNullOrEmpty(n))
+                if (string.IsNullOrWhiteSpace(options.RawOptions.GetValueOrDefault("blocksize")))
                     options.RawOptions["blocksize"] = d.Blocksize + "b";
-                if (!options.RawOptions.TryGetValue("block-hash-algorithm", out n) || string.IsNullOrEmpty(n))
+                if (string.IsNullOrWhiteSpace(options.RawOptions.GetValueOrDefault("block-hash-algorithm")))
                     options.RawOptions["block-hash-algorithm"] = d.BlockHash;
-                if (!options.RawOptions.TryGetValue("file-hash-algorithm", out n) || string.IsNullOrEmpty(n))
+                if (string.IsNullOrWhiteSpace(options.RawOptions.GetValueOrDefault("file-hash-algorithm")))
                     options.RawOptions["file-hash-algorithm"] = d.FileHash;
+                if (string.IsNullOrWhiteSpace(options.RawOptions.GetValueOrDefault("compression-module")))
+                    options.RawOptions["compression-module"] = compressor.FilenameExtension;
             }
         }
 
@@ -180,7 +310,7 @@ namespace Duplicati.Library.Main.Volumes
             if (m_disposeCompression && m_compression != null)
             {
                 m_compression.Dispose();
-                m_compression = null;
+                m_compression = null!;
 
                 m_stream?.Dispose();
                 m_stream = null;
@@ -197,7 +327,7 @@ namespace Duplicati.Library.Main.Volumes
         public static IEnumerable<string> ReadBlocklistUnverified(ICompression compression, string filename, long hashsize)
         {
             var buffer = new byte[hashsize];
-            using (var fs = compression.OpenRead(filename))
+            using (var fs = OpenRequiredFile(compression, filename))
             {
                 int s;
                 var read = 0L;
@@ -226,6 +356,9 @@ namespace Duplicati.Library.Main.Volumes
             using var hashalg = HashFactory.CreateHasher(blockHashAlgorithm);
             using var fs = compression.OpenRead(filename);
 
+            if (fs == null)
+                throw new InvalidDataException($"Blocklist file {filename} not found in archive");
+
             int s;
             var read = 0L;
             while ((s = Library.Utility.Utility.ForceStreamRead(fs, buffer, buffer.Length)) != 0)
@@ -239,12 +372,12 @@ namespace Duplicati.Library.Main.Volumes
             }
 
             hashalg.TransformFinalBlock(buffer, 0, 0);
-            var calculatedHash = Convert.ToBase64String(hashalg.Hash);
+            var calculatedHash = Convert.ToBase64String(hashalg.Hash!);
             if (hash != calculatedHash)
                 throw new InvalidDataException($"Blocklist hash does not match: expected {hash}, got {calculatedHash}");
         }
 
-        protected static object SkipJsonToken(JsonReader reader, JsonToken type)
+        protected static object? SkipJsonToken(JsonReader reader, JsonToken type)
         {
             if (!reader.Read() || reader.TokenType != type)
                 throw new InvalidDataException(string.Format("Invalid JSON, expected \"{0}\", but got {1}, {2}", type, reader.TokenType, reader.Value));
@@ -252,7 +385,7 @@ namespace Duplicati.Library.Main.Volumes
             return reader.Value;
         }
 
-        protected static object ReadJsonProperty(JsonReader reader, string propertyname, JsonToken type)
+        protected static object? ReadJsonProperty(JsonReader reader, string propertyname, JsonToken type)
         {
             var p = SkipJsonToken(reader, JsonToken.PropertyName);
             if (p == null || p.ToString() != propertyname)
@@ -263,7 +396,8 @@ namespace Duplicati.Library.Main.Volumes
 
         protected static string ReadJsonStringProperty(JsonReader reader, string propertyname)
         {
-            return ReadJsonProperty(reader, propertyname, JsonToken.String).ToString();
+            // The token is a string
+            return (string)ReadJsonProperty(reader, propertyname, JsonToken.String)!;
         }
 
         protected static long ReadJsonInt64Property(JsonReader reader, string propertyname)

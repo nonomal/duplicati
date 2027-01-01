@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -21,12 +21,10 @@
 
 using System.Text.Json;
 using Duplicati.Library.AutoUpdater;
-using Duplicati.Library.DynamicLoader;
 using Duplicati.Library.Encryption;
 using Duplicati.Library.Interface;
 using Duplicati.Library.Main;
 using Duplicati.Library.Utility;
-using Uri = System.Uri;
 using Utility = Duplicati.Library.Utility.Utility;
 
 namespace Duplicati.CommandLine.ServerUtil;
@@ -36,6 +34,7 @@ namespace Duplicati.CommandLine.ServerUtil;
 /// </summary>
 /// <param name="Password">The commandline password</param>
 /// <param name="RefreshToken">The saved refresh token</param>
+/// <param name="RefreshNonce">The saved refresh nonce</param>
 /// <param name="HostUrl">The host url to connect to</param>
 /// <param name="SettingsFile">The settings file where data is loaded/saved</param>
 /// <param name="Insecure">Whether to disable TLS/SSL certificate trust check</param>
@@ -43,16 +42,19 @@ namespace Duplicati.CommandLine.ServerUtil;
 /// <param name="SecretProvider">The secret provider to use for reading secrets</param>
 /// <param name="SecretProviderPattern">The pattern to use for the secret provider</param>
 /// <param name="AcceptedHostCertificate">The SHA1 hash of the host certificate to accept</param>
+/// <param name="IgnoreRevocationFailure">Whether to ignore certificate revocation check failures</param>
 public sealed record Settings(
     string? Password,
     string? RefreshToken,
+    string? RefreshNonce,
     Uri HostUrl,
     string SettingsFile,
     bool Insecure,
     EncryptedFieldHelper.KeyInstance? Key,
     ISecretProvider? SecretProvider,
     string SecretProviderPattern,
-    string? AcceptedHostCertificate
+    string? AcceptedHostCertificate,
+    bool IgnoreRevocationFailure
 )
 {
     /// <summary>
@@ -63,6 +65,7 @@ public sealed record Settings(
     /// <param name="ServerDatafolder">The server datafolder, if any</param>
     private sealed record PersistedSettings(
         string? RefreshToken,
+        string? RefreshNonce,
         Uri HostUrl,
         string? ServerDatafolder
     );
@@ -88,16 +91,15 @@ public sealed record Settings(
     /// <param name="secretProviderCache">The secret provider cache level to use</param>
     /// <param name="secretProviderPattern">The secret provider pattern to use</param>
     /// <param name="acceptedHostCertificate">The SHA1 hash of the host certificate to accept</param>
+    /// <param name="ignoreRevocationFailure">Whether to ignore certificate revocation check failures</param>
     /// <returns>The loaded settings</returns>
-    public static Settings Load(string? password, Uri? hostUrl, string settingsFile, bool insecure, string? settingsPassphrase, string? secretProvider, SecretProviderHelper.CachingLevel secretProviderCache, string secretProviderPattern, string? acceptedHostCertificate)
+    public static Settings Load(string? password, Uri? hostUrl, string settingsFile, bool insecure, string? settingsPassphrase, string? secretProvider, SecretProviderHelper.CachingLevel secretProviderCache, string secretProviderPattern, string? acceptedHostCertificate, bool ignoreRevocationFailure)
     {
         hostUrl ??= new Uri($"http://{Utility.IpVersionCompatibleLoopback}:8200");
 
         ISecretProvider? secretInstance = null;
         if (!string.IsNullOrWhiteSpace(secretProvider))
         {
-            var secretProviderInstance = SecretProviderLoader.CreateInstance(secretProvider);
-
             // Map into expected structure
             var opts = new Dictionary<string, string?>
             {
@@ -109,7 +111,7 @@ public sealed record Settings(
             };
 
             var args = new[] { hostUrl };
-            secretInstance = SecretProviderHelper.ApplySecretProviderAsync(args, [], opts, TempFolder.SystemTempPath, null, CancellationToken.None).Await();
+            secretInstance = SecretProviderHelper.ApplySecretProviderAsync(args, [], opts, null, CancellationToken.None).Await();
 
             // Read back transformed values
             hostUrl = args[0];
@@ -127,23 +129,43 @@ public sealed record Settings(
         return new Settings(
             password,
             persistedSettings?.RefreshToken,
+            persistedSettings?.RefreshNonce,
             hostUrl,
             settingsFile,
             insecure,
             key,
             secretInstance,
             secretProviderPattern,
-            acceptedHostCertificate
+            acceptedHostCertificate,
+            ignoreRevocationFailure
         );
+    }
+
+    /// <summary>
+    /// Reloads the persisted settings from the settings file
+    /// </summary>
+    /// <returns>The settings instance with the reloaded persisted settings</returns>
+    public Settings ReloadPersistedSettings()
+    {
+        var persistedSettings = LoadSettings(this.SettingsFile, this.Key)
+            .FirstOrDefault(x => x.HostUrl == this.HostUrl);
+
+        if (persistedSettings == null)
+            return this;
+
+        return this with
+        {
+            RefreshToken = persistedSettings.RefreshToken,
+            RefreshNonce = persistedSettings.RefreshNonce,
+        };
     }
 
     /// <summary>
     /// Replaces secrets inside arguments and options
     /// </summary>
-    /// <param name="args">The arguments to replace</param>
     /// <param name="options">The options to replace</param>
     /// <returns>The task to await</returns>
-    public Task ReplaceSecrets(Dictionary<string, string?> options)
+    public Task ReplaceSecretsAsync(Dictionary<string, string?> options)
     {
         if (SecretProvider == null)
             return Task.CompletedTask;
@@ -179,7 +201,7 @@ public sealed record Settings(
 
         File.WriteAllText(SettingsFile, JsonSerializer.Serialize(LoadSettings(SettingsFile, thisKey)
             .Where(x => x.HostUrl != HostUrl)
-            .Append(new PersistedSettings(RefreshToken, HostUrl, DataFolderManager.GetDataFolder(DataFolderManager.AccessMode.ReadWritePermissionSet)))
+            .Append(new PersistedSettings(RefreshToken, RefreshNonce, HostUrl, DataFolderManager.GetDataFolder(DataFolderManager.AccessMode.ReadWritePermissionSet)))
             .Select(x => x with
             {
                 RefreshToken = string.IsNullOrWhiteSpace(x.RefreshToken) || thisKey == null
@@ -193,18 +215,18 @@ public sealed record Settings(
     /// Gets a connection to the server
     /// </summary>
     /// <returns>The connection</returns>
-    public Task<Connection> GetConnection()
+    public Task<Connection> GetConnectionAsync()
     {
-        return Connection.Connect(this);
+        return Connection.ConnectAsync(this);
     }
-    
+
     /// <summary>
     /// Gets a connection to the server
     /// </summary>
     /// <returns>The connection</returns>
-    public Task<Connection> GetConnection(OutputInterceptor output)
+    public Task<Connection> GetConnectionAsync(OutputInterceptor output)
     {
-        return Connection.Connect(this, false, output);
+        return Connection.ConnectAsync(this, false, output);
     }
 
     /// <summary>

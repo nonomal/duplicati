@@ -1,4 +1,6 @@
 #!/bin/bash
+# Duplicati sets the DUPLICATI__ variables in the environment
+# shellcheck disable=SC2154
 
 ###############################################################################
 # How to run scripts before or after backups
@@ -11,12 +13,14 @@
 # --run-script-before-required = <filename>
 # --run-script-timeout = <time>
 # --run-script-after = <filename>
+# --run-script-post-backup = <filename>
 # --run-script-with-arguments = <boolean>
 #
-# --run-script-before = <filename>
-# Duplicati will run the script before the backup job and waits for its 
-# completion for 60 seconds (default timeout value). After a timeout a 
-# warning is logged and the backup is started.
+# --run-script-before-required = <filename>
+# Duplicati will run the script before the backup job and wait for its 
+# completion for 60 seconds (default timeout value). The backup will only be
+# run if the script completes with an allowed exit code (0, 2, or 4). 
+# A timeout or any other exit code will abort the backup.
 # The following exit codes are supported:
 #
 # - 0: OK, run operation
@@ -27,11 +31,11 @@
 # - 5: Error don't run operation
 # - other: Error don't run operation
 #
-# --run-script-before-required = <filename>
-# Duplicati will run the script before the backup job and wait for its 
-# completion for 60 seconds (default timeout value). The backup will only be
-# run if the script completes with the exit code 0. Other exit codes or a
-# timeout will cancel the backup job.
+# --run-script-before = <filename>
+# Duplicati will run the script before the backup job and waits for its 
+# completion for 60 seconds (default timeout value). After a timeout a 
+# warning is logged and the backup is started.
+# Any other exit code than 0 will be logged as a warning.
 #
 # --run-script-timeout = <time>
 # Specify a new value for the timeout. Default is 60s. Accepted values are
@@ -42,9 +46,17 @@
 # Duplicati will run the script after the backup job and wait for its 
 # completion for 60 seconds (default timeout value). After a timeout a 
 # warning is logged.
-# The same exit codes as in --run-script-before are supported, but
-# the operation will always continue (i.e. 1 => 0, 3 => 2, 5 => 4)
-# as it has already completed so stopping it during stop is useless.
+# Any other exit code than 0 will be logged as a warning.
+#
+# --run-script-post-backup = <filename>
+# Duplicati will run the script after the backup data has been written and
+# source resources (like VSS snapshots) have been released, but before the
+# remote verification is performed. This allows scripts to run at the earliest
+# point where the backup is complete but verification has not yet started.
+# This is useful for scenarios where you want to minimize the time that
+# operations are suspended or paused. The script will wait for its completion
+# for 60 seconds (default timeout value). After a timeout a warning is logged.
+# Any other exit code than 0 will be logged as a warning.
 #
 # --run-script-with-arguments = <boolean>
 # If set to true, the script path will be parsed as a command line, and the
@@ -100,8 +112,9 @@
 ###############################################################################
 
 # DUPLICATI__EVENTNAME
-# Eventname is BEFORE if invoked as --run-script-before, and AFTER if 
-# invoked as --run-script-after. This value cannot be changed by writing
+# Eventname is BEFORE if invoked as --run-script-before, AFTER if 
+# invoked as --run-script-after, and POST-BACKUP if invoked as
+# --run-script-post-backup. This value cannot be changed by writing
 # it back!
 
 # DUPLICATI__OPERATIONNAME
@@ -124,6 +137,13 @@
 # contain : to separate multiple folders. This value can be changed by echoing
 # --localpath = "new value".
 
+# DUPLICATI__BACKUP_SOURCES
+# This is the list of source folders of the backup job, also when the
+# operation is not a backup. In a restore, DUPLICATI__LOCALPATH holds the
+# paths being restored, while this holds the sources of the job. It is set
+# for every operation started by the server, and for a backup started from
+# the commandline. The paths are separated with : as in DUPLICATI__LOCALPATH.
+
 # DUPLICATI__PARSED_RESULT
 # This is a value indicating how well the operation was performed.
 # It can take the values: Unknown, Success, Warning, Error, Fatal.
@@ -137,7 +157,10 @@
 # We read a few variables first.
 EVENTNAME=$DUPLICATI__EVENTNAME
 OPERATIONNAME=$DUPLICATI__OPERATIONNAME
+# The example does not use these two, they show what else is available
+# shellcheck disable=SC2034
 REMOTEURL=$DUPLICATI__REMOTEURL
+# shellcheck disable=SC2034
 LOCALPATH=$DUPLICATI__LOCALPATH
 
 # Basic setup, we use the same file for both before and after,
@@ -151,7 +174,7 @@ then
 	
 	if [ "$OPERATIONNAME" == "Backup" ]
 	then
-		if [ "$DUPLICATI__dblock_size" == "" ] || ["$DUPLICATI__dblock_size" == "50mb"]
+		if [ "$DUPLICATI__dblock_size" == "" ] || [ "$DUPLICATI__dblock_size" == "50mb" ]
 		then
 			# Write the option to stdout to change it
 			echo "--dblock-size=25mb"
@@ -162,6 +185,19 @@ then
 	else
 		# This will be ignored
 		echo "Got operation \"OPERATIONNAME\", ignoring"	
+	fi
+
+elif [ "$EVENTNAME" == "POST-BACKUP" ]
+then
+	# This event is triggered after the backup data has been written and
+	# source resources (like VSS snapshots) have been released, but before
+	# the remote verification is performed. This is the earliest point where
+	# you can safely resume operations that were suspended for the backup.
+
+	if [ "$OPERATIONNAME" == "Backup" ]
+	then
+		echo "Backup data written, resuming normal operations before verification"
+		# Add your post-backup logic here, e.g., resuming services
 	fi
 
 elif [ "$EVENTNAME" == "AFTER" ]

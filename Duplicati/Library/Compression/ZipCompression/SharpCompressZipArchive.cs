@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,7 +19,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
 
 using System;
 using System.Collections.Generic;
@@ -115,17 +114,44 @@ public class SharpCompressZipArchive : IZipArchive
 
         if (mode == ArchiveMode.Write)
         {
-            var compression = new ZipWriterOptions(CompressionType.Deflate)
+            var compression = new ZipWriterOptions(m_compressionType)
             {
-                CompressionType = m_compressionType,
-                DeflateCompressionLevel = m_defaultCompressionLevel,
+                CompressionLevel = GetCompressionLevel(m_compressionType, m_defaultCompressionLevel),
                 UseZip64 = USE_ZIP64
             };
 
-            m_writer = WriterFactory.Open(m_stream, ArchiveType.Zip, compression);
+            m_writer = WriterFactory.OpenWriter(m_stream, ArchiveType.Zip, compression);
             m_flushBufferSize = Constants.END_OF_CENTRAL_DIRECTORY_SIZE;
         }
     }
+
+    /// <summary>
+    /// Returns the compression level for the algorithm
+    /// </summary>
+    /// <param name="compressionType">The compression algorithm</param>
+    /// <param name="compressionLevel">The desired compression level</param>
+    /// <returns>The matching compression level</returns>
+    private static int GetCompressionLevel(CompressionType compressionType, CompressionLevel compressionLevel)
+        => compressionType switch
+        {
+            CompressionType.GZip or CompressionType.Deflate or CompressionType.Deflate64
+                => (int)compressionLevel,
+
+            CompressionType.ZStandard
+                => MapDeflateCompressionLevelToZStandard((int)compressionLevel),
+
+            // No compression setting on other types
+            _ => 0
+        };
+
+    /// <summary>
+    /// Map deflate compression [0-9] levels to zstd [1-22]
+    /// </summary>
+    /// <param name="level">The deflate compression leve</param>
+    /// <returns>The Zstd compression level</returns>
+    private static int MapDeflateCompressionLevelToZStandard(int level)
+        => (int)Math.Clamp(Math.Round(level * 2.33), 1, 22);
+
 
     private IArchive Archive
     {
@@ -134,7 +160,7 @@ public class SharpCompressZipArchive : IZipArchive
             if (m_archive == null)
             {
                 m_stream.Position = 0;
-                m_archive = ArchiveFactory.Open(m_stream);
+                m_archive = ArchiveFactory.OpenArchive(m_stream, new ReaderOptions() { LeaveStreamOpen = true });
             }
             return m_archive;
         }
@@ -144,39 +170,42 @@ public class SharpCompressZipArchive : IZipArchive
     {
         if (!m_using_reader)
         {
-            // Close what we have
-            using (m_stream)
-            using (m_archive)
-            { }
+            // The stream stays open, as the reader reads the entries from it
+            m_archive?.Dispose();
+            m_archive = null;
 
             m_using_reader = true;
         }
     }
 
+    /// <summary>
+    /// Opens a reader that finds the entries from their local headers, without the central directory
+    /// </summary>
+    /// <returns>The reader, positioned before the first entry</returns>
+    private IReader OpenReader()
+    {
+        m_stream.Position = 0;
+        return SharpCompress.Readers.Zip.ZipReader.OpenReader(m_stream, new ReaderOptions() { LookForHeader = false, LeaveStreamOpen = true });
+    }
+
     public Stream GetStreamFromReader(IEntry entry)
     {
-        SharpCompress.Readers.Zip.ZipReader? rd = null;
-
+        var rd = OpenReader();
         try
         {
-            rd = SharpCompress.Readers.Zip.ZipReader.Open(m_stream);
-
             while (rd.MoveToNextEntry())
                 if (entry.Key == rd.Entry.Key)
-                    return new StreamWrapper(rd.OpenEntryStream(), stream =>
-                    {
-                        rd.Dispose();
-                    });
-
-            throw new Exception(string.Format("Stream not found: {0}", entry.Key));
+                    // The reader is needed until the entry has been read
+                    return new StreamWrapper(rd.OpenEntryStream(), _ => rd.Dispose());
         }
         catch
         {
-            if (rd != null)
-                rd.Dispose();
-
+            rd.Dispose();
             throw;
         }
+
+        rd.Dispose();
+        throw new Exception(string.Format("Stream not found: {0}", entry.Key));
     }
 
     /// <summary>
@@ -184,7 +213,7 @@ public class SharpCompressZipArchive : IZipArchive
     /// </summary>
     /// <param name="prefix">The prefix to match</param>
     /// <returns>A list of files matching the prefix</returns>
-    public string[] ListFiles(string prefix)
+    public string[] ListFiles(string? prefix)
     {
         return ListFilesWithSize(prefix).Select(x => x.Key).ToArray();
     }
@@ -194,7 +223,7 @@ public class SharpCompressZipArchive : IZipArchive
     /// </summary>
     /// <param name="prefix">The prefix to match</param>
     /// <returns>A list of files matching the prefix</returns>
-    public IEnumerable<KeyValuePair<string, long>> ListFilesWithSize(string prefix)
+    public IEnumerable<KeyValuePair<string, long>> ListFilesWithSize(string? prefix)
     {
         var q = EntryDict.Values.AsEnumerable();
         if (!string.IsNullOrEmpty(prefix))
@@ -292,20 +321,31 @@ public class SharpCompressZipArchive : IZipArchive
 
                 var d = new Dictionary<string, IEntry>(Duplicati.Library.Utility.Utility.ClientFilenameStringComparer);
 
+                var buffer = new byte[64 * 1024];
+
                 try
                 {
-                    using (var rd = SharpCompress.Readers.Zip.ZipReader.Open(m_stream, new ReaderOptions() { LookForHeader = false }))
+                    using (var rd = OpenReader())
                         while (rd.MoveToNextEntry())
                         {
                             if (string.IsNullOrWhiteSpace(rd.Entry.Key))
                                 continue;
 
-                            d[rd.Entry.Key] = rd.Entry;
-
                             // Some streams require this
                             // to correctly find the next entry
-                            using (rd.OpenEntryStream())
-                            { }
+                            var length = 0L;
+                            using (var entryStream = rd.OpenEntryStream())
+                            {
+                                int read;
+                                while ((read = entryStream.Read(buffer, 0, buffer.Length)) > 0)
+                                    length += read;
+                            }
+
+                            // The data of an entry that is cut off ends without an error
+                            if (length < rd.Entry.Size)
+                                throw new InvalidDataException($"The entry {rd.Entry.Key} has {length} of {rd.Entry.Size} bytes");
+
+                            d[rd.Entry.Key] = rd.Entry;
                         }
                 }
                 catch (Exception ex2)
@@ -344,6 +384,19 @@ public class SharpCompressZipArchive : IZipArchive
         return null;
     }
 
+    /// <inheritdoc/>
+    public CompressionHint GetCompressionHint(string file)
+    {
+        var entry = GetEntry(file);
+        if (entry == null)
+            return CompressionHint.Default;
+        // An entry that did not get smaller was stored, or did not compress, so it is not compressed again.
+        // An entry written without compression by this library is deflated at level 0, not stored.
+        return entry.CompressionType == CompressionType.None || entry.CompressedSize >= entry.Size
+            ? CompressionHint.Noncompressible
+            : CompressionHint.Compressible;
+    }
+
     /// <summary>
     /// Creates a file in the archive and returns a writeable stream
     /// </summary>
@@ -362,7 +415,7 @@ public class SharpCompressZipArchive : IZipArchive
 
         return ((ZipWriter)m_writer!).WriteToStream(file, new ZipWriterEntryOptions()
         {
-            DeflateCompressionLevel = hint == CompressionHint.Noncompressible ? SharpCompress.Compressors.Deflate.CompressionLevel.None : m_defaultCompressionLevel,
+            CompressionLevel = GetCompressionLevel(m_compressionType, hint == CompressionHint.Noncompressible ? CompressionLevel.None : m_defaultCompressionLevel),
             ModificationDateTime = lastWrite,
             CompressionType = m_compressionType
         });

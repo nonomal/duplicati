@@ -1,26 +1,27 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a 
-// copy of this software and associated documentation files (the "Software"), 
-// to deal in the Software without restriction, including without limitation 
-// the rights to use, copy, modify, merge, publish, distribute, sublicense, 
-// and/or sell copies of the Software, and to permit persons to whom the 
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
 // Software is furnished to do so, subject to the following conditions:
-// 
-// The above copyright notice and this permission notice shall be included in 
+//
+// The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS 
-// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, 
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE 
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Duplicati.Server.Serialization.Interface;
 using System.Text;
@@ -33,24 +34,33 @@ using System.Data;
 using Duplicati.Library.Main.Database;
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.RegularExpressions;
+using Duplicati.WebserverCore.Abstractions;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Duplicati.Library.Common.IO;
 
-#nullable enable
 
 namespace Duplicati.Server.Database
 {
     public class Connection : IDisposable
     {
         /// <summary>
+        /// The tag used for logging
+        /// </summary>
+        private static readonly string LOGTAG = Library.Logging.Log.LogTagFromType<Connection>();
+
+        /// <summary>
         /// The placeholder for passwords in the UI
         /// </summary>
-        public const string PASSWORD_PLACEHOLDER = "**********";
+        public const string PASSWORD_PLACEHOLDER = "***************";
 
         private readonly IDbConnection m_connection;
         private readonly IDbCommand m_errorcmd;
         public readonly object m_lock = new object();
         public const int ANY_BACKUP_ID = -1;
         public const int SERVER_SETTINGS_ID = -2;
-        private readonly Dictionary<string, Backup> m_temporaryBackups = new Dictionary<string, Backup>();
+        private readonly Dictionary<string, (Backup Backup, Schedule? Schedule)> m_temporaryBackups = new();
         private readonly bool m_encryptSensitiveFields;
         private readonly EncryptedFieldHelper.KeyInstance? m_key;
         private IServiceProvider? m_serviceProvider;
@@ -64,7 +74,9 @@ namespace Duplicati.Server.Database
                 .Concat(CompressionLoader.Modules.SelectMany(x => x.SupportedCommands ?? []))
                 .Concat(GenericLoader.Modules.SelectMany(x => x.SupportedCommands ?? []))
                 .Concat(WebLoader.Modules.SelectMany(x => x.SupportedCommands ?? []))
-                .Concat(new Options(new Dictionary<string, string>()).SupportedCommands)
+                .Concat(SourceProviderLoader.Modules.SelectMany(x => x.SupportedCommands ?? []))
+                .Concat(RestoreDestinationProviderLoader.Modules.SelectMany(x => x.SupportedCommands ?? []))
+                .Concat(new Options(new Dictionary<string, string?>()).SupportedCommands)
                 .Where(x => x.Type == Library.Interface.CommandLineArgument.ArgumentType.Password)
                 .SelectMany(x => new string[] { x.Name }.Concat(x.Aliases ?? []))
                 .SelectMany(x => new string[] { x, $"--{x}" })
@@ -73,25 +85,79 @@ namespace Duplicati.Server.Database
                     ServerSettings.CONST.PBKDF_CONFIG,
                     ServerSettings.CONST.REMOTE_CONTROL_CONFIG,
                     ServerSettings.CONST.SERVER_SSL_CERTIFICATE,
-                    ServerSettings.CONST.SERVER_SSL_CERTIFICATEPASSWORD
+                    ServerSettings.CONST.SERVER_SSL_CERTIFICATEPASSWORD,
+                    ServerSettings.CONST.SERVER_CA_CERTIFICATE_KEY,
+                    ServerSettings.CONST.SERVER_CA_CERTIFICATE_PASSWORD,
+                    ServerSettings.CONST.REMOTE_CONTROL_STORAGE_API_KEY,
+                    ServerSettings.CONST.CLIENT_LICENSE_KEY
                 ])
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        public Connection(IDbConnection connection, bool disableFieldEncryption, EncryptedFieldHelper.KeyInstance? key, string dataFolder, Action startOrStopUsageReporter)
+        public static IReadOnlySet<string> PasswordFieldNames => _encryptedFields;
+
+        private static readonly HashSet<string> _backendPasswordFields =
+            BackendLoader.Backends.SelectMany(x => x.SupportedCommands ?? [])
+                .Where(x => x.Type == Library.Interface.CommandLineArgument.ArgumentType.Password)
+                .SelectMany(x => new string[] { x.Name }.Concat(x.Aliases ?? []))
+                .SelectMany(x => new string[] { x, $"--{x}" })
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The names of the options that hold a secret which a backend sends to its server,
+        /// with and without the leading dashes. They are a part of <see cref="PasswordFieldNames"/>.
+        /// </summary>
+        public static IReadOnlySet<string> BackendPasswordFieldNames => _backendPasswordFields;
+
+        private Action? m_startOrStopUsageReporter;
+
+        public Connection(IDbConnection connection, bool disableFieldEncryption, EncryptedFieldHelper.KeyInstance? key, string dataFolder, Action? startOrStopUsageReporter)
         {
             m_dataFolder = dataFolder;
             m_encryptSensitiveFields = !disableFieldEncryption;
             m_key = key;
+            if (m_encryptSensitiveFields && m_key == null)
+                throw new ArgumentNullException(nameof(key), "Key must be provided if encryption is enabled");
+
             m_connection = connection;
             m_errorcmd = m_connection.CreateCommand(@"INSERT INTO ""ErrorLog"" (""BackupID"", ""Message"", ""Exception"", ""Timestamp"") VALUES (@BackupId,@Message,@Exception,@Timestamp)");
+            m_startOrStopUsageReporter = startOrStopUsageReporter;
 
-            this.ApplicationSettings = new ServerSettings(this, startOrStopUsageReporter);
+            this.ApplicationSettings = new ServerSettings(this);
         }
+
+        public void UpdateUsageReporterCallback(Action startOrStopUsageReporter)
+            => m_startOrStopUsageReporter = startOrStopUsageReporter;
 
         /// <summary>
         /// The service provider is used to resolve dependencies
         /// </summary>
         internal IServiceProvider? ServiceProvider => m_serviceProvider;
+
+        /// <summary>
+        /// Raised with the id of a backup after it was saved or deleted, once the change is
+        /// committed. Handlers run on the caller's thread, which may hold the connection lock,
+        /// so they must return quickly.
+        /// </summary>
+        public event Action<string>? BackupChanged;
+
+        /// <summary>
+        /// Raises <see cref="BackupChanged"/>; a failing handler does not fail the change
+        /// </summary>
+        /// <param name="backupId">The backup id</param>
+        private void OnBackupChanged(string? backupId)
+        {
+            if (string.IsNullOrWhiteSpace(backupId))
+                return;
+
+            try
+            {
+                BackupChanged?.Invoke(backupId);
+            }
+            catch (Exception ex)
+            {
+                Library.Logging.Log.WriteWarningMessage(LOGTAG, "BackupChangedHandlerFailed", ex, "A handler failed for the change of backup {0}", backupId);
+            }
+        }
 
         /// <summary>
         /// Set the service provider to be used for resolving dependencies
@@ -108,10 +174,11 @@ namespace Duplicati.Server.Database
 
         public void ReWriteAllFieldsIfEncryptionChanged()
         {
-            // The token is automatically decrypted when the settings are loaded  
+            // The token is automatically decrypted when the settings are loaded
             // In case the password has changed, this will fail and return the encrypted
             // hex-string, but will crash before reaching this point
-            if (this.ApplicationSettings.EncryptedFields != m_encryptSensitiveFields)
+            var changed = this.ApplicationSettings.EncryptedFields != m_encryptSensitiveFields;
+            if (changed)
             {
                 var backups = this.Backups;
                 foreach (var b in backups)
@@ -123,9 +190,113 @@ namespace Duplicati.Server.Database
                 this.SetSettings(this.GetSettings(ANY_BACKUP_ID), ANY_BACKUP_ID);
                 this.ApplicationSettings.EncryptedFields = m_encryptSensitiveFields;
             }
+
+            // Earlier versions changed the setting without the connection strings, so they are checked on each start
+            changed |= ReWriteConnectionStringUrls();
+            // Earlier versions stored the options of the additional destinations as text, also with encryption
+            changed |= ReWriteBackupTargetUrlOptions();
+
+            if (changed)
+            {
+                // Also vacuum the database to reclaim space and flush any unencrypted data.
+                // SQLite refuses to VACUUM while any other statement is running on the
+                // connection, so this must hold the lock like every other access.
+                lock (m_lock)
+                    using (var cmd = this.m_connection.CreateCommand("VACUUM"))
+                        cmd.ExecuteNonQuery();
+            }
         }
 
-        public void SetPreloadSettingsIfChanged(Dictionary<string, string> newsettings)
+        /// <summary>
+        /// Stores the URLs of the connection strings again that are encrypted when they should not be, or the reverse
+        /// </summary>
+        /// <returns><c>true</c> if any were changed; <c>false</c> otherwise</returns>
+        private bool ReWriteConnectionStringUrls()
+        {
+            lock (m_lock)
+            {
+                var changed = false;
+                var stored = ReadFromDb(
+                    rd => (ID: ConvertToInt64(rd, 0), BaseUrl: ConvertToString(rd, 1) ?? ""),
+                    cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""BaseUrl"" FROM ""ConnectionString"""))
+                    .Where(x => EncryptedFieldHelper.IsEncryptedString(x.BaseUrl) != m_encryptSensitiveFields);
+
+                using var cmd = m_connection.CreateCommand(@"UPDATE ""ConnectionString"" SET ""BaseUrl"" = @BaseUrl WHERE ""ID"" = @ID");
+                foreach (var (id, storedUrl) in stored)
+                {
+                    string url;
+                    try
+                    {
+                        url = m_encryptSensitiveFields ? EncryptedFieldHelper.Encrypt(storedUrl, m_key) : EncryptedFieldHelper.Decrypt(storedUrl, m_key);
+                    }
+                    catch (Exception ex)
+                    {
+                        // It can be encrypted with a key that is no longer used, which must not keep the server from starting
+                        Library.Logging.Log.WriteWarningMessage(LOGTAG, "ConnectionStringNotReadable", ex, "The connection string with ID {0} could not be decrypted and is left as it is", id);
+                        continue;
+                    }
+
+                    cmd.SetParameterValue("@BaseUrl", url)
+                        .SetParameterValue("@ID", id)
+                        .ExecuteNonQuery();
+                    changed = true;
+                }
+
+                return changed;
+            }
+        }
+
+        /// <summary>
+        /// Stores the options of the additional destinations again that are encrypted when they should not be, or the reverse
+        /// </summary>
+        /// <returns><c>true</c> if any were changed; <c>false</c> otherwise</returns>
+        private bool ReWriteBackupTargetUrlOptions()
+        {
+            lock (m_lock)
+            {
+                var changed = false;
+                var stored = ReadFromDb(
+                    rd => (ID: ConvertToInt64(rd, 0), Options: ConvertToString(rd, 1) ?? ""),
+                    cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""Options"" FROM ""BackupTargetUrl"" WHERE ""Options"" IS NOT NULL AND ""Options"" != ''"));
+
+                using var cmd = m_connection.CreateCommand(@"UPDATE ""BackupTargetUrl"" SET ""Options"" = @Options WHERE ""ID"" = @ID");
+                foreach (var (id, storedOptions) in stored)
+                {
+                    var rewritten = false;
+                    string options;
+                    try
+                    {
+                        // An earlier version can have saved values as text next to encrypted ones, so each value is checked
+                        options = MapTargetOptionValues(storedOptions, value =>
+                        {
+                            if (IsEncryptedTargetOptionValue(value, out _) == m_encryptSensitiveFields)
+                                return value;
+
+                            rewritten = true;
+                            return m_encryptSensitiveFields ? EncryptTargetOptionValue(value, m_key) : DecryptTargetOptionValue(value, m_key);
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        // They can be encrypted with a key that is no longer used, which must not keep the server from starting
+                        Library.Logging.Log.WriteWarningMessage(LOGTAG, "TargetOptionsNotReadable", ex, "The options of the additional destination with ID {0} could not be stored again and are left as they are", id);
+                        continue;
+                    }
+
+                    if (!rewritten)
+                        continue;
+
+                    cmd.SetParameterValue("@Options", options)
+                        .SetParameterValue("@ID", id)
+                        .ExecuteNonQuery();
+                    changed = true;
+                }
+
+                return changed;
+            }
+        }
+
+        public void SetPreloadSettingsIfChanged(Dictionary<string, string?> newsettings)
         {
             if (newsettings == null || newsettings.Count == 0)
                 return;
@@ -178,16 +349,20 @@ namespace Duplicati.Server.Database
         public Serializable.ImportExportStructure PrepareBackupForExport(IBackup backup)
         {
             var scheduleId = GetScheduleIDsFromTags(new string[] { "ID=" + backup.ID });
+            var exportBackup = ((Database.Backup)backup).Clone();
+            exportBackup.SetDBPath(GetRelativeDbPath(backup.DBPath));
+            // Backup IDs only have a meaning on this server, so the reference is not exported
+            exportBackup.RunAfterBackupID = null;
             return new Serializable.ImportExportStructure()
             {
                 CreatedByVersion = UpdaterManager.SelfVersion.Version ?? "Unknown",
-                Backup = (Database.Backup)backup,
+                Backup = exportBackup,
                 Schedule = scheduleId != null && scheduleId.Any() ? (Schedule?)GetSchedule(scheduleId.First()) : null,
                 DisplayNames = SpecialFolders.GetSourceNames(backup)
             };
         }
 
-        public string RegisterTemporaryBackup(IBackup backup)
+        public string RegisterTemporaryBackup(IBackup backup, ISchedule? schedule)
         {
             lock (m_lock)
             {
@@ -196,46 +371,60 @@ namespace Duplicati.Server.Database
                 if (backup.ID != null)
                     throw new ArgumentException("Backup is already active, cannot make temporary");
 
-                backup.ID = Guid.NewGuid().ToString("D");
-                m_temporaryBackups.Add(backup.ID, (Backup)backup);
-                return backup.ID;
+                // Detach from input
+                var bk = ((Backup)backup).Clone();
+                var sc = ((Schedule?)schedule)?.Clone();
+
+                bk.ID = Guid.NewGuid().ToString("D");
+                m_temporaryBackups.Add(bk.ID, (bk, sc));
+
+                return bk.ID;
             }
         }
 
         public void UnregisterTemporaryBackup(IBackup backup)
         {
             lock (m_lock)
-                m_temporaryBackups.Remove(backup.ID);
+                m_temporaryBackups.Remove(backup.ID!); // A registered temporary backup has an ID
+            OnBackupChanged(backup.ID);
         }
 
-        public void UpdateTemporaryBackup(IBackup backup)
-        {
-            lock (m_lock)
-                if (m_temporaryBackups.Remove(backup.ID))
-                    m_temporaryBackups.Add(backup.ID, (Backup)backup);
-        }
-
-        public IBackup? GetTemporaryBackup(string id)
+        public (IBackup Backup, ISchedule? Schedule)? GetTemporaryBackup(string id)
         {
             if (string.IsNullOrEmpty(id))
                 return null;
 
             lock (m_lock)
             {
-                m_temporaryBackups.TryGetValue(id, out var b);
-                return b;
+                if (!m_temporaryBackups.TryGetValue(id, out var b))
+                    return null;
+
+                return (b.Backup.Clone(), b.Schedule?.Clone());
+            }
+        }
+
+        /// <summary>
+        /// Gets a copy of each registered temporary backup
+        /// </summary>
+        public IBackup[] TemporaryBackups
+        {
+            get
+            {
+                lock (m_lock)
+                    return m_temporaryBackups.Values.Select(x => (IBackup)x.Backup.Clone()).ToArray();
             }
         }
 
         public ServerSettings ApplicationSettings { get; private set; }
 
-        internal IDictionary<string, string?> GetMetadata(long id)
+        internal IDictionary<string, string> GetMetadata(long id)
         {
             lock (m_lock)
                 return ReadFromDb(
-                    (rd) => new KeyValuePair<string, string?>(
+                    (rd) => new KeyValuePair<string, string>(
                         ConvertToString(rd, 0) ?? "",
-                        ConvertToString(rd, 1)
+                        // NOT NULL in the database
+                        ConvertToString(rd, 1) ?? ""
                     ),
                     cmd => cmd.SetCommandAndParameters(@"SELECT ""Name"", ""Value"" FROM ""Metadata"" WHERE ""BackupID"" = @Id")
                         .SetParameterValue("@Id", id)
@@ -246,7 +435,9 @@ namespace Duplicati.Server.Database
         internal void SetMetadata(IDictionary<string, string> values, long id, IDbTransaction? transaction)
         {
             lock (m_lock)
-                using (var tr = transaction == null ? m_connection.BeginTransactionSafe() : null)
+            {
+                var tr = transaction ?? m_connection.BeginTransaction();
+                try
                 {
                     OverwriteAndUpdateDb(
                         tr,
@@ -259,9 +450,15 @@ namespace Duplicati.Server.Database
                             .SetParameterValue("@Value", f.Value)
                     );
 
-                    if (tr != null)
+                    if (transaction == null)
                         tr.Commit();
                 }
+                finally
+                {
+                    if (transaction == null)
+                        tr.Dispose();
+                }
+            }
         }
 
         internal IFilter[] GetFilters(long id)
@@ -282,7 +479,9 @@ namespace Duplicati.Server.Database
         internal void SetFilters(IEnumerable<IFilter> values, long id, IDbTransaction? transaction = null)
         {
             lock (m_lock)
-                using (var tr = transaction == null ? m_connection.BeginTransactionSafe() : null)
+            {
+                var tr = transaction ?? m_connection.BeginTransaction();
+                try
                 {
                     OverwriteAndUpdateDb(
                         tr,
@@ -296,10 +495,51 @@ namespace Duplicati.Server.Database
                             .SetParameterValue("@Expression", f.Expression)
                     );
 
-                    if (tr != null)
+                    if (transaction == null)
                         tr.Commit();
                 }
+                finally
+                {
+                    if (transaction == null)
+                        tr.Dispose();
+                }
+            }
         }
+
+        /// <summary>
+        /// Checks if the given value is the password placeholder.
+        /// </summary>
+        /// <param name="value">The value to check.</param>
+        /// <returns><c>true</c> if the value is the password placeholder; otherwise <c>false</c>.</returns>
+        public static bool IsPasswordPlaceholder(string? value)
+            => string.IsNullOrWhiteSpace(value)
+                ? false
+                : value.Length > 3 && value.All(c => c == '*');
+
+        /// <summary>
+        /// Replaces the value of an option that holds a secret with the password placeholder.
+        /// An empty value is kept, as there is no secret to hide and no stored value to restore.
+        /// </summary>
+        /// <param name="name">The name of the option, with or without leading dashes.</param>
+        /// <param name="value">The value of the option.</param>
+        /// <returns>The placeholder if the option holds a secret; otherwise the value.</returns>
+        public static string? MaskPasswordOption(string? name, string? value)
+            => !string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(value) && PasswordFieldNames.Contains(name)
+                ? PASSWORD_PLACEHOLDER
+                : value;
+
+        /// <summary>
+        /// Regular expression to match a URL password mask (3 or more asterisks or %2A)
+        /// </summary>
+        private static Regex UrlPasswordMaskRegex = new Regex(@"(\*|%2A){3,}", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// Checks if the given url contains a password placeholder.
+        /// </summary>
+        /// <param name="url">The url to check.</param>
+        /// <returns><c>true</c> if the value contains a password placeholder; otherwise <c>false</c>.</returns>
+        public static bool UrlContainsPasswordPlaceholder(string? url)
+            => !string.IsNullOrWhiteSpace(url) && UrlPasswordMaskRegex.IsMatch(url);
 
         public ISetting[] GetSettings(long id)
         {
@@ -320,7 +560,9 @@ namespace Duplicati.Server.Database
         internal void SetSettings(IEnumerable<ISetting> values, long id, IDbTransaction? transaction = null)
         {
             lock (m_lock)
-                using (var tr = transaction == null ? m_connection.BeginTransactionSafe() : null)
+            {
+                var tr = transaction ?? m_connection.BeginTransaction();
+                try
                 {
                     if (m_encryptSensitiveFields)
                         values = values.Select(x => new Setting
@@ -338,7 +580,7 @@ namespace Duplicati.Server.Database
                         cmd => cmd.SetCommandAndParameters(@"INSERT INTO ""Option"" (""BackupID"", ""Filter"", ""Name"", ""Value"") VALUES (@BackupId, @Filter, @Name, @Value)"),
                         (cmd, f) =>
                         {
-                            if (PASSWORD_PLACEHOLDER.Equals(f.Value))
+                            if (IsPasswordPlaceholder(f.Value))
                                 throw new Exception("Attempted to save a property with the placeholder password");
 
                             cmd.SetParameterValue("@BackupId", id)
@@ -348,16 +590,53 @@ namespace Duplicati.Server.Database
                         }
                     );
 
-                    if (tr != null)
+                    if (transaction == null)
                         tr.Commit();
                 }
+                finally
+                {
+                    if (transaction == null)
+                        tr.Dispose();
+                }
+            }
+
+            if (id == SERVER_SETTINGS_ID || id == ANY_BACKUP_ID)
+                SignalSettingsChanged();
         }
 
-        internal string?[] GetSources(long id)
+        private void SignalSettingsChanged()
+        {
+            var provider = ServiceProvider;
+            if (provider != null)
+            {
+                provider?.GetRequiredService<INotificationUpdateService>()?.IncrementLastDataUpdateId();
+                provider?.GetRequiredService<EventPollNotify>()?.SignalNewEvent();
+                provider?.GetRequiredService<EventPollNotify>()?.SignalServerSettingsUpdated();
+                // If throttle options were changed, update now
+                foreach (var task in provider?.GetRequiredService<IQueueRunnerService>()?.GetActiveTasks() ?? [])
+                    _ = task.UpdateThrottleSpeedsAsync(ApplicationSettings.UploadSpeedLimit, ApplicationSettings.DownloadSpeedLimit);
+                // If more tasks may run at a time, start them now
+                provider?.GetRequiredService<IQueueRunnerService>()?.StartWaitingTasks();
+                provider?.GetRequiredService<LiveControls>()?.UpdatePowerModeProvider();
+            }
+
+            // In case the usage reporter is enabled or disabled, refresh now
+            m_startOrStopUsageReporter?.Invoke();
+        }
+
+
+        internal string[] GetSources(long id)
         {
             lock (m_lock)
                 return ReadFromDb(
-                    (rd) => ConvertToString(rd, 0),
+                    (rd) =>
+                    {
+                        // NOT NULL in the database
+                        var s = ConvertToString(rd, 0) ?? "";
+                        return EncryptedFieldHelper.IsEncryptedString(s)
+                            ? EncryptedFieldHelper.Decrypt(s, m_key)
+                            : s;
+                    },
                     cmd => cmd.SetCommandAndParameters(@"SELECT ""Path"" FROM ""Source"" WHERE ""BackupID"" = @Id")
                         .SetParameterValue("@Id", id))
                     .ToArray();
@@ -366,7 +645,9 @@ namespace Duplicati.Server.Database
         internal void SetSources(IEnumerable<string> values, long id, IDbTransaction transaction)
         {
             lock (m_lock)
-                using (var tr = transaction == null ? m_connection.BeginTransactionSafe() : null)
+            {
+                var tr = transaction ?? m_connection.BeginTransaction();
+                try
                 {
                     OverwriteAndUpdateDb(
                         tr,
@@ -374,16 +655,36 @@ namespace Duplicati.Server.Database
                             .SetParameterValue("@Id", id),
                         values,
                         cmd => cmd.SetCommandAndParameters(@"INSERT INTO ""Source"" (""BackupID"", ""Path"") VALUES (@BackupId, @Path)"),
-                        (cmd, f) => cmd.SetParameterValue("@BackupId", id)
-                            .SetParameterValue("@Path", f)
+                        (cmd, f) =>
+                        {
+                            if (SourceMasking.IsSpecialSource(f) && UrlContainsPasswordPlaceholder(SourceMasking.ExtractUrl(f)))
+                                throw new Exception("Attempted to save a source with a placeholder password");
+
+                            cmd.SetParameterValue("@BackupId", id)
+                            .SetParameterValue("@Path",
+                                m_encryptSensitiveFields && SourceMasking.IsSpecialSource(f)
+                                    ? EncryptedFieldHelper.Encrypt(f, m_key)
+                                    : f);
+                        }
                     );
 
-                    if (tr != null)
+                    if (transaction == null)
                         tr.Commit();
                 }
+                finally
+                {
+                    if (transaction == null)
+                        tr.Dispose();
+                }
+            }
         }
 
-        internal long[] GetBackupIDsForTags(string[] tags)
+        /// <summary>
+        /// Gets the IDs of the backups a schedule with the given tags runs, in the order they were created
+        /// </summary>
+        /// <param name="tags">The tags of the schedule; a single <c>ID=&lt;n&gt;</c> tag names one backup</param>
+        /// <returns>The backup IDs</returns>
+        public long[] GetBackupIDsForTags(string[]? tags)
         {
             if (tags == null || tags.Length == 0)
                 return new long[0];
@@ -396,18 +697,17 @@ namespace Duplicati.Server.Database
                 {
                     var sb = new StringBuilder();
 
-                    foreach (var t in tags)
+                    // Setting the command clears the parameters, so they are named and set after it
+                    for (var i = 0; i < tags.Length; i++)
                     {
                         if (sb.Length != 0)
                             sb.Append(" OR ");
-                        sb.Append(@" (',' || ""Tags"" || ',' LIKE '%,' || ? || ',%') ");
-
-                        var p = cmd.CreateParameter();
-                        p.Value = t;
-                        cmd.Parameters.Add(p);
+                        sb.Append($@" (',' || ""Tags"" || ',' LIKE '%,' || @Tag{i} || ',%') ");
                     }
 
-                    cmd.SetCommandAndParameters(@"SELECT ""ID"" FROM ""Backup"" WHERE " + sb);
+                    cmd.SetCommandAndParameters(@"SELECT ""ID"" FROM ""Backup"" WHERE " + sb + @" ORDER BY ""ID""");
+                    for (var i = 0; i < tags.Length; i++)
+                        cmd.SetParameterValue($"@Tag{i}", tags[i]);
 
                     return Read(cmd, (rd) => ConvertToInt64(rd, 0)).ToArray();
                 }
@@ -418,7 +718,7 @@ namespace Duplicati.Server.Database
             if (string.IsNullOrWhiteSpace(id))
                 throw new ArgumentNullException(nameof(id));
 
-            return long.TryParse(id, out long lid) ? GetBackup(lid) : GetTemporaryBackup(id);
+            return long.TryParse(id, out long lid) ? GetBackup(lid) : GetTemporaryBackup(id)?.Backup;
         }
 
         internal IBackup? GetBackup(long id)
@@ -429,13 +729,18 @@ namespace Duplicati.Server.Database
                     (rd) => new Backup
                     {
                         ID = ConvertToInt64(rd, 0).ToString(),
-                        Name = ConvertToString(rd, 1),
+                        Name = ConvertToString(rd, 1) ?? "", // NOT NULL in the database
                         Description = ConvertToString(rd, 2),
                         Tags = (ConvertToString(rd, 3) ?? "").Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries),
-                        TargetURL = EncryptedFieldHelper.Decrypt(ConvertToString(rd, 4), m_key),
-                        DBPath = ConvertToString(rd, 5),
+                        TargetURL = EncryptedFieldHelper.Decrypt(ConvertToString(rd, 4) ?? "", m_key), // NOT NULL in the database
+                        DBPath = ResolveDbPath(ConvertToString(rd, 5)),
+                        OperationType = Library.Utility.Utility.ParseEnum(ConvertToString(rd, 6), Serialization.OperationType.Backup),
+                        Enabled = ConvertToBoolean(rd, 7),
+                        RunAfterBackupID = ConvertToString(rd, 8),
+                        RunAfterCondition = Library.Utility.Utility.ParseEnum(ConvertToString(rd, 9), Serialization.RunAfterCondition.Success),
+                        ConnectionStringID = ConvertToInt64(rd, 10),
                     },
-                    cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""Name"", ""Description"", ""Tags"", ""TargetURL"", ""DBPath"" FROM ""Backup"" WHERE ID = @Id")
+                    cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""Name"", ""Description"", ""Tags"", ""TargetURL"", ""DBPath"", ""OperationType"", ""Enabled"", ""RunAfterBackupID"", ""RunAfterCondition"", ""ConnectionStringID"" FROM ""Backup"" WHERE ID = @Id")
                         .SetParameterValue("@Id", id))
                     .FirstOrDefault();
 
@@ -518,7 +823,30 @@ namespace Duplicati.Server.Database
 
         public void AddOrUpdateBackupAndSchedule(IBackup item, ISchedule? schedule)
         {
+            // Checked here as well as in ValidateBackup, as not every caller validates first
+            Library.Utility.OAuthServerAllowList.RequireAllowed(FindDisallowedOAuthServer(item));
             AddOrUpdateBackup(item, true, schedule);
+        }
+
+        /// <summary>
+        /// Finds an OAuth server in a backup that the server was not started with.
+        /// The destinations, the sources and the options can all name one.
+        /// </summary>
+        /// <param name="item">The backup to check</param>
+        /// <returns>The OAuth server that is not allowed, or null</returns>
+        private static string? FindDisallowedOAuthServer(IBackup item)
+        {
+            return Library.Utility.OAuthServerAllowList.FindDisallowedInUrl(item.TargetURL)
+                ?? item.AdditionalTargetURLs?
+                    .Select(x => Library.Utility.OAuthServerAllowList.FindDisallowedInUrl(x.TargetUrl))
+                    .FirstOrDefault(x => x != null)
+                ?? item.Sources?
+                    .Where(SourceMasking.IsSpecialSource)
+                    .Select(x => Library.Utility.OAuthServerAllowList.FindDisallowedInUrl(SourceMasking.ExtractUrl(x)))
+                    .FirstOrDefault(x => x != null)
+                ?? (item.Settings == null
+                    ? null
+                    : Library.Utility.OAuthServerAllowList.FindDisallowedInOptions(item.Settings.Select(x => new KeyValuePair<string, string?>(x.Name, x.Value))));
         }
 
         public string? ValidateBackup(IBackup item, ISchedule? schedule)
@@ -529,8 +857,21 @@ namespace Duplicati.Server.Database
             if (string.IsNullOrWhiteSpace(item.TargetURL))
                 return "Missing a target";
 
+            if (FindDisallowedOAuthServer(item) is { } disallowedOAuthServer)
+                return Library.Utility.OAuthServerAllowList.GetNotAllowedMessage(disallowedOAuthServer);
+
+            if (UrlContainsPasswordPlaceholder(item.TargetURL))
+                return "TargetURL is password placeholder value";
+            if (item.Settings != null && item.Settings.Any(x => IsPasswordPlaceholder(x.Value)))
+                return "Settings is password placeholder value";
+            if (item.AdditionalTargetURLs != null && item.AdditionalTargetURLs.Any(Backup.HasMaskedTargetOption))
+                return "Secondary destination option is password placeholder value";
+
             if (item.Sources == null || item.Sources.Any(x => string.IsNullOrWhiteSpace(x)) || item.Sources.Length == 0)
                 return "Invalid source list";
+
+            if (item.Sources.Any(x => SourceMasking.IsSpecialSource(x) && UrlContainsPasswordPlaceholder(SourceMasking.ExtractUrl(x))))
+                return "Source is password placeholder value";
 
             var disabled_encryption = false;
             var passphrase = string.Empty;
@@ -560,6 +901,17 @@ namespace Duplicati.Server.Database
                         catch
                         {
                             return "Retention value must be a valid timespan";
+                        }
+                    }
+                    else if (string.Equals(s.Name, "retention-policy", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            Library.Main.Options.ValidateRetentionPolicy(Library.Main.Options.ParseRetentionPolicy(s.Value));
+                        }
+                        catch (Exception ex)
+                        {
+                            return $"The value of retention-policy is not valid: {ex.Message}";
                         }
                     }
                     else if (string.Equals(s.Name, "dblock-size", StringComparison.OrdinalIgnoreCase))
@@ -599,8 +951,16 @@ namespace Duplicati.Server.Database
                     }
             }
 
-            if (!disabled_encryption && !gpgAsymmetricEncryption && string.IsNullOrWhiteSpace(passphrase))
-                return "Missing passphrase";
+            if (item.OperationType == Serialization.OperationType.Sync)
+            {
+                if (!disabled_encryption)
+                    return "Encryption not allowed for sync operations";
+            }
+            else
+            {
+                if (!disabled_encryption && !gpgAsymmetricEncryption && string.IsNullOrWhiteSpace(passphrase))
+                    return "Missing passphrase";
+            }
 
             if (schedule != null)
             {
@@ -617,18 +977,123 @@ namespace Duplicati.Server.Database
 
             }
 
+            return ValidateRunAfter(item);
+        }
+
+        /// <summary>
+        /// Checks that the backup a backup runs after exists, and that following
+        /// the references from it does not lead back to the backup itself
+        /// </summary>
+        /// <param name="item">The backup to validate</param>
+        /// <returns>The error message, or <c>null</c> if the reference is valid or not set</returns>
+        private string? ValidateRunAfter(IBackup item)
+        {
+            if (string.IsNullOrWhiteSpace(item.RunAfterBackupID))
+                return null;
+
+            if (!Enum.IsDefined(item.RunAfterCondition))
+                return "The run-after condition is not valid";
+
+            if (item.RunAfterBackupID == item.ID)
+                return "A backup cannot run after itself";
+
+            var references = GetRunAfterReferences();
+            if (!long.TryParse(item.RunAfterBackupID, NumberStyles.Integer, CultureInfo.InvariantCulture, out var current) || !references.ContainsKey(current))
+                return "The backup to run after does not exist";
+
+            // A backup that is not stored yet cannot be referenced, so it cannot be part of a loop
+            if (!long.TryParse(item.ID, NumberStyles.Integer, CultureInfo.InvariantCulture, out var self))
+                return null;
+
+            // The stored references can only contain a loop if it was made outside this method,
+            // so the walk is limited to the number of backups
+            for (var i = 0; i < references.Count; i++)
+            {
+                if (!references.TryGetValue(current, out var next) || next == null)
+                    return null;
+                if (next.Value == self)
+                    return "The backup to run after is itself set to run after this backup";
+                current = next.Value;
+            }
+
             return null;
+        }
+
+        /// <summary>
+        /// Gets the backup that each stored backup runs after
+        /// </summary>
+        /// <returns>A map from backup ID to the ID of the backup it runs after, or <c>null</c> if it has none</returns>
+        private Dictionary<long, long?> GetRunAfterReferences()
+        {
+            lock (m_lock)
+                return ReadFromDb(
+                    (rd) => new KeyValuePair<long, long?>(ConvertToInt64(rd, 0), rd.IsDBNull(1) ? null : ConvertToInt64(rd, 1)),
+                    cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""RunAfterBackupID"" FROM ""Backup"""))
+                    .ToDictionary(x => x.Key, x => x.Value);
+        }
+
+        /// <summary>
+        /// Gets the IDs of the stored backups that are set to run after a backup
+        /// </summary>
+        /// <param name="backupId">The ID of the backup the others run after</param>
+        /// <returns>The IDs of the backups that run after it, in ID order</returns>
+        public string[] GetBackupIDsRunningAfter(string backupId)
+        {
+            if (!long.TryParse(backupId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id))
+                return [];
+
+            lock (m_lock)
+                return ReadFromDb(
+                    (rd) => ConvertToInt64(rd, 0).ToString(CultureInfo.InvariantCulture),
+                    cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"" FROM ""Backup"" WHERE ""RunAfterBackupID"" = @Id ORDER BY ""ID""")
+                        .SetParameterValue("@Id", id))
+                    .ToArray();
+        }
+
+        /// <summary>
+        /// Resolves a DB path, converting relative paths to absolute paths based on the data folder.
+        /// </summary>
+        /// <param name="dbPath">The DB path to resolve.</param>
+        /// <returns>The absolute DB path.</returns>
+        public string ResolveDbPath(string? dbPath)
+            => DataFolderManager.ResolveDataFolderRelativePath(m_dataFolder, dbPath);
+
+        /// <summary>
+        /// Converts an absolute DB path to a relative path if it is under the data folder.
+        /// </summary>
+        /// <param name="dbPath">The DB path to convert.</param>
+        /// <returns>The relative DB path if under the data folder, otherwise the original path.</returns>
+        private string GetRelativeDbPath(string? dbPath)
+        {
+            if (string.IsNullOrWhiteSpace(dbPath) || !Path.IsPathRooted(dbPath))
+                return dbPath ?? "";
+
+            var fullDataFolder = Util.AppendDirSeparator(Path.GetFullPath(m_dataFolder));
+            var fullDbPath = Path.GetFullPath(dbPath);
+
+            if (fullDbPath.StartsWith(fullDataFolder, Library.Utility.Utility.ClientFilenameStringComparison))
+            {
+                var relative = fullDbPath.Substring(fullDataFolder.Length);
+
+                // Only store the relative form if it reads back as the same path. ResolveDbPath
+                // reinterprets a relative path that begins with the data folder's own path minus
+                // its root, so a database placed in a folder of that shape has to stay absolute
+                if (string.Equals(ResolveDbPath(relative), fullDbPath, Library.Utility.Utility.ClientFilenameStringComparison))
+                    return relative;
+            }
+
+            return dbPath;
         }
 
         public void UpdateBackupDBPath(IBackup item, string path)
         {
             lock (m_lock)
             {
-                using (var tr = m_connection.BeginTransactionSafe())
+                using (var tr = m_connection.BeginTransaction())
                 {
                     using (var cmd = m_connection.CreateCommand(tr, @"UPDATE ""Backup"" SET ""DBPath""= @Dbpath WHERE ""ID""= @Id"))
                     {
-                        cmd.SetParameterValue("@Dbpath", path)
+                        cmd.SetParameterValue("@Dbpath", GetRelativeDbPath(path))
                             .SetParameterValue("@Id", item.ID)
                             .ExecuteNonQuery();
                         tr.Commit();
@@ -640,6 +1105,103 @@ namespace Duplicati.Server.Database
             m_eventPollNotifyer?.SignalNewEvent();
         }
 
+        /// <summary>
+        /// Enables or disables a stored backup. A disabled backup keeps its schedule,
+        /// but the scheduler skips it until it is enabled again.
+        /// </summary>
+        /// <param name="item">The backup to change</param>
+        /// <param name="enabled">True to enable the backup, false to disable it</param>
+        public void SetBackupEnabled(IBackup item, bool enabled)
+        {
+            if (item.IsTemporary)
+                throw new InvalidOperationException("Cannot enable or disable a temporary backup");
+
+            lock (m_lock)
+            {
+                using (var tr = m_connection.BeginTransaction())
+                {
+                    using (var cmd = m_connection.CreateCommand(tr, @"UPDATE ""Backup"" SET ""Enabled""= @Enabled WHERE ""ID""= @Id"))
+                    {
+                        cmd.SetParameterValue("@Enabled", enabled ? 1 : 0)
+                            .SetParameterValue("@Id", item.ID)
+                            .ExecuteNonQuery();
+                        tr.Commit();
+                    }
+                }
+            }
+
+            item.Enabled = enabled;
+            m_notificationUpdateService?.IncrementLastDataUpdateId();
+            m_eventPollNotifyer?.SignalNewEvent();
+            m_eventPollNotifyer?.SignalBackupListUpdate();
+        }
+
+        /// <summary>
+        /// Updates the target URL of one or more stored backups in a single transaction
+        /// without modifying their schedules or other fields.
+        /// </summary>
+        /// <param name="updates">The backup and new target URL pairs to save</param>
+        public void UpdateBackupTargetUrls(IEnumerable<(IBackup Backup, string TargetUrl)> updates)
+        {
+            var list = updates.ToList();
+            if (list.Count == 0)
+                return;
+
+            var parsed = new List<(IBackup Backup, long Id, string TargetUrl)>(list.Count);
+            foreach (var (backup, targetUrl) in list)
+            {
+                if (backup.IsTemporary || !long.TryParse(backup.ID, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) || id <= 0)
+                    throw new InvalidOperationException($"Cannot update target URL for backup {backup.ID}");
+                if (UrlContainsPasswordPlaceholder(targetUrl))
+                    throw new Exception("Attempted to save a backup with the password placeholder");
+                Library.Utility.OAuthServerAllowList.RequireAllowedInUrl(targetUrl);
+
+                parsed.Add((backup, id, targetUrl));
+            }
+
+            lock (m_lock)
+            {
+                using (var tr = m_connection.BeginTransaction())
+                {
+                    using (var cmd = m_connection.CreateCommand(tr, @"UPDATE ""Backup"" SET ""TargetURL""= @TargetUrl WHERE ""ID""= @Id"))
+                    {
+                        foreach (var (_, id, targetUrl) in parsed)
+                        {
+                            var updated = cmd.SetParameterValue("@TargetUrl", m_encryptSensitiveFields ? EncryptedFieldHelper.Encrypt(targetUrl, m_key) : targetUrl)
+                                .SetParameterValue("@Id", id)
+                                .ExecuteNonQuery();
+                            if (updated != 1)
+                                throw new InvalidOperationException($"Backup {id} not found");
+                        }
+                    }
+
+                    tr.Commit();
+                    m_notificationUpdateService?.IncrementLastDataUpdateId();
+                    m_eventPollNotifyer?.SignalNewEvent();
+                    m_eventPollNotifyer?.SignalBackupListUpdate();
+                }
+            }
+
+            foreach (var (backup, _, targetUrl) in parsed)
+            {
+                backup.TargetURL = targetUrl;
+                OnBackupChanged(backup.ID);
+            }
+        }
+
+        /// <summary>
+        /// Gets the IDs of all stored backups that are disabled
+        /// </summary>
+        /// <returns>The IDs of the disabled backups</returns>
+        public HashSet<string> GetDisabledBackupIDs()
+        {
+            lock (m_lock)
+                return ReadFromDb(
+                    (rd) => ConvertToInt64(rd, 0).ToString(),
+                    cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"" FROM ""Backup"" WHERE ""Enabled"" = 0"))
+                    .ToHashSet();
+        }
+
         private void AddOrUpdateBackup(IBackup item, bool updateSchedule, ISchedule? schedule)
         {
             lock (m_lock)
@@ -648,13 +1210,14 @@ namespace Duplicati.Server.Database
                 if (!update && item.DBPath == null)
                 {
                     var folder = m_dataFolder;
-                    if (!System.IO.Directory.Exists(folder))
-                        System.IO.Directory.CreateDirectory(folder);
+                    if (!Directory.Exists(folder))
+                        Directory.CreateDirectory(folder);
 
                     for (var i = 0; i < 100; i++)
                     {
-                        var guess = System.IO.Path.Combine(folder, System.IO.Path.ChangeExtension(CLIDatabaseLocator.GenerateRandomName(), ".sqlite"));
-                        if (!System.IO.File.Exists(guess))
+                        var guess = Path.ChangeExtension(CLIDatabaseLocator.GenerateRandomName(), ".sqlite");
+                        var fullGuess = Path.GetFullPath(Path.Combine(folder, guess));
+                        if (!File.Exists(fullGuess))
                         {
                             ((Backup)item).DBPath = guess;
                             break;
@@ -665,7 +1228,7 @@ namespace Duplicati.Server.Database
                         throw new Exception("Unable to generate a unique database file name");
                 }
 
-                using (var tr = m_connection.BeginTransactionSafe())
+                using (var tr = m_connection.BeginTransaction())
                 {
                     OverwriteAndUpdateDb(
                         tr,
@@ -674,26 +1237,33 @@ namespace Duplicati.Server.Database
                         cmd =>
                         {
                             if (update)
-                                cmd.SetCommandAndParameters(@"UPDATE ""Backup"" SET ""Name""=@Name, ""Description""=@Description, ""Tags""=@Tags, ""TargetURL""=@TargetUrl WHERE ""ID""=@Id");
+                                cmd.SetCommandAndParameters(@"UPDATE ""Backup"" SET ""Name""=@Name, ""Description""=@Description, ""Tags""=@Tags, ""TargetURL""=@TargetUrl, ""OperationType""=@OperationType, ""Enabled""=@Enabled, ""RunAfterBackupID""=@RunAfterBackupID, ""RunAfterCondition""=@RunAfterCondition, ""ConnectionStringID""=@ConnectionStringID WHERE ""ID""=@Id");
                             else
-                                cmd.SetCommandAndParameters(@"INSERT INTO ""Backup"" (""Name"", ""Description"", ""Tags"", ""TargetURL"", ""DBPath"") VALUES (@Name,@Description,@Tags,@TargetUrl,@DbPath)");
+                                cmd.SetCommandAndParameters(@"INSERT INTO ""Backup"" (""Name"", ""ExternalID"", ""Description"", ""Tags"", ""TargetURL"", ""DBPath"", ""OperationType"", ""Enabled"", ""RunAfterBackupID"", ""RunAfterCondition"", ""ConnectionStringID"") VALUES (@Name,@ExternalID,@Description,@Tags,@TargetUrl,@DbPath,@OperationType,@Enabled,@RunAfterBackupID,@RunAfterCondition,@ConnectionStringID)");
                         },
                         (cmd, n) =>
                         {
-                            if (n.TargetURL.IndexOf(PASSWORD_PLACEHOLDER, StringComparison.Ordinal) >= 0)
+                            if (UrlContainsPasswordPlaceholder(n.TargetURL))
                                 throw new Exception("Attempted to save a backup with the password placeholder");
-                            if (update && long.Parse(n.ID) <= 0)
+                            if (update && long.Parse(n.ID!) <= 0) // Only a backup with an ID is updated
                                 throw new Exception("Invalid update, cannot update application settings through update method");
 
                             cmd.SetParameterValue("@Name", n.Name)
                                 .SetParameterValue("@Description", n.Description ?? "")
                                 .SetParameterValue("@Tags", string.Join(",", n.Tags ?? new string[0]))
-                                .SetParameterValue("@TargetUrl", m_encryptSensitiveFields ? EncryptedFieldHelper.Encrypt(n.TargetURL, m_key) : n.TargetURL);
+                                .SetParameterValue("@TargetUrl", m_encryptSensitiveFields ? EncryptedFieldHelper.Encrypt(n.TargetURL, m_key) : n.TargetURL)
+                                .SetParameterValue("@OperationType", n.OperationType.ToString())
+                                .SetParameterValue("@Enabled", n.Enabled ? 1 : 0)
+                                .SetParameterValue("@RunAfterBackupID", string.IsNullOrWhiteSpace(n.RunAfterBackupID) ? null : long.Parse(n.RunAfterBackupID, CultureInfo.InvariantCulture))
+                                .SetParameterValue("@RunAfterCondition", n.RunAfterCondition.ToString())
+                                .SetParameterValue("@ConnectionStringID", n.ConnectionStringID);
 
                             if (update)
                                 cmd.SetParameterValue("@Id", item.ID);
                             else
-                                cmd.SetParameterValue("@DbPath", n.DBPath);
+                                cmd.SetParameterValue("@DbPath", GetRelativeDbPath(n.DBPath))
+                                    .SetParameterValue("@ExternalID", n.ExternalID ?? "");
+
                         });
 
                     if (!update)
@@ -707,12 +1277,16 @@ namespace Duplicati.Server.Database
                     if (id <= 0)
                         throw new Exception("Invalid addition, cannot update application settings through update method");
 
-                    SetSources(item.Sources, id, tr);
+                    SetSources(item.Sources ?? throw new ArgumentException("The backup has no sources"), id, tr);
                     SetSettings(item.Settings, id, tr);
                     SetFilters(item.Filters, id, tr);
                     // Don't update the metadata if no new content is given
                     if (item.Metadata != null)
                         SetMetadata(item.Metadata, id, tr);
+
+                    // Save additional target URLs if present
+                    if (item.AdditionalTargetURLs != null)
+                        SetBackupTargetUrls(id, item.AdditionalTargetURLs, tr);
 
                     if (updateSchedule)
                     {
@@ -752,20 +1326,48 @@ namespace Duplicati.Server.Database
                     tr.Commit();
                     m_notificationUpdateService?.IncrementLastDataUpdateId();
                     m_eventPollNotifyer?.SignalNewEvent();
+                    m_eventPollNotifyer?.SignalBackupListUpdate();
                 }
             }
+
+            OnBackupChanged(item.ID);
         }
 
-        internal void AddOrUpdateSchedule(ISchedule item)
+        public void AddOrUpdateSchedule(ISchedule item)
         {
             lock (m_lock)
-                using (var tr = m_connection.BeginTransactionSafe())
+                using (var tr = m_connection.BeginTransaction())
                 {
                     AddOrUpdateSchedule(item, tr);
                     tr.Commit();
                     m_notificationUpdateService?.IncrementLastDataUpdateId();
                     m_eventPollNotifyer?.SignalNewEvent();
+                    m_eventPollNotifyer?.SignalBackupListUpdate();
                 }
+        }
+
+        /// <summary>
+        /// Stores the times of a finished run on its schedule. The schedule can be edited or removed
+        /// while the run is queued or active, so it is read again and the changes are kept.
+        /// </summary>
+        /// <param name="queued">The schedule as it was when the run was queued</param>
+        /// <param name="nextTime">The time of the next run</param>
+        /// <param name="lastRun">The time the run started</param>
+        internal void UpdateScheduleAfterRun(ISchedule queued, DateTime nextTime, DateTime lastRun)
+        {
+            lock (m_lock)
+            {
+                // The ID of a removed schedule is used again, so the schedule can now belong to another backup
+                var current = GetSchedule(queued.ID);
+                if (current == null || !(current.Tags ?? []).Intersect(queued.Tags ?? []).Any())
+                    return;
+
+                // The next run was calculated from the old schedule, so it does not apply to an edited one
+                if (current.Time == queued.Time && current.Repeat == queued.Repeat && current.Rule == queued.Rule)
+                    ScheduleClock.SetNextTime(current, nextTime, ApplicationSettings.Timezone);
+                current.LastRun = lastRun;
+                AddOrUpdateSchedule(current);
+            }
         }
 
         private void AddOrUpdateSchedule(ISchedule item, IDbTransaction tr)
@@ -807,9 +1409,11 @@ namespace Duplicati.Server.Database
             if (ID < 0)
                 return;
 
+            string[] followers;
             lock (m_lock)
             {
-                using (var tr = m_connection.BeginTransactionSafe())
+                followers = GetBackupIDsRunningAfter(ID.ToString(CultureInfo.InvariantCulture));
+                using (var tr = m_connection.BeginTransaction())
                 {
                     var existing = GetScheduleIDsFromTags(new string[] { "ID=" + ID.ToString() });
                     if (existing.Any())
@@ -822,14 +1426,23 @@ namespace Duplicati.Server.Database
                     DeleteFromDb("Option", ID, "BackupID", tr);
                     DeleteFromDb("Source", ID, "BackupID", tr);
 
+                    // The backups that ran after this one are kept, but lose their trigger
+                    using (var cmd = m_connection.CreateCommand(tr, @"UPDATE ""Backup"" SET ""RunAfterBackupID"" = NULL WHERE ""RunAfterBackupID"" = @Id"))
+                        cmd.SetParameterValue("@Id", ID).ExecuteNonQuery();
+
                     DeleteFromDb("Backup", ID, tr);
 
                     tr.Commit();
                 }
             }
 
+            foreach (var follower in followers)
+                Library.Logging.Log.WriteInformationMessage(LOGTAG, "RunAfterRemoved", "Backup {0} no longer runs after another backup, because backup {1} was deleted", follower, ID);
+
             m_notificationUpdateService?.IncrementLastDataUpdateId();
             m_eventPollNotifyer?.SignalNewEvent();
+            m_eventPollNotifyer?.SignalBackupListUpdate();
+            OnBackupChanged(ID.ToString(CultureInfo.InvariantCulture));
         }
 
         public void DeleteBackup(IBackup backup)
@@ -837,7 +1450,7 @@ namespace Duplicati.Server.Database
             if (backup.IsTemporary)
                 UnregisterTemporaryBackup(backup);
             else
-                DeleteBackup(long.Parse(backup.ID));
+                DeleteBackup(long.Parse(backup.ID!)); // A stored backup has an ID
         }
 
         public void DeleteSchedule(long ID)
@@ -867,17 +1480,23 @@ namespace Duplicati.Server.Database
                         (rd) => (IBackup)new Backup()
                         {
                             ID = ConvertToInt64(rd, 0).ToString(),
-                            Name = ConvertToString(rd, 1),
-                            Description = ConvertToString(rd, 2),
-                            Tags = (ConvertToString(rd, 3) ?? "").Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries),
-                            TargetURL = EncryptedFieldHelper.Decrypt(ConvertToString(rd, 4), m_key),
-                            DBPath = ConvertToString(rd, 5),
+                            Name = ConvertToString(rd, 1) ?? "", // NOT NULL in the database
+                            ExternalID = ConvertToString(rd, 2),
+                            Description = ConvertToString(rd, 3),
+                            Tags = (ConvertToString(rd, 4) ?? "").Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries),
+                            TargetURL = EncryptedFieldHelper.Decrypt(ConvertToString(rd, 5) ?? "", m_key), // NOT NULL in the database
+                            DBPath = ResolveDbPath(ConvertToString(rd, 6)),
+                            OperationType = Library.Utility.Utility.ParseEnum(ConvertToString(rd, 7), Serialization.OperationType.Backup),
+                            Enabled = ConvertToBoolean(rd, 8),
+                            RunAfterBackupID = ConvertToString(rd, 9),
+                            RunAfterCondition = Library.Utility.Utility.ParseEnum(ConvertToString(rd, 10), Serialization.RunAfterCondition.Success),
+                            ConnectionStringID = ConvertToInt64(rd, 11),
                         },
-                        cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""Name"", ""Description"", ""Tags"", ""TargetURL"", ""DBPath"" FROM ""Backup"" "))
+                        cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""Name"", ""ExternalID"", ""Description"", ""Tags"", ""TargetURL"", ""DBPath"", ""OperationType"", ""Enabled"", ""RunAfterBackupID"", ""RunAfterCondition"", ""ConnectionStringID"" FROM ""Backup"" "))
                         .ToArray();
 
                     foreach (var n in lst)
-                        n.Metadata = GetMetadata(long.Parse(n.ID));
+                        n.Metadata = GetMetadata(long.Parse(n.ID!)); // A stored backup has an ID
 
 
                     return lst;
@@ -915,7 +1534,21 @@ namespace Duplicati.Server.Database
         public ISetting[] Settings
         {
             get { return GetSettings(ANY_BACKUP_ID); }
-            set { SetSettings(value, ANY_BACKUP_ID); }
+            set
+            {
+                // Only a value that changes is checked, so an installation that already
+                // holds a server that is not allowed can still change other options.
+                // The stored server is refused when an AuthID would be sent to it.
+                var stored = GetSettings(ANY_BACKUP_ID)
+                    .Where(x => Library.Utility.OAuthServerAllowList.IsOAuthUrlOption(x.Name))
+                    .Select(x => x.Value)
+                    .ToHashSet();
+                Library.Utility.OAuthServerAllowList.RequireAllowed(
+                    Library.Utility.OAuthServerAllowList.FindDisallowedInOptions(
+                        value.Where(x => !stored.Contains(x.Value)).Select(x => new KeyValuePair<string, string?>(x.Name, x.Value))));
+
+                SetSettings(value, ANY_BACKUP_ID);
+            }
         }
 
         public INotification[] GetNotifications()
@@ -924,24 +1557,120 @@ namespace Duplicati.Server.Database
                 return ReadFromDb<Notification>(null).Cast<INotification>().ToArray();
         }
 
+        /// <summary>
+        /// Reads one notification by its ID
+        /// </summary>
+        /// <param name="id">The notification ID</param>
+        /// <returns>The notification, or <c>null</c> if there is no notification with that ID</returns>
+        public INotification? GetNotification(long id)
+        {
+            lock (m_lock)
+                return ReadFromDb<Notification>(cmd => cmd.SetCommandAndParameters(cmd.CommandText + @" WHERE ""ID"" = @Id")
+                        .SetParameterValue("@Id", id))
+                    .FirstOrDefault();
+        }
+
         public bool DismissNotification(long id)
         {
             lock (m_lock)
             {
-                var notifications = GetNotifications();
-                var cur = notifications.FirstOrDefault(x => x.ID == id);
-                if (cur == null)
+                if (!DeleteFromDb(typeof(Notification).Name, id))
                     return false;
 
-                DeleteFromDb(typeof(Notification).Name, id);
-                this.ApplicationSettings.UnackedError = notifications.Any(x => x.ID != id && x.Type == Duplicati.Server.Serialization.NotificationType.Error);
-                this.ApplicationSettings.UnackedWarning = notifications.Any(x => x.ID != id && x.Type == Duplicati.Server.Serialization.NotificationType.Warning);
+                UpdateUnackedNotificationFlags();
             }
 
             m_notificationUpdateService?.IncrementLastNotificationUpdateId();
             m_eventPollNotifyer?.SignalNewEvent();
+            m_eventPollNotifyer?.SignalNotificationUpdate();
 
             return true;
+        }
+
+        /// <summary>
+        /// Dismisses all notifications for a backup in one transaction and signals one update
+        /// </summary>
+        /// <param name="backupId">The ID of the backup</param>
+        /// <returns><c>true</c> if any notification was dismissed</returns>
+        public bool DismissNotificationsForBackup(string backupId)
+        {
+            lock (m_lock)
+            {
+                int deleted;
+                using (var tr = m_connection.BeginTransaction())
+                using (var cmd = m_connection.CreateCommand(tr))
+                {
+                    deleted = cmd.SetCommandAndParameters(@"DELETE FROM ""Notification"" WHERE ""BackupID"" = @BackupId")
+                        .SetParameterValue("@BackupId", backupId)
+                        .ExecuteNonQuery();
+
+                    tr.Commit();
+                }
+
+                if (deleted == 0)
+                    return false;
+
+                UpdateUnackedNotificationFlags();
+            }
+
+            m_notificationUpdateService?.IncrementLastNotificationUpdateId();
+            m_eventPollNotifyer?.SignalNewEvent();
+            m_eventPollNotifyer?.SignalNotificationUpdate();
+
+            return true;
+        }
+
+        /// <summary>
+        /// Sets the unacknowledged error and warning flags from the remaining notifications
+        /// </summary>
+        private void UpdateUnackedNotificationFlags()
+        {
+            this.ApplicationSettings.UnackedError = HasNotificationOfType(Duplicati.Server.Serialization.NotificationType.Error);
+            this.ApplicationSettings.UnackedWarning = HasNotificationOfType(Duplicati.Server.Serialization.NotificationType.Warning);
+        }
+
+        private bool HasNotificationOfType(Duplicati.Server.Serialization.NotificationType type)
+        {
+            // The type is read back with a case-insensitive parse, so match it the same way
+            using (var cmd = m_connection.CreateCommand())
+                return ExecuteScalarInt64(
+                    cmd.SetCommandAndParameters(@"SELECT EXISTS (SELECT 1 FROM ""Notification"" WHERE ""Type"" = @Type COLLATE NOCASE)")
+                        .SetParameterValue("@Type", type.ToString()),
+                    0) == 1;
+        }
+
+        /// <summary>
+        /// Reads the notifications only if the caller enumerates them
+        /// </summary>
+        private IEnumerable<INotification> ReadNotificationsWhenEnumerated()
+        {
+            foreach (var n in GetNotifications())
+                yield return n;
+        }
+
+        /// <summary>
+        /// Dismisses all notifications in one transaction and signals one update
+        /// </summary>
+        public void DismissAllNotifications()
+        {
+            lock (m_lock)
+            {
+                using (var tr = m_connection.BeginTransaction())
+                using (var cmd = m_connection.CreateCommand(tr))
+                {
+                    cmd.SetCommandAndParameters(@"DELETE FROM ""Notification""")
+                        .ExecuteNonQuery();
+
+                    tr.Commit();
+                }
+
+                this.ApplicationSettings.UnackedError = false;
+                this.ApplicationSettings.UnackedWarning = false;
+            }
+
+            m_notificationUpdateService?.IncrementLastNotificationUpdateId();
+            m_eventPollNotifyer?.SignalNewEvent();
+            m_eventPollNotifyer?.SignalNotificationUpdate();
         }
 
         public void RegisterNotification(
@@ -954,7 +1683,7 @@ namespace Duplicati.Server.Database
             string? logid,
             string? messageid,
             string? logtag,
-            Func<INotification, INotification[], INotification> conflicthandler)
+            Func<INotification, IEnumerable<INotification>, INotification> conflicthandler)
         {
             lock (m_lock)
             {
@@ -973,7 +1702,8 @@ namespace Duplicati.Server.Database
                     MessageLogTag = logtag
                 };
 
-                var conflictResult = conflicthandler(notification, GetNotifications());
+                // Most handlers only add the new notification, so read the existing ones only if the handler looks at them
+                var conflictResult = conflicthandler(notification, ReadNotificationsWhenEnumerated());
                 if (conflictResult == null)
                     return;
 
@@ -990,33 +1720,85 @@ namespace Duplicati.Server.Database
 
             m_notificationUpdateService?.IncrementLastNotificationUpdateId();
             m_eventPollNotifyer?.SignalNewEvent();
+            m_eventPollNotifyer?.SignalNotificationUpdate();
+        }
+
+        /// <summary>
+        /// Brings the source paths and filters to the form of <see cref="RawFileName"/> once,
+        /// as the local database does with its paths. A character in U+EF80 to U+EFFF that an older version
+        /// stored is a real character of the name, which that form writes as its three UTF-8 bytes. A regular
+        /// expression is left as it is, as a character in it cannot be replaced by three without changing
+        /// what it matches, and so is the URL of a source given as <c>@path|url</c>.
+        /// </summary>
+        public void RewriteRawFileNames()
+        {
+            lock (m_lock)
+                using (var tr = m_connection.BeginTransaction())
+                using (var cmd = m_connection.CreateCommand(tr))
+                {
+                    var sources = new List<(long RowId, string Path)>();
+                    using (var rd = cmd.SetCommandAndParameters(@"SELECT ""rowid"", ""Path"" FROM ""Source""").ExecuteReader())
+                        while (rd.Read())
+                            if (ConvertToString(rd, 1) is string path && RawFileName.HasEscapes(path))
+                                sources.Add((rd.GetInt64(0), path));
+
+                    foreach (var (rowid, path) in sources)
+                    {
+                        var prefix = SourceMasking.IsSpecialSource(path) ? SourceMasking.ExtractPathPrefix(path) : path;
+                        var newPath = RawFileName.FromLegacy(prefix) + path.Substring(prefix.Length);
+                        cmd.SetCommandAndParameters(@"UPDATE ""Source"" SET ""Path"" = @Path WHERE ""rowid"" = @RowId")
+                            .SetParameterValue("@Path", newPath)
+                            .SetParameterValue("@RowId", rowid)
+                            .ExecuteNonQuery();
+                    }
+
+                    var filters = new List<(long RowId, string Expression)>();
+                    using (var rd = cmd.SetCommandAndParameters(@"SELECT ""rowid"", ""Expression"" FROM ""Filter""").ExecuteReader())
+                        while (rd.Read())
+                            if (ConvertToString(rd, 1) is string expression && RawFileName.HasEscapes(expression)
+                                && !(expression.StartsWith("[", StringComparison.Ordinal) && expression.EndsWith("]", StringComparison.Ordinal)))
+                                filters.Add((rd.GetInt64(0), expression));
+
+                    foreach (var (rowid, expression) in filters)
+                        cmd.SetCommandAndParameters(@"UPDATE ""Filter"" SET ""Expression"" = @Expression WHERE ""rowid"" = @RowId")
+                            .SetParameterValue("@Expression", RawFileName.FromLegacy(expression))
+                            .SetParameterValue("@RowId", rowid)
+                            .ExecuteNonQuery();
+
+                    tr.Commit();
+                }
+
+            // Left outside the lock: saving a setting signals the rest of the server
+            ApplicationSettings.HasRawFileNames = true;
         }
 
         //Workaround to clean up the database after invalid settings update
         public void FixInvalidBackupId()
         {
-            using (var tr = m_connection.BeginTransactionSafe())
-            using (var cmd = m_connection.CreateCommand(tr))
-            {
-                cmd.SetCommandAndParameters(@"DELETE FROM ""Option"" WHERE ""BackupID"" = @BackupId")
-                    .SetParameterValue("@BackupId", -1)
-                    .ExecuteNonQuery();
-                cmd.SetCommandAndParameters(@"DELETE FROM ""Metadata"" WHERE ""BackupID"" = @BackupId")
-                    .SetParameterValue("@BackupId", -1)
-                    .ExecuteNonQuery();
-                cmd.SetCommandAndParameters(@"DELETE FROM ""Filter"" WHERE ""BackupID"" = @BackupId")
-                    .SetParameterValue("@BackupId", -1)
-                    .ExecuteNonQuery();
-                cmd.SetCommandAndParameters(@"DELETE FROM ""Source"" WHERE ""BackupID"" = @BackupId")
-                    .SetParameterValue("@BackupId", -1)
-                    .ExecuteNonQuery();
+            lock (m_lock)
+                using (var tr = m_connection.BeginTransaction())
+                using (var cmd = m_connection.CreateCommand(tr))
+                {
+                    cmd.SetCommandAndParameters(@"DELETE FROM ""Option"" WHERE ""BackupID"" = @BackupId")
+                        .SetParameterValue("@BackupId", -1)
+                        .ExecuteNonQuery();
+                    cmd.SetCommandAndParameters(@"DELETE FROM ""Metadata"" WHERE ""BackupID"" = @BackupId")
+                        .SetParameterValue("@BackupId", -1)
+                        .ExecuteNonQuery();
+                    cmd.SetCommandAndParameters(@"DELETE FROM ""Filter"" WHERE ""BackupID"" = @BackupId")
+                        .SetParameterValue("@BackupId", -1)
+                        .ExecuteNonQuery();
+                    cmd.SetCommandAndParameters(@"DELETE FROM ""Source"" WHERE ""BackupID"" = @BackupId")
+                        .SetParameterValue("@BackupId", -1)
+                        .ExecuteNonQuery();
 
-                cmd.SetCommandAndParameters(@"DELETE FROM ""Schedule"" WHERE ""Tags"" = @Tag")
-                    .SetParameterValue("@Tag", "ID=-1")
-                    .ExecuteNonQuery();
-                tr.Commit();
-            }
+                    cmd.SetCommandAndParameters(@"DELETE FROM ""Schedule"" WHERE ""Tags"" = @Tag")
+                        .SetParameterValue("@Tag", "ID=-1")
+                        .ExecuteNonQuery();
+                    tr.Commit();
+                }
 
+            // Left outside the lock: saving a setting signals the rest of the server
             ApplicationSettings.FixedInvalidBackupId = true;
         }
 
@@ -1046,7 +1828,7 @@ namespace Duplicati.Server.Database
         public void SetUISettings(string scheme, IDictionary<string, string?> values, IDbTransaction? transaction = null)
         {
             lock (m_lock)
-                using (var tr = transaction == null ? m_connection.BeginTransactionSafe() : null)
+                using (var tr = transaction == null ? m_connection.BeginTransaction() : null)
                 {
                     OverwriteAndUpdateDb(
                         tr,
@@ -1070,7 +1852,7 @@ namespace Duplicati.Server.Database
         public void UpdateUISettings(string scheme, IDictionary<string, string?> values, IDbTransaction? transaction = null)
         {
             lock (m_lock)
-                using (var tr = transaction == null ? m_connection.BeginTransactionSafe() : null)
+                using (var tr = transaction == null ? m_connection.BeginTransaction() : null)
                 {
                     OverwriteAndUpdateDb(
                         tr,
@@ -1114,7 +1896,10 @@ namespace Duplicati.Server.Database
                 Expires = expires
             };
 
-            OverwriteAndUpdateDb(null, null, [tempfile], false);
+            // Runs on the queue runner's worker thread, and reads the row id back in a second
+            // statement, so the write and the read of it have to stay together
+            lock (m_lock)
+                OverwriteAndUpdateDb(null, null, [tempfile], false);
 
             return tempfile.ID;
         }
@@ -1123,15 +1908,19 @@ namespace Duplicati.Server.Database
         {
             var t = Library.Utility.Utility.NormalizeDateTimeToEpochSeconds(purgeDate);
 
-            using (var tr = m_connection.BeginTransactionSafe())
-            using (var cmd = m_connection.CreateCommand(tr))
-            {
-                cmd.SetCommandAndParameters(@"DELETE FROM ""ErrorLog"" WHERE ""Timestamp"" < @Time")
-                    .SetParameterValue("@Time", t)
-                    .ExecuteNonQuery();
+            // This runs from a timer, so it is concurrent with everything the server does. While
+            // the transaction below is open, no command that does not carry it can run on the
+            // connection, and the reads carry none.
+            lock (m_lock)
+                using (var tr = m_connection.BeginTransaction())
+                using (var cmd = m_connection.CreateCommand(tr))
+                {
+                    cmd.SetCommandAndParameters(@"DELETE FROM ""ErrorLog"" WHERE ""Timestamp"" < @Time")
+                        .SetParameterValue("@Time", t)
+                        .ExecuteNonQuery();
 
-                tr.Commit();
-            }
+                    tr.Commit();
+                }
         }
 
         private static DateTime ConvertToDateTime(IDataReader rd, int index)
@@ -1202,12 +1991,15 @@ namespace Duplicati.Server.Database
         {
             if (transaction == null)
             {
-                using (var tr = m_connection.BeginTransactionSafe())
-                {
-                    var r = DeleteFromDb(tablename, id, tr);
-                    tr.Commit();
-                    return r;
-                }
+                // Every caller that lands here holds the lock already, but the transaction below
+                // is on the shared connection, so it cannot be reached without it
+                lock (m_lock)
+                    using (var tr = m_connection.BeginTransaction())
+                    {
+                        var r = DeleteFromDb(tablename, id, tr);
+                        tr.Commit();
+                        return r;
+                    }
             }
             else
             {
@@ -1397,7 +2189,7 @@ namespace Duplicati.Server.Database
         /// <param name="fieldValue">The field value</param>
         /// <param name="key">The encryption key</param>
         /// <returns>The encrypted string or the original value</returns>
-        private static string? EncryptSensitiveFields(string fieldName, string fieldValue, EncryptedFieldHelper.KeyInstance? key)
+        private static string? EncryptSensitiveFields(string fieldName, string? fieldValue, EncryptedFieldHelper.KeyInstance? key)
         {
             if (fieldValue != null)
                 return _encryptedFields.Contains(fieldName)
@@ -1423,9 +2215,364 @@ namespace Duplicati.Server.Database
             return null;
         }
 
+        /// <summary>
+        /// Decrypts the URL of a connection string. One that cannot be decrypted with the current key gets
+        /// an empty URL, so the user can enter it again, and it does not affect anything but itself.
+        /// </summary>
+        /// <param name="id">The ID of the connection string</param>
+        /// <param name="storedUrl">The URL as it is stored</param>
+        /// <returns>The URL, or an empty string if it cannot be read</returns>
+        private string DecryptConnectionStringUrl(long id, string storedUrl)
+        {
+            try
+            {
+                return EncryptedFieldHelper.Decrypt(storedUrl, m_key);
+            }
+            catch (Exception ex) when (ex is Library.Interface.SettingsEncryptionKeyMismatchException or Library.Interface.SettingsEncryptionKeyMissingException)
+            {
+                Library.Logging.Log.WriteWarningMessage(LOGTAG, "ConnectionStringUrlNotReadable", ex, "The URL of the connection string with ID {0} cannot be decrypted with the current settings encryption key, use the key it was saved with or enter the URL again", id);
+                return "";
+            }
+        }
+
+        public ConnectionString[] GetConnectionStrings()
+        {
+            lock (m_lock)
+            {
+                return ReadFromDb(cmd =>
+                {
+                    var cs = new ConnectionString();
+                    cs.ID = cmd.GetInt64(0);
+                    cs.Name = cmd.GetString(1);
+                    cs.Description = cmd.GetString(2);
+                    cs.BaseUrl = DecryptConnectionStringUrl(cs.ID, cmd.GetString(3));
+                    cs.CreatedAt = Library.Utility.Utility.EPOCH.AddSeconds(cmd.GetInt64(4));
+                    cs.UpdatedAt = Library.Utility.Utility.EPOCH.AddSeconds(cmd.GetInt64(5));
+                    return cs;
+                }, cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""Name"", ""Description"", ""BaseUrl"", ""CreatedAt"", ""UpdatedAt"" FROM ""ConnectionString""")).ToArray();
+            }
+        }
+
+        public ConnectionString? GetConnectionString(long id)
+        {
+            lock (m_lock)
+            {
+                return ReadFromDb(cmd =>
+                {
+                    var cs = new ConnectionString();
+                    cs.ID = cmd.GetInt64(0);
+                    cs.Name = cmd.GetString(1);
+                    cs.Description = cmd.GetString(2);
+                    cs.BaseUrl = DecryptConnectionStringUrl(cs.ID, cmd.GetString(3));
+                    cs.CreatedAt = Library.Utility.Utility.EPOCH.AddSeconds(cmd.GetInt64(4));
+                    cs.UpdatedAt = Library.Utility.Utility.EPOCH.AddSeconds(cmd.GetInt64(5));
+                    return cs;
+                }, cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""Name"", ""Description"", ""BaseUrl"", ""CreatedAt"", ""UpdatedAt"" FROM ""ConnectionString"" WHERE ""ID"" = @ID").SetParameterValue("@ID", id)).FirstOrDefault();
+            }
+        }
+
+        public void AddConnectionString(ConnectionString cs)
+        {
+            lock (m_lock)
+            {
+                cs.CreatedAt = DateTime.UtcNow;
+                cs.UpdatedAt = DateTime.UtcNow;
+                if (UrlContainsPasswordPlaceholder(cs.BaseUrl))
+                    throw new ArgumentException("Connection string base URL contains password placeholder");
+                Library.Utility.OAuthServerAllowList.RequireAllowedInUrl(cs.BaseUrl);
+
+                var encryptedUrl = m_encryptSensitiveFields ? EncryptedFieldHelper.Encrypt(cs.BaseUrl, m_key) : cs.BaseUrl;
+
+                using (var cmd = m_connection.CreateCommand())
+                {
+                    cmd.SetCommandAndParameters(@"INSERT INTO ""ConnectionString"" (""Name"", ""Description"", ""BaseUrl"", ""CreatedAt"", ""UpdatedAt"") VALUES (@Name, @Description, @BaseUrl, @CreatedAt, @UpdatedAt)");
+                    cmd.SetParameterValue("@Name", cs.Name);
+                    cmd.SetParameterValue("@Description", cs.Description);
+                    cmd.SetParameterValue("@BaseUrl", encryptedUrl);
+                    cmd.SetParameterValue("@CreatedAt", Library.Utility.Utility.NormalizeDateTimeToEpochSeconds(cs.CreatedAt));
+                    cmd.SetParameterValue("@UpdatedAt", Library.Utility.Utility.NormalizeDateTimeToEpochSeconds(cs.UpdatedAt));
+                    cmd.ExecuteNonQuery();
+                    cs.ID = cmd.ExecuteScalarInt64(@"SELECT last_insert_rowid();");
+                }
+            }
+        }
+
+        public void UpdateConnectionString(ConnectionString cs)
+        {
+            lock (m_lock)
+            {
+                cs.UpdatedAt = DateTime.UtcNow;
+                if (UrlContainsPasswordPlaceholder(cs.BaseUrl))
+                    throw new ArgumentException("Connection string base URL contains password placeholder");
+                Library.Utility.OAuthServerAllowList.RequireAllowedInUrl(cs.BaseUrl);
+
+                var encryptedUrl = m_encryptSensitiveFields ? EncryptedFieldHelper.Encrypt(cs.BaseUrl, m_key) : cs.BaseUrl;
+
+                using (var cmd = m_connection.CreateCommand())
+                {
+                    cmd.SetCommandAndParameters(@"UPDATE ""ConnectionString"" SET ""Name"" = @Name, ""Description"" = @Description, ""BaseUrl"" = @BaseUrl, ""UpdatedAt"" = @UpdatedAt WHERE ""ID"" = @ID");
+                    cmd.SetParameterValue("@Name", cs.Name);
+                    cmd.SetParameterValue("@Description", cs.Description);
+                    cmd.SetParameterValue("@BaseUrl", encryptedUrl);
+                    cmd.SetParameterValue("@UpdatedAt", Library.Utility.Utility.NormalizeDateTimeToEpochSeconds(cs.UpdatedAt));
+                    cmd.SetParameterValue("@ID", cs.ID);
+                    cmd.ExecuteNonQuery();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Deletes a connection string, unless a backup uses it for its destination or for an additional one.
+        /// The check and the delete are done together, so a backup saved at the same time cannot be left
+        /// with a connection string that is gone.
+        /// </summary>
+        /// <param name="id">The ID of the connection string</param>
+        /// <returns>The names of the backups that use the connection string, which is deleted if there are none</returns>
+        public string[] DeleteConnectionStringIfUnused(long id)
+        {
+            lock (m_lock)
+            {
+                // The additional destinations are found through their backup, so a row without one does not count
+                var usedBy = ReadFromDb(
+                    rd => ConvertToString(rd, 0) ?? "",
+                    cmd => cmd.SetCommandAndParameters(@"SELECT ""Name"" FROM ""Backup"" WHERE ""ConnectionStringID"" = @ID OR ""ID"" IN (SELECT ""BackupID"" FROM ""BackupTargetUrl"" WHERE ""ConnectionStringID"" = @ID) ORDER BY ""Name""").SetParameterValue("@ID", id)
+                ).ToArray();
+
+                if (usedBy.Length > 0)
+                    return usedBy;
+
+                using (var cmd = m_connection.CreateCommand())
+                {
+                    cmd.SetCommandAndParameters(@"DELETE FROM ""ConnectionString"" WHERE ""ID"" = @ID");
+                    cmd.SetParameterValue("@ID", id);
+                    cmd.ExecuteNonQuery();
+                }
+
+                return usedBy;
+            }
+        }
+
+        public (string ID, string Name)[] GetBackupsUsingConnectionString(long id)
+        {
+            lock (m_lock)
+            {
+                return ReadFromDb(
+                    cmd => (cmd.GetInt64(0).ToString(), cmd.GetString(1)),
+                    cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""Name"" FROM ""Backup"" WHERE ""ConnectionStringID"" = @ID").SetParameterValue("@ID", id)
+                ).ToArray();
+            }
+        }
+
+        /// <summary>
+        /// Gets the additional target URLs for a backup
+        /// </summary>
+        /// <param name="backupId">The backup ID</param>
+        /// <returns>The list of additional target URLs</returns>
+        public List<TargetUrlEntry> GetBackupTargetUrls(long backupId)
+        {
+            lock (m_lock)
+            {
+                return ReadFromDb(
+                    (rd) => new TargetUrlEntry()
+                    {
+                        ID = ConvertToInt64(rd, 0),
+                        BackupID = ConvertToInt64(rd, 1),
+                        TargetUrlKey = ConvertToString(rd, 2) ?? "",
+                        TargetUrl = EncryptedFieldHelper.Decrypt(ConvertToString(rd, 3) ?? "", m_key),
+                        Mode = ConvertToString(rd, 4) ?? "inline",
+                        Interval = ConvertToString(rd, 5),
+                        ConnectionStringID = ConvertToInt64(rd, 6),
+                        Options = ParseOptionsJson(MapTargetOptionValues(ConvertToString(rd, 7) ?? "", value => DecryptTargetOptionValue(value, m_key))),
+                        CreatedAt = ConvertToDateTime(rd, 8),
+                        UpdatedAt = ConvertToDateTime(rd, 9)
+                    },
+                    cmd => cmd.SetCommandAndParameters(@"SELECT ""ID"", ""BackupID"", ""TargetUrlKey"", ""TargetURL"", ""Mode"", ""Interval"", ""ConnectionStringID"", ""Options"", ""CreatedAt"", ""UpdatedAt"" FROM ""BackupTargetUrl"" WHERE ""BackupID"" = @Id")
+                        .SetParameterValue("@Id", backupId))
+                    .ToList();
+            }
+        }
+
+        /// <summary>
+        /// Replaces each value in the stored options of an additional destination.
+        /// Values that are null, and options that are not a JSON object, are returned as they are.
+        /// </summary>
+        /// <param name="json">The options as they are stored</param>
+        /// <param name="map">The method that gives the new value for a value; it can return the value it was given to keep it</param>
+        /// <returns>The options with the new values</returns>
+        public static string MapTargetOptionValues(string json, Func<JsonNode, JsonNode?> map)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                return json;
+
+            JsonObject? options;
+            try
+            {
+                options = JsonNode.Parse(json) as JsonObject;
+            }
+            catch (JsonException)
+            {
+                return json;
+            }
+
+            if (options == null)
+                return json;
+
+            foreach (var name in options.Select(x => x.Key).ToList())
+            {
+                var item = options[name];
+                if (item == null)
+                    continue;
+
+                var mapped = map(item);
+                // A node cannot be added to the object it is already in
+                if (!ReferenceEquals(mapped, item))
+                    options[name] = mapped;
+            }
+
+            return options.ToJsonString();
+        }
+
+        /// <summary>
+        /// Checks if a value in the stored options of an additional destination is encrypted
+        /// </summary>
+        /// <param name="value">The value as it is stored</param>
+        /// <param name="encrypted">The encrypted text, if the value is encrypted</param>
+        /// <returns><c>true</c> if the value is encrypted; <c>false</c> otherwise</returns>
+        public static bool IsEncryptedTargetOptionValue(JsonNode value, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? encrypted)
+        {
+            if (value is JsonValue item && item.TryGetValue<string>(out var text) && EncryptedFieldHelper.IsEncryptedString(text))
+            {
+                encrypted = text;
+                return true;
+            }
+
+            encrypted = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Encrypts a value in the options of an additional destination, unless it already is encrypted.
+        /// The JSON text of the value is encrypted, so a number, or text inside an object or an array,
+        /// is protected as well and gets its type back when it is decrypted.
+        /// </summary>
+        /// <param name="value">The value to encrypt</param>
+        /// <param name="key">The key to encrypt with</param>
+        /// <returns>The encrypted value</returns>
+        private static JsonNode EncryptTargetOptionValue(JsonNode value, EncryptedFieldHelper.KeyInstance? key)
+            => IsEncryptedTargetOptionValue(value, out _)
+                ? value
+                : JsonValue.Create(EncryptedFieldHelper.Encrypt(value.ToJsonString(), key));
+
+        /// <summary>
+        /// Decrypts a value in the stored options of an additional destination, unless it is not encrypted
+        /// </summary>
+        /// <param name="value">The value as it is stored</param>
+        /// <param name="key">The key to decrypt with</param>
+        /// <returns>The value that was encrypted</returns>
+        private static JsonNode? DecryptTargetOptionValue(JsonNode value, EncryptedFieldHelper.KeyInstance? key)
+        {
+            if (!IsEncryptedTargetOptionValue(value, out var encrypted))
+                return value;
+
+            var json = EncryptedFieldHelper.Decrypt(encrypted, key);
+            return json == null ? null : JsonNode.Parse(json);
+        }
+
+        /// <summary>
+        /// Parses the options JSON string into a dictionary
+        /// </summary>
+        /// <param name="json">The JSON string</param>
+        /// <returns>The dictionary or null if empty</returns>
+        private static Dictionary<string, object>? ParseOptionsJson(string? json)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(json))
+                    return JsonSerializer.Deserialize<Dictionary<string, object>>(json);
+            }
+            catch
+            {
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Sets the additional target URLs for a backup
+        /// </summary>
+        /// <param name="backupId">The backup ID</param>
+        /// <param name="targets">The target URLs to set</param>
+        /// <param name="transaction">The database transaction</param>
+        internal void SetBackupTargetUrls(long backupId, IEnumerable<ITargetUrlEntry> targets, IDbTransaction? transaction = null)
+        {
+            lock (m_lock)
+            {
+                var tr = transaction ?? m_connection.BeginTransaction();
+                try
+                {
+                    // Delete existing entries
+                    using (var cmd = m_connection.CreateCommand(tr))
+                        cmd.SetCommandAndParameters(@"DELETE FROM ""BackupTargetUrl"" WHERE ""BackupID"" = @Id")
+                            .SetParameterValue("@Id", backupId)
+                            .ExecuteNonQuery();
+
+                    // Insert new entries
+                    var now = DateTime.UtcNow;
+                    foreach (var target in targets)
+                    {
+                        if (UrlContainsPasswordPlaceholder(target.TargetUrl))
+                            throw new Exception("Attempted to save a target URL with the password placeholder");
+
+                        var encryptedUrl = m_encryptSensitiveFields
+                            ? EncryptedFieldHelper.Encrypt(target.TargetUrl, m_key)
+                            : target.TargetUrl;
+
+                        // The options can hold passwords, so their values are encrypted. Each value is encrypted
+                        // by itself, as an earlier version reads the options as JSON and drops what it cannot parse.
+                        // A value can be a number or hold other values, so it is the JSON text of the value that is encrypted.
+                        var optionsJson = target.Options != null
+                            ? JsonSerializer.Serialize(target.Options)
+                            : null;
+                        if (optionsJson != null && m_encryptSensitiveFields)
+                            optionsJson = MapTargetOptionValues(optionsJson, value => EncryptTargetOptionValue(value, m_key));
+
+                        using (var cmd = m_connection.CreateCommand(tr))
+                        {
+                            cmd.SetCommandAndParameters(@"INSERT INTO ""BackupTargetUrl"" (""BackupID"", ""TargetUrlKey"", ""TargetURL"", ""Mode"", ""Interval"", ""ConnectionStringID"", ""Options"", ""CreatedAt"", ""UpdatedAt"") VALUES (@BackupId, @TargetUrlKey, @TargetUrl, @Mode, @Interval, @ConnectionStringID, @Options, @CreatedAt, @UpdatedAt)");
+                            cmd.SetParameterValue("@BackupId", backupId);
+                            cmd.SetParameterValue("@TargetUrlKey", target.TargetUrlKey);
+                            cmd.SetParameterValue("@TargetUrl", encryptedUrl);
+                            cmd.SetParameterValue("@Mode", target.Mode);
+                            cmd.SetParameterValue("@Interval", target.Interval);
+                            cmd.SetParameterValue("@ConnectionStringID", target.ConnectionStringID);
+                            cmd.SetParameterValue("@Options", optionsJson);
+                            cmd.SetParameterValue("@CreatedAt", Library.Utility.Utility.NormalizeDateTimeToEpochSeconds(now));
+                            cmd.SetParameterValue("@UpdatedAt", Library.Utility.Utility.NormalizeDateTimeToEpochSeconds(now));
+                            cmd.ExecuteNonQuery();
+                        }
+                    }
+
+                    if (transaction == null)
+                    {
+                        tr.Commit();
+                        tr.Dispose();
+                    }
+                }
+                catch
+                {
+                    if (transaction == null)
+                        tr.Dispose();
+                    throw;
+                }
+            }
+        }
+
         #region IDisposable implementation
         public void Dispose()
         {
+            try { ApplicationSettings?.ReleaseCertificates(); }
+            catch { }
+
             try { m_errorcmd?.Dispose(); }
             catch { }
 

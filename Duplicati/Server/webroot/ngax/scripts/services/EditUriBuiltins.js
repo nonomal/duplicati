@@ -1,4 +1,4 @@
-backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo, EditUriBackendConfig, DialogService, $http, gettextCatalog) {
+backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo, EditUriBackendConfig, DialogService, $http, $sce, gettextCatalog) {
 
     EditUriBackendConfig.mergeServerAndPath = function (scope) {
         if ((scope.Server || '') != '') {
@@ -28,7 +28,6 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
     EditUriBackendConfig.templates['idrive']      = 'templates/backends/idrive.html';
     EditUriBackendConfig.templates['box']         = 'templates/backends/oauth.html';
     EditUriBackendConfig.templates['dropbox']     = 'templates/backends/oauth.html';
-    EditUriBackendConfig.templates['sia']         = 'templates/backends/sia.html';
     EditUriBackendConfig.templates['storj']       = 'templates/backends/storj.html';
     EditUriBackendConfig.templates['rclone']      = 'templates/backends/rclone.html';
     EditUriBackendConfig.templates['cos']         = 'templates/backends/cos.html';
@@ -39,6 +38,13 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
     EditUriBackendConfig.templates['cifs']        = 'templates/backends/smb.html';
     EditUriBackendConfig.templates['filen']       = 'templates/backends/filen.html';
     EditUriBackendConfig.templates['filejump']    = 'templates/backends/filejump.html';
+    EditUriBackendConfig.templates['nextcloud']   = 'templates/backends/nextcloud.html';
+    EditUriBackendConfig.templates['yandex']      = 'templates/backends/yandex.html';
+    EditUriBackendConfig.templates['internxt']    = 'templates/backends/filen.html';
+    EditUriBackendConfig.templates['raid0']       = 'templates/backends/raid0.html';
+    EditUriBackendConfig.templates['imap']        = 'templates/backends/imap.html';
+    EditUriBackendConfig.templates['postgresql']  = 'templates/backends/postgresql.html';
+    EditUriBackendConfig.templates['mysql']       = 'templates/backends/mysql.html';
 
     EditUriBackendConfig.testers['s3'] = function(scope, callback) {
 
@@ -159,9 +165,6 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
                 }, AppUtils.connectionError);
             });
         };
-        
-        scope.s3_client = s3_client_options[0];
-        scope.s3_client_options = s3_client_options;
     };
 	
 	EditUriBackendConfig.loaders['storj'] = function (scope) {
@@ -191,15 +194,42 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
     };
 
     EditUriBackendConfig.loaders['oauth-base'] = function (scope) {
-        scope.oauth_create_token = Math.random().toString(36).substr(2) + Math.random().toString(36).substr(2);
         scope.oauth_service_link = 'https://duplicati-oauth-handler.appspot.com/';
-        scope.oauth_start_link = scope.oauth_service_link + '?type=' + scope.Backend.Key + '&token=' + scope.oauth_create_token;
+        scope.oauth_start_link = scope.oauth_service_link + '?type=' + scope.Backend.Key;
 
         scope.oauth_service_link_v2 = 'https://oauth-service.duplicati.com/';
-        scope.oauth_start_link_v2 = scope.oauth_service_link_v2 + '?type=' + scope.Backend.Key + '&token=' + scope.oauth_create_token;
+        scope.oauth_start_link_v2 = scope.oauth_service_link_v2 + '?type=' + scope.Backend.Key;
 
         scope.oauth_in_progress = false;
+
+        // Gets the OAuth server url as the browser reads it, or null if it is not an http or https url.
+        // The url comes from the server settings or the backup, and is opened in a window,
+        // where a url such as "javascript:..." would run as script in this page.
+        // The browser ignores some characters when it reads a url, so the url is parsed and not matched as text.
+        function parseOAuthServerUrl(url) {
+            try {
+                var parsed = new URL(url);
+                if (parsed.protocol === 'https:' || parsed.protocol === 'http:')
+                    return parsed.href;
+            } catch (e) {
+            }
+
+            return null;
+        }
         
+        // Checks the url against the OAuth servers that the server was started with.
+        // The server sends the list as scheme, host and port, and no list if any server is accepted.
+        var systeminfo = SystemInfo.watch(scope);
+        function isAllowedOAuthServer(url) {
+            var allowed = systeminfo.AllowedOAuthServers;
+            if (allowed == null)
+                return true;
+
+            var parsed = new URL(url);
+            var port = parsed.port !== '' ? parsed.port : (parsed.protocol === 'https:' ? '443' : '80');
+            return allowed.indexOf(parsed.protocol + '//' + parsed.hostname.toLowerCase() + ':' + port) >= 0;
+        }
+
         // Handle a global override for OAuth or a local from advanced options
         // This is needed to start the token creation on the non-default OAuth server
         AppService.get('/serversettings').then(function(data) {
@@ -209,14 +239,18 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
                 if (oauthurl.endsWith("/refresh"))
                     oauthurl = oauthurl.substr(0, oauthurl.length - 7);
                 if (!oauthurl.endsWith("/")) oauthurl += "/";
-                scope.oauth_global_server = oauthurl;
+
+                // A url that cannot be used is ignored, so the built-in server is used
+                oauthurl = parseOAuthServerUrl(oauthurl);
+                if (oauthurl != null)
+                    scope.oauth_global_server = oauthurl;
             }
             
             if (oauthurl != null && oauthurl != '') {
                 if (!oauthurl.endsWith("/")) 
                     oauthurl += "/";
                 scope.oauth_service_link = oauthurl;
-                scope.oauth_start_link = scope.oauth_service_link + '?type=' + scope.Backend.Key + '&token=' + scope.oauth_create_token;
+                scope.oauth_start_link = scope.oauth_service_link + '?type=' + scope.Backend.Key;
             }
         }, AppUtils.connectionError);
 
@@ -228,9 +262,26 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
             scope.oauth_start_token_creation_any(scope.oauth_service_link_v2);
         }
 
+        // Gets the origin of a url, or null if the url is not valid
+        var getOrigin = function (url) {
+            try { return new URL(url, window.location.href).origin; }
+            catch (e) { return null; }
+        };
+
+        // Stops waiting for the AuthID from the login window
+        var oauthCleanup = null;
+        var cancelOAuth = function () {
+            if (oauthCleanup != null)
+                oauthCleanup();
+            oauthCleanup = null;
+            scope.oauth_in_progress = false;
+        };
+
+        scope.$on('$destroy', cancelOAuth);
+
         scope.oauth_start_token_creation_any = function (servicelink) {
 
-            scope.oauth_in_progress = true;
+            cancelOAuth();
 
             var w = 450;
             var h = 600;
@@ -247,39 +298,72 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
             if (!servicelink.endsWith("/")) 
                 servicelink += "/";
 
-            scope.oauth_start_link = servicelink + '?type=' + scope.Backend.Key + '&token=' + scope.oauth_create_token
+            // Only the url as the browser reads it is opened, and only if it is an http or https url
+            var checkedlink = parseOAuthServerUrl(servicelink);
+            if (checkedlink == null) {
+                DialogService.dialog(
+                    gettextCatalog.getString('Invalid OAuth server'),
+                    gettextCatalog.getString('The OAuth server url {{server}} is not an http or https url, and is not opened. Check the --oauth-url option on the backup and in the default options on the settings page.', { server: servicelink })
+                );
+                return false;
+            }
+            servicelink = checkedlink;
 
-            var countDown = 100;
-            var ft = scope.oauth_create_token;
+            // The server refuses to send an AuthID to a server it was not started with,
+            // so a login on such a server is not started either
+            if (!isAllowedOAuthServer(servicelink)) {
+                DialogService.dialog(
+                    gettextCatalog.getString('OAuth server not allowed'),
+                    gettextCatalog.getString('The OAuth server {{server}} is not allowed. Only the built-in OAuth servers are used, unless the server is started with --oauth-allowed-servers listing the additional server.', { server: servicelink })
+                );
+                return false;
+            }
+
+            // The login page sends the AuthID back to this origin, which is not always in the Referer header
+            scope.oauth_start_link = servicelink + '?type=' + scope.Backend.Key + '&origin=' + encodeURIComponent(window.location.origin);
+
+            var serverOrigin = getOrigin(servicelink);
             var left = (screen.width / 2) - (w / 2);
             var top = (screen.height / 2) - (h / 2);
             var wnd = window.open(scope.oauth_start_link, '_blank', 'height=' + h + ',width=' + w + ',menubar=0,status=0,titlebar=0,toolbar=0,left=' + left + ',top=' + top)
 
-            var recheck = function () {
-                countDown--;
-                if (countDown > 0 && ft == scope.oauth_create_token) {
-                    $http.jsonp(servicelink + 'fetch?callback=JSON_CALLBACK', {params: {'token': ft}}).then(
-                        function (response) {
-                            if (response.data.authid) {
-                                scope.AuthID = response.data.authid;
-                                scope.oauth_in_progress = false;
-                                wnd.close();
-                            } else {
-                                setTimeout(recheck, 3000);
-                            }
-                        },
-                        function (response) {
-                            setTimeout(recheck, 3000);
-                        }
-                    );
-                } else {
-                    scope.oauth_in_progress = false;
-                    if (wnd != null)
-                        wnd.close();
-                }
+            // If the window was blocked, the AuthID link opens the login page instead
+            if (wnd == null || serverOrigin == null || serverOrigin == 'null')
+                return false;
+
+            // The login window sends the AuthID as a message when the login completes.
+            // Only a message from the login window, sent by the OAuth server, is accepted,
+            // and it is only used as text for the AuthID field.
+            var onMessage = function (event) {
+                if (event.source !== wnd || event.origin !== serverOrigin || typeof event.data !== 'string')
+                    return;
+
+                var authid = event.data.indexOf('authid:') == 0 ? event.data.substr('authid:'.length) : '';
+
+                scope.$apply(function () {
+                    if (authid.trim() != '')
+                        scope.AuthID = authid;
+                    cancelOAuth();
+                });
             };
 
-            setTimeout(recheck, 6000);
+            // Stop waiting if the login window is closed before it has sent the AuthID
+            var closeCheck = setInterval(function () {
+                if (!wnd.closed)
+                    return;
+
+                scope.$apply(cancelOAuth);
+            }, 500);
+
+            oauthCleanup = function () {
+                clearInterval(closeCheck);
+                window.removeEventListener('message', onMessage);
+                if (!wnd.closed)
+                    wnd.close();
+            };
+
+            window.addEventListener('message', onMessage);
+            scope.oauth_in_progress = true;
 
             return false;
         };
@@ -389,17 +473,10 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
             }
             scope.Path = newScopePath;
         }
-    };
 
-    var s3_client_options = [{
-        "name": "aws",
-        "label": "Amazon AWS SDK"
-    },
-        {
-            "name" : "minio",
-            "label": "Minio SDK"
-        }
-    ];
+        // The template decides this when it loads, which can be before the destination has been read
+        scope.HideFolderBrowser = (scope.Path || '') != '';
+    };
 
     EditUriBackendConfig.parsers['s3'] = function (scope, module, server, port, path, options) {
         if (options['--aws-access-key-id'])
@@ -419,24 +496,12 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
         scope.s3_server = scope.s3_server_custom = options['--s3-server-name'];
         scope.s3_region = scope.s3_region_custom = options['--s3-location-constraint'];
 
-        scope.s3_client_options = [{
-            "name": "aws",
-            "label": "Amazon AWS SDK"
-        },
-            {
-                "name" : "minio",
-                "label": "Minio SDK"
-            }
-        ];
-
-        if ('--s3-client' in options) {
-            var index = s3_client_options.map(function(e) {return e.name}).indexOf(options['--s3-client']);
-            scope.s3_client = scope.s3_client_options[index];
-        } else {
-            scope.s3_client = scope.s3_client_options[0];
-        }
-        
         scope.s3_storageclass = scope.s3_storageclass_custom = options['--s3-storage-class'];
+
+        // There is only the AWS client, so a saved --s3-client is left out when the destination is saved again.
+        // The Minio client listed with the v2 API, which the server keeps for --s3-client=minio, so keep that too
+        if ((options['--s3-client'] || '').toLowerCase() == 'minio' && !('--s3-list-api-version' in options) && !('--list-api-version' in options))
+            options['--s3-list-api-version'] = 'v2';
 
         var nukeopts = ['--aws-access-key-id', '--aws-secret-access-key', '--aws_access_key_id', '--aws_secret_access_key', '--s3-use-rrs', '--s3-server-name', '--s3-location-constraint', '--s3-storage-class', '--s3-client'];
         for (var x in nukeopts)
@@ -543,20 +608,6 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
             delete options[nukeopts[x]];
     }
 
-
-    EditUriBackendConfig.parsers['sia'] = function (scope, module, server, port, path, options) {
-        if (options['--sia-targetpath'])
-            scope.sia_targetpath = options['--sia-targetpath'];
-        if (options['--sia-redundancy'])
-            scope.sia_redundancy = options['--sia-redundancy'];
-        if (options['--sia-password'])
-            scope.sia_password = options['--sia-password'];
-
-        var nukeopts = ['--sia-targetpath', '--sia-redundancy', '--sia-password'];
-        for (var x in nukeopts)
-            delete options[nukeopts[x]];
-    }
-	
     EditUriBackendConfig.parsers['storj'] = function (scope, module, server, port, path, options) {
         if (options['--storj-auth-method'])
             scope.storj_auth_method = options['--storj-auth-method'];
@@ -648,6 +699,8 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
         scope.Path = combined;
     };
 
+    EditUriBackendConfig.parsers['internxt'] = EditUriBackendConfig.parsers['filen'];
+
     EditUriBackendConfig.parsers['filejump'] = function (scope, module, server, path, port, options) {
         console.log("filejump parser", scope, module, server, path, port, options);
         var p1 = server ?? '';
@@ -678,14 +731,13 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
         
         if (scope.s3_storageclass != null)
             opts['s3-storage-class'] = AppUtils.contains_value(scope.s3_storageclasses, scope.s3_storageclass) ? scope.s3_storageclass : scope.s3_storageclass_custom;
+        else if (scope.s3_storageclass_custom != null)
+            opts['s3-storage-class'] = scope.s3_storageclass_custom;
 
-        opts['s3-client'] = scope.s3_client.name;
-        
         EditUriBackendConfig.merge_in_advanced_options(scope, opts, true);
 
-        var url = AppUtils.format('{0}{1}://{2}/{3}{4}',
+        var url = AppUtils.format('{0}://{1}/{2}{3}',
             scope.Backend.Key,
-            scope.UseSSL ? 's' : '',
             scope.Server || '',
             scope.Path || '',
             AppUtils.encodeDictAsUrl(opts)
@@ -712,9 +764,8 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
         }
         EditUriBackendConfig.merge_in_advanced_options(scope, opts, false);
 
-        var url = AppUtils.format('{0}{1}://{2}{3}',
+        var url = AppUtils.format('{0}://{1}{2}',
             scope.Backend.Key,
-            (scope.SupportsSSL && scope.UseSSL) ? 's' : '',
             scope.Path || '',
             AppUtils.encodeDictAsUrl(opts)
         );
@@ -893,25 +944,6 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
         return url;
     };
 
-    EditUriBackendConfig.builders['sia'] = function (scope) {
-        var opts = {
-            'sia-password': scope.sia_password,
-            'sia-targetpath': scope.sia_targetpath,
-            'sia-redundancy': scope.sia_redundancy
-        };
-
-        EditUriBackendConfig.merge_in_advanced_options(scope, opts, false);
-
-        var url = AppUtils.format('{0}://{1}/{2}{3}',
-            scope.Backend.Key,
-            scope.Server || '',
-            scope.sia_targetpath || '',
-            AppUtils.encodeDictAsUrl(opts)
-        );
-
-        return url;
-    }
-	
 	EditUriBackendConfig.builders['storj'] = function (scope) {
         var opts = {
             'storj-auth-method': scope.storj_auth_method,
@@ -1045,6 +1077,8 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
         );
     }
 
+    EditUriBackendConfig.builders['internxt'] = EditUriBackendConfig.builders['filen'];
+
     EditUriBackendConfig.builders['filejump'] = function (scope) {
         var opts = {};
         EditUriBackendConfig.merge_in_advanced_options(scope, opts, true);
@@ -1085,6 +1119,8 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
         if (EditUriBackendConfig.require_username_and_password(scope))
             EditUriBackendConfig.recommend_path(scope, continuation);
     };
+
+    EditUriBackendConfig.validaters['internxt'] = EditUriBackendConfig.validaters['filen'];
 
     EditUriBackendConfig.validaters['filejump'] = function (scope, continuation) {
         if (scope.UsernamePasswordAuth)
@@ -1138,8 +1174,6 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
             });
     };
 
-    EditUriBackendConfig.validaters['webdav'] = EditUriBackendConfig.validaters['webdav'];
-    EditUriBackendConfig.validaters['cloudfiles'] = EditUriBackendConfig.validaters['ssh'];
     EditUriBackendConfig.validaters['tahoe'] = EditUriBackendConfig.validaters['ssh'];
 
     EditUriBackendConfig.validaters['pcloud'] = function (scope, continuation) {
@@ -1335,22 +1369,6 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
         if (res)
             continuation();
     };
-
-    EditUriBackendConfig.validaters['sia'] = function (scope, continuation) {
-        var res =
-            EditUriBackendConfig.require_field(scope, 'Server', gettextCatalog.getString('Server'));
-
-        var re = new RegExp('^(([a-zA-Z0-9-])|(\/(?!\/)))*$');
-        if (res && !re.test(scope['sia_targetpath'])) {
-            res = EditUriBackendConfig.show_error_dialog(gettextCatalog.getString('Invalid characters in path'));
-        }
-
-        if (res && (scope['sia_redundancy'] || '').trim().length == 0 || parseFloat(scope['sia_redundancy']) < 1.0)
-            res = EditUriBackendConfig.show_error_dialog(gettextCatalog.getString('Minimum redundancy is 1.0')); // Do not forget to update SiaRedundancyDescriptionLong as well if the value is changed
-
-        if (res)
-            continuation();
-    };
 	
 	EditUriBackendConfig.validaters['storj'] = function (scope, continuation) {
 		var res = true;
@@ -1461,5 +1479,309 @@ backupApp.service('EditUriBuiltins', function (AppService, AppUtils, SystemInfo,
 
         if (res)
             continuation();
+    };
+
+    // Nextcloud and ownCloud keep the files of a user under this WebDAV path
+    var NEXTCLOUD_FILES_PATH = /^remote\.php\/dav\/files\/([^/]+)\/?(.*)$/;
+
+    // Yandex Disk serves WebDAV on one fixed host, always over SSL
+    var YANDEX_DISK_HOST = 'webdav.yandex.ru';
+    var YANDEX_DISK_HOSTS = [YANDEX_DISK_HOST, 'webdav.yandex.com'];
+
+    // A WebDAV url on the Yandex Disk host opens in the Yandex Disk form, and a WebDAV url to
+    // the files of the user it signs in as opens in the Nextcloud form
+    EditUriBackendConfig.alternates['webdav'] = function (parts) {
+        if (YANDEX_DISK_HOSTS.indexOf((parts['server-name'] || '').toLowerCase()) >= 0)
+            return 'yandex';
+
+        var match = NEXTCLOUD_FILES_PATH.exec(parts['server-path'] || '');
+        if (match == null || parts['--auth-username'] == null)
+            return null;
+
+        var user;
+        try {
+            user = decodeURIComponent(match[1]);
+        } catch (e) {
+            return null;
+        }
+
+        return user == parts['--auth-username'] ? 'nextcloud' : null;
+    };
+
+    // The path can be encoded in the url, depending on what wrote it
+    var webdav_source_text = function (parts, path) {
+        try {
+            path = decodeURIComponent(path || '');
+        } catch (e) {
+        }
+        return (parts['server-name'] || '') + (path ? '/' + path : '');
+    };
+
+    EditUriBackendConfig.sources['webdav'] = function (parts) {
+        return webdav_source_text(parts, parts['server-path']);
+    };
+
+    // The path to the files of the user is the same for every folder, so only the folder is shown
+    EditUriBackendConfig.sources['nextcloud'] = function (parts) {
+        return webdav_source_text(parts, NEXTCLOUD_FILES_PATH.exec(parts['server-path'])[2]);
+    };
+
+    EditUriBackendConfig.loaders['nextcloud'] = function (scope) {
+        // A destination that was not a WebDAV one before uses SSL, as Nextcloud and ownCloud
+        // servers on the internet do; a stored WebDAV url keeps its own setting
+        if (!/^webdavs?:\/\//i.test(scope.uri || ''))
+            scope.UseSSL = true;
+    };
+
+    EditUriBackendConfig.parsers['nextcloud'] = function (scope, module, server, path, port, options) {
+        var match = NEXTCLOUD_FILES_PATH.exec(options['server-path'] || '');
+        scope.Path = match == null ? '' : match[2];
+    };
+
+    EditUriBackendConfig.builders['nextcloud'] = function (scope) {
+        var opts = {};
+        EditUriBackendConfig.merge_in_advanced_options(scope, opts, true);
+
+        var folder = (scope.Path || '').replace(/^[/\\]+/, '');
+
+        return AppUtils.format('webdav://{0}{1}/remote.php/dav/files/{2}/{3}{4}',
+            scope.Server || '',
+            (scope.Port || '') == '' ? '' : ':' + scope.Port,
+            encodeURIComponent(scope.Username || ''),
+            folder,
+            AppUtils.encodeDictAsUrl(opts)
+        );
+    };
+
+    EditUriBackendConfig.validaters['nextcloud'] = function (scope, continuation) {
+        if (EditUriBackendConfig.require_server(scope) && EditUriBackendConfig.require_username_and_password(scope))
+            EditUriBackendConfig.recommend_path(scope, continuation);
+    };
+
+    // RAID 0 spreads the remote files over two or more destinations. Each destination is a
+    // full url in its own numbered option, numbered from one without gaps
+    var RAID0_DESTINATION_PREFIX = 'raid0-destination-';
+    var RAID0_MAX_DESTINATIONS = 10;
+
+    // The server sends a stored destination as a row of asterisks, and puts the stored url back
+    // by the number of its option when the backup is saved
+    var raid0_is_masked = function (url) {
+        return /^\*{4,}$/.test((url || '').trim());
+    };
+
+    // The number of the last destination that the server still holds as asterisks, or 0
+    var raid0_last_masked = function (destinations) {
+        var last = 0;
+        for (var i = 0; i < destinations.length; i++)
+            if (raid0_is_masked(destinations[i].url))
+                last = i + 1;
+        return last;
+    };
+
+    EditUriBackendConfig.loaders['raid0'] = function (scope) {
+        if (scope.raid0_destinations == null || scope.raid0_destinations.length == 0)
+            scope.raid0_destinations = [{ url: '' }, { url: '' }];
+
+        scope.raid0_max_destinations = RAID0_MAX_DESTINATIONS;
+        scope.raid0_add = function () {
+            if (scope.raid0_destinations.length < RAID0_MAX_DESTINATIONS)
+                scope.raid0_destinations.push({ url: '' });
+        };
+        // Removing a destination before a stored one would give the stored one another number,
+        // and the server would then put a different url back
+        scope.raid0_can_remove = function (index) {
+            return scope.raid0_destinations.length > 2 && index >= raid0_last_masked(scope.raid0_destinations);
+        };
+        scope.raid0_remove = function (index) {
+            if (scope.raid0_can_remove(index))
+                scope.raid0_destinations.splice(index, 1);
+        };
+    };
+
+    EditUriBackendConfig.parsers['raid0'] = function (scope, module, server, port, path, options) {
+        var destinations = [];
+        for (var i = 1; i <= RAID0_MAX_DESTINATIONS; i++) {
+            var key = '--' + RAID0_DESTINATION_PREFIX + i;
+            if ((options[key] || '') != '')
+                destinations.push({ url: options[key] });
+            delete options[key];
+        }
+
+        while (destinations.length < 2)
+            destinations.push({ url: '' });
+
+        scope.raid0_destinations = destinations;
+    };
+
+    EditUriBackendConfig.builders['raid0'] = function (scope) {
+        var opts = {};
+        EditUriBackendConfig.merge_in_advanced_options(scope, opts, false);
+
+        // The fields are the destinations; numbered options left in the advanced options would add to them
+        for (var k in opts)
+            if (k.indexOf(RAID0_DESTINATION_PREFIX) == 0)
+                delete opts[k];
+
+        // Each destination keeps the number of its place in the list, so a stored destination sent
+        // as asterisks keeps its number. Empty places are only allowed after the last destination
+        var destinations = scope.raid0_destinations || [];
+        for (var n = 0; n < destinations.length; n++) {
+            var url = (destinations[n].url || '').trim();
+            if (url != '')
+                opts[RAID0_DESTINATION_PREFIX + (n + 1)] = url;
+        }
+
+        return AppUtils.format('{0}://{1}', scope.Backend.Key, AppUtils.encodeDictAsUrl(opts));
+    };
+
+    EditUriBackendConfig.validaters['raid0'] = function (scope, continuation) {
+        var destinations = scope.raid0_destinations || [];
+        var count = 0;
+        for (var n = 0; n < destinations.length; n++)
+            if ((destinations[n].url || '').trim() != '')
+                count = n + 1;
+
+        if (count < 2)
+            return EditUriBackendConfig.show_error_dialog(gettextCatalog.getString('RAID 0 needs at least two destinations'));
+
+        for (var i = 0; i < count; i++) {
+            var url = (destinations[i].url || '').trim();
+            var number = i + 1;
+            if (url == '')
+                return EditUriBackendConfig.show_error_dialog(gettextCatalog.getString('Destination {{number}} is empty. Fill it in, or remove it', { number: number }));
+            if (raid0_is_masked(url))
+                continue;
+            if (!/^[a-z0-9+.-]+:\/\//i.test(url))
+                return EditUriBackendConfig.show_error_dialog(gettextCatalog.getString('Destination {{number}} is not a URL', { number: number }));
+            if (/^raid0:\/\//i.test(url))
+                return EditUriBackendConfig.show_error_dialog(gettextCatalog.getString('Destination {{number}} is itself a RAID destination, which is not supported', { number: number }));
+        }
+
+        continuation();
+    };
+
+    // The mail folder can have any character in it, so it is encoded in the url
+    var imap_encode_folder = function (folder) {
+        return (folder || '').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+    };
+
+    var imap_decode_folder = function (path) {
+        try {
+            return decodeURIComponent(path || '');
+        } catch (e) {
+            return path;
+        }
+    };
+
+    EditUriBackendConfig.sources['imap'] = function (parts) {
+        var folder = imap_decode_folder(parts['server-path']);
+        return parts['server-name'] + (folder == '' ? '' : '/' + folder);
+    };
+
+    EditUriBackendConfig.loaders['imap'] = function (scope) {
+        // A new source starts with SSL
+        if ((scope.uri || '') == '')
+            scope.UseSSL = true;
+    };
+
+    EditUriBackendConfig.parsers['imap'] = function (scope, module, server, path) {
+        scope.Path = imap_decode_folder(path);
+    };
+
+    EditUriBackendConfig.builders['imap'] = function (scope) {
+        return EditUriBackendConfig.defaultbuilder(angular.extend({}, scope, { Path: imap_encode_folder(scope.Path) }));
+    };
+
+    EditUriBackendConfig.validaters['imap'] = function (scope, continuation) {
+        if (EditUriBackendConfig.require_server(scope) && EditUriBackendConfig.require_username_and_password(scope))
+            continuation();
+    };
+
+    // The url of a database source has no server part, so everything is an option with the type as
+    // its prefix. The fields are the options with a field in the form, in the order they are
+    // written to the url, and the mode is the one the server uses when the url has none
+    var register_database_source = function (key, fields, defaultSslMode) {
+        var certificate = fields[fields.length - 1];
+
+        var scope_name = function (field) {
+            return key + '_' + field.replace(/-/g, '_');
+        };
+
+        EditUriBackendConfig.sources[key] = function (parts) {
+            return (parts['--' + key + '-host'] || '') + '/' + (parts['--' + key + '-database'] || '');
+        };
+
+        EditUriBackendConfig.loaders[key] = function (scope) {
+            scope[scope_name('sslmode')] = scope[scope_name('sslmode')] || defaultSslMode;
+            scope[scope_name('uses_certificate')] = function () {
+                return (scope[scope_name('sslmode')] || '').indexOf('verify') == 0 || (scope[scope_name(certificate)] || '') != '';
+            };
+        };
+
+        EditUriBackendConfig.parsers[key] = function (scope, module, server, path, port, options) {
+            fields.forEach(function (field) {
+                var name = '--' + key + '-' + field;
+                scope[scope_name(field)] = options[name];
+                delete options[name];
+            });
+            scope[scope_name('sslmode')] = scope[scope_name('sslmode')] || defaultSslMode;
+        };
+
+        EditUriBackendConfig.builders[key] = function (scope) {
+            var advanced = {};
+            EditUriBackendConfig.merge_in_advanced_options(scope, advanced, false);
+            // Set by the form of another type, and not an option here
+            delete advanced['use-ssl'];
+
+            var opts = {};
+            fields.forEach(function (field) {
+                var value = scope[scope_name(field)];
+                if ((value || '') != '')
+                    opts[key + '-' + field] = value;
+            });
+            for (var k in advanced)
+                if (opts[k] == null)
+                    opts[k] = advanced[k];
+
+            return key + '://' + AppUtils.encodeDictAsUrl(opts);
+        };
+
+        EditUriBackendConfig.validaters[key] = function (scope, continuation) {
+            if (EditUriBackendConfig.require_field(scope, scope_name('host'), gettextCatalog.getString('Server')) &&
+                EditUriBackendConfig.require_field(scope, scope_name('database'), gettextCatalog.getString('Database')) &&
+                EditUriBackendConfig.require_field(scope, scope_name('username'), gettextCatalog.getString('Username')))
+                continuation();
+        };
+    };
+
+    register_database_source('postgresql', ['host', 'port', 'database', 'username', 'password', 'sslmode', 'sslrootcert-content'], 'require');
+    register_database_source('mysql', ['host', 'port', 'database', 'username', 'password', 'sslmode', 'sslca-content'], 'required');
+
+    EditUriBackendConfig.loaders['yandex'] = function (scope) {
+        scope.UseSSL = true;
+    };
+
+    EditUriBackendConfig.parsers['yandex'] = function (scope) {
+        scope.UseSSL = true;
+    };
+
+    EditUriBackendConfig.builders['yandex'] = function (scope) {
+        var opts = {};
+        EditUriBackendConfig.merge_in_advanced_options(scope, opts, true);
+        // Yandex Disk only accepts SSL, even if the advanced options turn it off
+        opts['use-ssl'] = 'true';
+
+        var folder = (scope.Path || '').replace(/^[/\\]+/, '');
+
+        return AppUtils.format('webdav://{0}/{1}{2}',
+            YANDEX_DISK_HOST,
+            folder,
+            AppUtils.encodeDictAsUrl(opts)
+        );
+    };
+
+    EditUriBackendConfig.validaters['yandex'] = function (scope, continuation) {
+        if (EditUriBackendConfig.require_username_and_password(scope))
+            EditUriBackendConfig.recommend_path(scope, continuation);
     };
 });

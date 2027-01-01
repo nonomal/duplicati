@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -23,10 +23,12 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using NGettext;
+using Duplicati.Library.Logging;
 
 namespace Duplicati.Library.Localization
 {
@@ -36,16 +38,21 @@ namespace Duplicati.Library.Localization
     public class MoLocalizationService : ILocalizationService
     {
         /// <summary>
+        /// The log tag used for logging from this class
+        /// </summary>
+        private static readonly string LOGTAG = Log.LogTagFromType<MoLocalizationService>();
+
+        /// <summary>
         /// The catalog containing the translations
         /// </summary>
-        private readonly ICatalog catalog = new Catalog();
+        private readonly Catalog catalog = new Catalog();
 
         /// <summary>
         /// The environment variable used to locate MO files
         /// </summary>
         public const string LOCALIZATIONDIR_ENVNAME = "LOCALIZATION_FOLDER";
 
-        private static readonly string LOCALIZATIONDIR_VALUE =
+        private static readonly string? LOCALIZATIONDIR_VALUE =
             string.IsNullOrWhiteSpace(AppDomain.CurrentDomain.GetData(LOCALIZATIONDIR_ENVNAME) as string)
                   ? Environment.GetEnvironmentVariable(LOCALIZATIONDIR_ENVNAME)
                   : AppDomain.CurrentDomain.GetData(LOCALIZATIONDIR_ENVNAME) as string;
@@ -55,7 +62,7 @@ namespace Duplicati.Library.Localization
         /// </summary>
         public static readonly string[] SearchPaths =
             string.IsNullOrWhiteSpace(LOCALIZATIONDIR_VALUE)
-                ? new string[] { Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) }
+                ? new string[] { Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? string.Empty }
                 : (LOCALIZATIONDIR_VALUE).Split(new char[] { Path.PathSeparator }, StringSplitOptions.RemoveEmptyEntries);
 
 
@@ -76,14 +83,7 @@ namespace Duplicati.Library.Localization
         public MoLocalizationService(CultureInfo ci)
         {
             Culture = ci;
-            var filenames = new string[] { 
-                // Load the specialized version first
-                string.Format("localization-{0}.mo", ci.Name.Replace('-', '_')), 
-                // Then try the generic language version
-                string.Format("localization-{0}.mo", ci.TwoLetterISOLanguageName)
-            };
-
-            foreach (var fn in filenames)
+            foreach (var fn in GetCandidateFilenames(ci))
             {
                 // search first in external files
                 foreach (var sp in SearchPaths)
@@ -119,6 +119,24 @@ namespace Duplicati.Library.Localization
         }
 
         /// <summary>
+        /// Returns the catalog filenames probed for a culture, most specific first.
+        /// Catalog files exist under two naming conventions: the underscored form
+        /// produced by older Transifex language codes (e.g. <c>localization-zh_CN.mo</c>)
+        /// and the hyphenated BCP 47 form produced by current ones
+        /// (e.g. <c>localization-zh-Hans.mo</c>), so both are probed.
+        /// </summary>
+        /// <param name="ci">The culture to find catalog files for.</param>
+        /// <returns>The candidate filenames, in probing order.</returns>
+        public static IEnumerable<string> GetCandidateFilenames(CultureInfo ci)
+            => new string[] {
+                // Load the specialized version first, under either naming convention
+                string.Format("localization-{0}.mo", ci.Name),
+                string.Format("localization-{0}.mo", ci.Name.Replace('-', '_')),
+                // Then try the generic language version
+                string.Format("localization-{0}.mo", ci.TwoLetterISOLanguageName)
+            }.Distinct();
+
+        /// <summary>
         /// Gets the culture of the localization
         /// </summary>
         public CultureInfo Culture { get; }
@@ -128,8 +146,17 @@ namespace Duplicati.Library.Localization
         /// </summary>
         /// <param name="message">The message to pre-process</param>
         /// <returns>The pre-processed message</returns>
-        private static string PreFormat(string message)
+        [return: NotNullIfNotNull(nameof(message))]
+        private static string? PreFormat(string? message)
             => message?.Replace("\r\n", "\n");
+
+        /// <summary>
+        /// Translates a format string and puts the application name in it, before the arguments are applied
+        /// </summary>
+        /// <param name="message">The format string to translate</param>
+        /// <returns>The translated format string</returns>
+        private string Translate(string message)
+            => LocalizationService.ApplyAppName(catalog.GetString(PreFormat(message)), true);
 
         /// <summary>
         /// Localizes the string similar to how string.Format works
@@ -138,7 +165,15 @@ namespace Duplicati.Library.Localization
         /// <returns>The localized string</returns>
         public string Localize(string message)
         {
-            return catalog.GetString(PreFormat(message));
+            try
+            {
+                return LocalizationService.ApplyAppName(catalog.GetString(PreFormat(message)), false);
+            }
+            catch (Exception ex)
+            {
+                Log.WriteWarningMessage(LOGTAG, "StringTranslationError", ex, "Failed to translate string: {0}", message);
+            }
+            return LocalizationService.ApplyAppName(message, false);
         }
 
         /// <summary>
@@ -147,9 +182,18 @@ namespace Duplicati.Library.Localization
         /// <param name="message">The string to localize</param>
         /// <param name="arg0">The first argument</param>
         /// <returns>The localized string</returns>
-        public string Localize(string message, object arg0)
+        public string Localize(string message, object? arg0)
         {
-            return catalog.GetString(PreFormat(message), arg0);
+            try
+            {
+                return string.Format(catalog.FormatProvider, Translate(message), arg0);
+            }
+            catch (Exception ex)
+            {
+                Log.WriteWarningMessage(LOGTAG, "StringTranslationError", ex, "Failed to translate string: {0}", message);
+            }
+
+            return string.Format(LocalizationService.ApplyAppName(PreFormat(message), true), arg0);
         }
 
         /// <summary>
@@ -159,9 +203,18 @@ namespace Duplicati.Library.Localization
         /// <param name="arg0">The first argument</param>
         /// <param name="arg1">The second argument</param>
         /// <returns>The localized string</returns>
-        public string Localize(string message, object arg0, object arg1)
+        public string Localize(string message, object? arg0, object? arg1)
         {
-            return catalog.GetString(PreFormat(message), arg0, arg1);
+            try
+            {
+                return string.Format(catalog.FormatProvider, Translate(message), arg0, arg1);
+            }
+            catch (Exception ex)
+            {
+                Log.WriteWarningMessage(LOGTAG, "StringTranslationError", ex, "Failed to translate string: {0}", message);
+            }
+
+            return string.Format(LocalizationService.ApplyAppName(PreFormat(message), true), arg0, arg1);
         }
 
         /// <summary>
@@ -172,9 +225,18 @@ namespace Duplicati.Library.Localization
         /// <param name="arg1">The second argument</param>
         /// <param name="arg2">The third argument</param>
         /// <returns>The localized string</returns>
-        public string Localize(string message, object arg0, object arg1, object arg2)
+        public string Localize(string message, object? arg0, object? arg1, object? arg2)
         {
-            return catalog.GetString(PreFormat(message), arg0, arg1, arg2);
+            try
+            {
+                return string.Format(catalog.FormatProvider, Translate(message), arg0, arg1, arg2);
+            }
+            catch (Exception ex)
+            {
+                Log.WriteWarningMessage(LOGTAG, "StringTranslationError", ex, "Failed to translate string: {0}", message);
+            }
+
+            return string.Format(LocalizationService.ApplyAppName(PreFormat(message), true), arg0, arg1, arg2);
         }
 
         /// <summary>
@@ -182,12 +244,21 @@ namespace Duplicati.Library.Localization
         /// </summary>
         /// <param name="message">The string to localize</param>
         /// <param name="args">The arguments</param>
-        public string Localize(string message, params object[] args)
+        public string Localize(string message, params object?[] args)
         {
-            return catalog.GetString(PreFormat(message), args);
+            try
+            {
+                return string.Format(catalog.FormatProvider, Translate(message), args);
+            }
+            catch (Exception ex)
+            {
+                Log.WriteWarningMessage(LOGTAG, "StringTranslationError", ex, "Failed to translate string: {0}", message);
+            }
+
+            return string.Format(LocalizationService.ApplyAppName(PreFormat(message), true), args);
         }
 
-        private static IEnumerable<CultureInfo> m_supportedcultures = null;
+        private static IEnumerable<CultureInfo>? m_supportedcultures = null;
 
         /// <summary>
         /// Gets a list of all the supported cultures

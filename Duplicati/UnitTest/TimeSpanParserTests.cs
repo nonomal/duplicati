@@ -1,5 +1,5 @@
 
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -22,9 +22,9 @@
 
 using System;
 using System.Globalization;
-using System.Threading;
 using Duplicati.Library.Utility;
 using NUnit.Framework;
+using Assert = NUnit.Framework.Legacy.ClassicAssert;
 
 namespace Duplicati.UnitTest;
 
@@ -287,5 +287,83 @@ public class TimeparserTests : BasicSetupHelper
         // This will be an ambiguous time but still valid
         Assert.IsTrue(tz.IsAmbiguousTime(resultLocal) || !tz.IsInvalidTime(resultLocal),
             $"Returned an invalid or ambiguous local time incorrectly: {resultLocal}");
+    }
+
+    [Category("Utility")]
+    [TestCase(" 7D")]
+    [TestCase("7D ")]
+    [TestCase(" 7D ")]
+    [TestCase("\t7D\t")]
+    public void TestParseTimeInterval_SurroundingWhitespace(string input)
+    {
+        var baseTime = new DateTime(2023, 1, 1, 0, 0, 0, DateTimeKind.Local);
+
+        // ParseTimeSpan reads the value, so ParseTimeInterval has to reach the same point in time
+        Assert.AreEqual(baseTime - Timeparser.ParseTimeSpan(input), Timeparser.ParseTimeInterval(input, baseTime, true));
+    }
+
+    [Category("Utility")]
+    [TestCase(" 1D")]
+    [TestCase("1D ")]
+    [TestCase(" 1D ")]
+    public void TestDSTAwareParseTimeInterval_SurroundingWhitespace(string input)
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+        var start = new DateTime(2023, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        Assert.AreEqual(Timeparser.DSTAwareParseTimeInterval("1D", start, tz), Timeparser.DSTAwareParseTimeInterval(input, start, tz));
+    }
+
+    [Category("Utility")]
+    [TestCase("1D 12h")]
+    [TestCase("1 D")]
+    [TestCase("1D\t12h")]
+    public void TestParseTimeInterval_WhitespaceInsideValue(string input)
+    {
+        var baseTime = new DateTime(2023, 1, 1, 0, 0, 0, DateTimeKind.Local);
+
+        Assert.AreEqual(baseTime - Timeparser.ParseTimeSpan(input), Timeparser.ParseTimeInterval(input, baseTime, true));
+    }
+
+    [Category("Utility")]
+    [TestCase("1 D", "1D")]
+    [TestCase("1D 12h", "1D12h")]
+    public void TestDSTAwareParseTimeInterval_WhitespaceInsideValue(string input, string equivalent)
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+        var start = new DateTime(2023, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        Assert.AreEqual(Timeparser.DSTAwareParseTimeInterval(equivalent, start, tz), Timeparser.DSTAwareParseTimeInterval(input, start, tz));
+    }
+
+    [Category("Utility")]
+    [TestCase("1 2 D")]
+    [TestCase("7 D 7")]
+    [TestCase("1D 12x")]
+    [TestCase("1D 2h 3")]
+    public void TestParseTimeInterval_InvalidInput_Throws(string input)
+    {
+        // Whitespace is allowed between the parts, the parts themselves still are not free text
+        Assert.Throws<Exception>(() => Timeparser.ParseTimeInterval(input, new DateTime(2023, 1, 1), true));
+    }
+
+    /// <summary>
+    /// A month was added to the UTC date, which can be in another month than the local date
+    /// </summary>
+    [Category("Utility")]
+    [TestCase("1M", "Asia/Ho_Chi_Minh", "2026-03-01T02:00", "2026-04-01T02:00")]
+    [TestCase("1M", "Asia/Ho_Chi_Minh", "2026-04-01T02:00", "2026-05-01T02:00")]
+    [TestCase("1M", "America/New_York", "2026-04-30T22:00", "2026-05-30T22:00")]
+    [TestCase("1M", "Europe/Berlin", "2026-03-01T00:30", "2026-04-01T00:30")]
+    [TestCase("1M", "Europe/Berlin", "2026-10-15T12:00", "2026-11-15T12:00")]
+    [TestCase("1Y", "Asia/Ho_Chi_Minh", "2027-03-01T02:00", "2028-03-01T02:00")]
+    [TestCase("1M", "Asia/Ho_Chi_Minh", "2026-01-31T12:00", "2026-02-28T12:00")]
+    [TestCase("1M", "UTC", "2026-03-01T02:00", "2026-04-01T02:00")]
+    public void DSTAware_MonthsFollowTheLocalCalendar(string interval, string timezone, string localStart, string localExpected)
+    {
+        var tz = TimeZoneInfo.FindSystemTimeZoneById(timezone);
+        DateTime ToUtc(string local) => TimeZoneInfo.ConvertTimeToUtc(DateTime.Parse(local, CultureInfo.InvariantCulture), tz);
+
+        Assert.AreEqual(ToUtc(localExpected), Timeparser.DSTAwareParseTimeInterval(interval, ToUtc(localStart), tz));
     }
 }

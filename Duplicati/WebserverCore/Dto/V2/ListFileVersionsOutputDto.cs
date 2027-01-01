@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -54,6 +54,15 @@ public sealed record ListFileVersionsItemDto
     /// The last modified time of the entry
     /// </summary>
     public required DateTime LastModified { get; init; }
+    /// <summary>
+    /// The hash of the file contents, or null for an entry without contents, such as a folder or a symlink.
+    /// Two versions with the same hash and size have the same contents
+    /// </summary>
+    public string? Hash { get; init; }
+    /// <summary>
+    /// The hash of the entry metadata, or null if there is none
+    /// </summary>
+    public string? MetadataHash { get; init; }
 }
 
 /// <summary>

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -29,7 +29,7 @@ namespace Duplicati.Library.Backend.AzureBlob
 {
     // ReSharper disable once UnusedMember.Global
     // This class is instantiated dynamically in the BackendLoader.
-    public class AzureBlobBackend : IStreamingBackend
+    public class AzureBlobBackend : IStreamingBackend, ILockingBackend, IRenameEnabledBackend, IArchiveRestoreEnabledBackend
     {
         /// <summary>
         /// The access to Azure blob storage
@@ -56,6 +56,63 @@ namespace Duplicati.Library.Backend.AzureBlob
         /// The option to specify the Azure access tier
         /// </summary>
         private const string AZURE_ACCESS_TIER_OPTION = "azure-access-tier";
+        /// <summary>
+        /// The option to specify the tier that archived blobs are rehydrated to
+        /// </summary>
+        private const string AZURE_REHYDRATE_TIER_OPTION = "azure-rehydrate-tier";
+        /// <summary>
+        /// The option to specify the rehydration priority
+        /// </summary>
+        private const string AZURE_REHYDRATE_PRIORITY_OPTION = "azure-rehydrate-priority";
+        /// <summary>
+        /// The option to specify the number of internal retries
+        /// </summary>
+        private const string AZURE_INTERNAL_RETRIES_OPTION = "azure-internal-retries";
+        /// <summary>
+        /// The option to specify the immutability policy mode
+        /// </summary>
+        private const string AZURE_BLOB_IMMUTABILITY_POLICY_MODE_OPTION = "azure-blob-immutability-policy-mode";
+        /// <summary>
+        /// The option to specify the size of each block sent when uploading a file
+        /// </summary>
+        private const string AZURE_UPLOAD_BLOCK_SIZE_OPTION = "azure-upload-block-size";
+        /// <summary>
+        /// The option to specify the address of the blob service
+        /// </summary>
+        internal const string AZURE_BLOB_ENDPOINT_OPTION = "azure-blob-endpoint";
+
+        /// <summary>
+        /// The default number of internal retries
+        /// </summary>
+        public const int DEFAULT_INTERNAL_RETRIES = 3;
+
+        /// <summary>
+        /// The default size of each block sent when uploading a file
+        /// </summary>
+        private const string DEFAULT_UPLOAD_BLOCK_SIZE = "10mb";
+
+        /// <summary>
+        /// The largest block size Azure accepts for a single block
+        /// </summary>
+        private const long MAX_UPLOAD_BLOCK_SIZE = 4000L * 1024 * 1024;
+
+        /// <summary>
+        /// The default immutability policy mode
+        /// </summary>
+        private const BlobImmutabilityPolicyMode DEFAULT_IMMUTABILITY_MODE = BlobImmutabilityPolicyMode.Unlocked;
+
+        /// <summary>
+        /// The immutability policy mode
+        /// </summary>
+        private readonly BlobImmutabilityPolicyMode _immutabilityPolicyMode;
+        /// <summary>
+        /// The tier that archived blobs are rehydrated to
+        /// </summary>
+        private readonly AccessTier _rehydrateTier = AccessTier.Hot;
+        /// <summary>
+        /// The rehydration priority
+        /// </summary>
+        private readonly RehydratePriority _rehydratePriority = RehydratePriority.Standard;
 
         /// <summary>
         /// The default storage classes that are considered archive classes
@@ -85,12 +142,18 @@ namespace Duplicati.Library.Backend.AzureBlob
         // This constructor is needed by the BackendLoader.
         public AzureBlobBackend(string url, Dictionary<string, string?> options)
         {
-            var uri = new Utility.Uri(url);
+            var uri = new Utility.RelaxedUri(url);
             uri.RequireHost();
 
-            var containerName = uri.Host.ToLowerInvariant();
+            var containerName = (uri.Host ?? "").ToLowerInvariant();
 
-            var auth = AuthOptionsHelper.ParseWithAlias(options, uri, AZURE_ACCOUNT_NAME_OPTION, AZURE_ACCESS_KEY_OPTION);
+            // The URL path is used as a blob name prefix, so that
+            // azure://container/some/folder stores all blobs under "some/folder/".
+            var prefix = (uri.Path ?? "").Trim('/');
+            if (prefix.Length != 0)
+                prefix = prefix + "/";
+
+            var auth = AuthOptionsHelper.ParseWithAlias(options, uri.Username, uri.Password, AZURE_ACCOUNT_NAME_OPTION, AZURE_ACCESS_KEY_OPTION);
             var timeouts = TimeoutOptionsHelper.Parse(options);
 
             var sasToken = options.GetValueOrDefault(AZURE_ACCESS_SAS_TOKEN_OPTION);
@@ -106,7 +169,42 @@ namespace Duplicati.Library.Backend.AzureBlob
                 ? null
                 // Warning: The cast here is required to avoid implicit casting null to AccessTier
                 : (AccessTier?)new AccessTier(accessTierValue);
-            _azureBlob = new AzureBlobWrapper(auth.Username!, auth.Password, sasToken, containerName, accessTier, archiveClasses, timeouts);
+            var internalRetries = Utility.Utility.ParseIntOption(options, AZURE_INTERNAL_RETRIES_OPTION, DEFAULT_INTERNAL_RETRIES);
+
+            var uploadBlockSize = Utility.Utility.ParseSizeOption(options, AZURE_UPLOAD_BLOCK_SIZE_OPTION, "mb", DEFAULT_UPLOAD_BLOCK_SIZE);
+            if (uploadBlockSize <= 0 || uploadBlockSize > MAX_UPLOAD_BLOCK_SIZE)
+                throw new UserInformationException(Strings.AzureBlobBackend.InvalidUploadBlockSize(AZURE_UPLOAD_BLOCK_SIZE_OPTION), "AzureInvalidUploadBlockSize");
+
+            _immutabilityPolicyMode = Utility.Utility.ParseEnumOption(options, AZURE_BLOB_IMMUTABILITY_POLICY_MODE_OPTION, DEFAULT_IMMUTABILITY_MODE);
+
+            var rehydrateTier = options.GetValueOrDefault(AZURE_REHYDRATE_TIER_OPTION);
+            if (!string.IsNullOrWhiteSpace(rehydrateTier))
+                _rehydrateTier = new AccessTier(rehydrateTier.Trim());
+            _rehydratePriority = Utility.Utility.ParseEnumOption(options, AZURE_REHYDRATE_PRIORITY_OPTION, RehydratePriority.Standard);
+
+            var endpoint = ParseEndpoint(options.GetValueOrDefault(AZURE_BLOB_ENDPOINT_OPTION));
+
+            _azureBlob = new AzureBlobWrapper(auth.Username!, auth.Password, sasToken, containerName, prefix, accessTier, archiveClasses, timeouts, internalRetries, uploadBlockSize, null, endpoint);
+        }
+
+        /// <summary>
+        /// Parses the address of the blob service
+        /// </summary>
+        /// <param name="value">The value of the option</param>
+        /// <returns>The address, or null if the option is not set</returns>
+        internal static Uri? ParseEndpoint(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
+
+            // The address becomes a part of the connection string, where a semicolon starts the next setting
+            if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var endpoint)
+                || (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps)
+                || !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment) || !string.IsNullOrEmpty(endpoint.UserInfo)
+                || endpoint.AbsoluteUri.Contains(';'))
+                throw new UserInformationException(Strings.AzureBlobBackend.InvalidEndpoint(AZURE_BLOB_ENDPOINT_OPTION), "AzureInvalidEndpoint");
+
+            return endpoint;
         }
 
         /// <summary>
@@ -122,10 +220,16 @@ namespace Duplicati.Library.Backend.AzureBlob
             return new HashSet<AccessTier>(storageClass.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => new AccessTier(x)));
         }
 
+        /// <inheritdoc/>
         public string DisplayName => Strings.AzureBlobBackend.DisplayName;
 
+        /// <inheritdoc/>
         public string ProtocolKey => "azure";
 
+        /// <inheritdoc/>
+        public bool SupportsStreaming => true;
+
+        /// <inheritdoc/>
         public IAsyncEnumerable<IFileEntry> ListAsync(CancellationToken cancelToken)
             => _azureBlob.ListContainerEntriesAsync(cancelToken);
 
@@ -159,6 +263,26 @@ namespace Duplicati.Library.Backend.AzureBlob
             return WrapWithExceptionHandler(_azureBlob.DeleteObjectAsync(remotename, cancellationToken));
         }
 
+        /// <inheritdoc />
+        public Task<DateTime?> GetObjectLockUntilAsync(string remotename, CancellationToken cancellationToken)
+        {
+            return _azureBlob.GetObjectLockUntilAsync(remotename, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task SetObjectLockUntilAsync(string remotename, DateTime lockUntilUtc, CancellationToken cancellationToken)
+        {
+            return WrapWithExceptionHandler(_azureBlob.SetObjectLockUntilAsync(remotename, lockUntilUtc, _immutabilityPolicyMode, cancellationToken));
+        }
+
+        /// <inheritdoc />
+        public Task<ArchiveRestoreState> GetArchiveRestoreStateAsync(string remotename, CancellationToken cancellationToken)
+            => _azureBlob.GetArchiveRestoreStateAsync(remotename, cancellationToken);
+
+        /// <inheritdoc />
+        public Task RequestArchiveRestoreAsync(string remotename, CancellationToken cancellationToken)
+            => WrapWithExceptionHandler(_azureBlob.RequestArchiveRestoreAsync(remotename, _rehydrateTier, _rehydratePriority, cancellationToken));
+
         public IList<ICommandLineArgument> SupportedCommands
         {
             get
@@ -180,13 +304,17 @@ namespace Duplicati.Library.Backend.AzureBlob
                         CommandLineArgument.ArgumentType.Password,
                         Strings.AzureBlobBackend.SasTokenDescriptionShort,
                         Strings.AzureBlobBackend.SasTokenDescriptionLong),
+                    new CommandLineArgument(AZURE_BLOB_ENDPOINT_OPTION,
+                        CommandLineArgument.ArgumentType.String,
+                        Strings.AzureBlobBackend.EndpointDescriptionShort,
+                        Strings.AzureBlobBackend.EndpointDescriptionLong),
                     new CommandLineArgument(AZURE_ARCHIVE_CLASSES_OPTION,
                         CommandLineArgument.ArgumentType.Flags,
                         Strings.AzureBlobBackend.ArchiveClassesDescriptionShort,
                         Strings.AzureBlobBackend.ArchiveClassesDescriptionLong,
-                        string.Join(",", DEFAULT_ARCHIVE_CLASSES.Select(x => x.ToString())),
+                        string.Join(",", DEFAULT_ARCHIVE_CLASSES.Select(x => Library.Utility.Utility.FormatInvariantValue(x))),
                         null,
-                        ACCESS_TIERS.Select(x => x.ToString()).ToArray()),
+                        ACCESS_TIERS.Select(x => Library.Utility.Utility.FormatInvariantValue(x)).ToArray()),
                     new CommandLineArgument(AZURE_ACCESS_TIER_OPTION,
                         CommandLineArgument.ArgumentType.String,
                         Strings.AzureBlobBackend.AccessTierDescriptionShort,
@@ -194,6 +322,37 @@ namespace Duplicati.Library.Backend.AzureBlob
                         "",
                         null,
                         ACCESS_TIERS.Select(x => x.ToString()).ToArray()),
+                    new CommandLineArgument(AZURE_REHYDRATE_TIER_OPTION,
+                        CommandLineArgument.ArgumentType.Enumeration,
+                        Strings.AzureBlobBackend.RehydrateTierDescriptionShort,
+                        Strings.AzureBlobBackend.RehydrateTierDescriptionLong,
+                        "Hot",
+                        null,
+                        ["Hot", "Cool", "Cold"]),
+                    new CommandLineArgument(AZURE_REHYDRATE_PRIORITY_OPTION,
+                        CommandLineArgument.ArgumentType.Enumeration,
+                        Strings.AzureBlobBackend.RehydratePriorityDescriptionShort,
+                        Strings.AzureBlobBackend.RehydratePriorityDescriptionLong,
+                        "Standard",
+                        null,
+                        ["Standard", "High"]),
+                    new CommandLineArgument(AZURE_INTERNAL_RETRIES_OPTION,
+                        CommandLineArgument.ArgumentType.Integer,
+                        Strings.AzureBlobBackend.InternalRetriesDescriptionShort,
+                        Strings.AzureBlobBackend.InternalRetriesDescriptionLong,
+                        Library.Utility.Utility.FormatInvariantValue(DEFAULT_INTERNAL_RETRIES)),
+                    new CommandLineArgument(AZURE_BLOB_IMMUTABILITY_POLICY_MODE_OPTION,
+                        CommandLineArgument.ArgumentType.Enumeration,
+                        Strings.AzureBlobBackend.ImmutabilityPolicyModeDescriptionShort,
+                        Strings.AzureBlobBackend.ImmutabilityPolicyModeDescriptionLong,
+                        DEFAULT_IMMUTABILITY_MODE.ToString(),
+                        null,
+                        Enum.GetNames(typeof(BlobImmutabilityPolicyMode))),
+                    new CommandLineArgument(AZURE_UPLOAD_BLOCK_SIZE_OPTION,
+                        CommandLineArgument.ArgumentType.Size,
+                        Strings.AzureBlobBackend.UploadBlockSizeDescriptionShort,
+                        Strings.AzureBlobBackend.UploadBlockSizeDescriptionLong,
+                        DEFAULT_UPLOAD_BLOCK_SIZE),
                     .. TimeoutOptionsHelper.GetOptions()
                 ];
             }
@@ -203,8 +362,8 @@ namespace Duplicati.Library.Backend.AzureBlob
 
         public Task<string[]> GetDNSNamesAsync(CancellationToken cancelToken) => Task.FromResult(_azureBlob.DnsNames);
 
-        public Task TestAsync(CancellationToken cancellationToken)
-            => this.TestListAsync(cancellationToken);
+        public Task TestAsync(bool alsoWrite, CancellationToken cancellationToken)
+            => this.TestBackendAsync(alsoWrite, cancellationToken);
 
         public Task CreateFolderAsync(CancellationToken cancellationToken)
         {
@@ -239,6 +398,15 @@ namespace Duplicati.Library.Backend.AzureBlob
         public void Dispose()
         {
 
+        }
+
+        public Task RenameAsync(string oldname, string newname, CancellationToken cancellationToken)
+        {
+            return WrapWithExceptionHandler(Task.Run(async () =>
+            {
+                await _azureBlob.CopyFileAsync(oldname, newname, cancellationToken).ConfigureAwait(false);
+                await _azureBlob.DeleteObjectAsync(oldname, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken));
         }
     }
 }

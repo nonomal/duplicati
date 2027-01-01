@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -31,7 +31,11 @@ namespace Duplicati.Server.Serialization.Interface
         /// <summary>
         /// The backup ID
         /// </summary>
-        string ID { get; set; }
+        string? ID { get; set; }
+        /// <summary>
+        /// An external ID for tracking the backup, or null if not set
+        /// </summary>
+        string? ExternalID { get; set; }
         /// <summary>
         /// The backup name
         /// </summary>
@@ -39,24 +43,48 @@ namespace Duplicati.Server.Serialization.Interface
         /// <summary>
         /// The backup description
         /// </summary>
-        string Description { get; set; }
+        string? Description { get; set; }
         /// <summary>
         /// The backup tags
         /// </summary>
-        string[] Tags { get; set; }
+        string[]? Tags { get; set; }
         /// <summary>
         /// The backup target url
         /// </summary>
         string TargetURL { get; set; }
         /// <summary>
+        /// The connection string ID, or -1 if not used
+        /// </summary>
+        public long ConnectionStringID { get; set; }
+        /// <summary>
+        /// The operation this backup performs when it runs.
+        /// </summary>
+        OperationType OperationType { get; set; }
+        /// <summary>
+        /// Gets or sets a value indicating whether the scheduler runs this backup.
+        /// A disabled backup keeps its schedule but is skipped when the schedule fires;
+        /// it can still be run manually.
+        /// </summary>
+        bool Enabled { get; set; }
+        /// <summary>
+        /// The ID of the backup this backup runs after, or <c>null</c> if it does not follow another backup.
+        /// When set, this backup is queued each time the other backup finishes a run
+        /// with an outcome that matches <see cref="RunAfterCondition"/>.
+        /// </summary>
+        string? RunAfterBackupID { get; set; }
+        /// <summary>
+        /// The outcome the run of <see cref="RunAfterBackupID"/> must have for this backup to be queued.
+        /// </summary>
+        RunAfterCondition RunAfterCondition { get; set; }
+        /// <summary>
         /// The path to the local database
         /// </summary>
-        string DBPath { get; }
+        string? DBPath { get; }
 
         /// <summary>
         /// The backup source folders and files
         /// </summary>
-        string[] Sources { get; set; }
+        string[]? Sources { get; set; }
 
         /// <summary>
         /// The backup settings
@@ -71,16 +99,35 @@ namespace Duplicati.Server.Serialization.Interface
         /// <summary>
         /// The backup metadata
         /// </summary>
-        IDictionary<string, string> Metadata { get; set; }
+        IDictionary<string, string>? Metadata { get; set; }
 
         /// <summary>
         /// Gets a value indicating if this instance is not persisted to the database
         /// </summary>
         bool IsTemporary { get; }
 
-        void SanitizeTargetUrl();
+        /// <summary>
+        /// Removes sensitive information from the backup settings and target URL
+        /// </summary>
+        void RemoveSensitiveInformation();
 
-        void SanitizeSettings();
+        /// <summary>
+        /// Masks sensitive information in the backup settings and target URL
+        /// </summary>
+        void MaskSensitiveInformation();
+
+        /// <summary>
+        /// Unmasks sensitive information in the backup settings and target URL
+        /// </summary>
+        /// <param name="previous">The previous backup configuration to restore sensitive information from</param>
+        /// <param name="connectionStrings">The connection strings to restore sensitive information from</param>
+        void UnmaskSensitiveInformation(IBackup previous, IReadOnlyDictionary<long, string> connectionStrings);
+
+        /// <summary>
+        /// Additional target URLs for remote synchronization
+        /// These are used by RemoteSynchronizationModule and are separate from the primary TargetURL
+        /// </summary>
+        IEnumerable<ITargetUrlEntry> AdditionalTargetURLs { get; set; }
     }
 }
 

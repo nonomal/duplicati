@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -40,7 +40,7 @@ namespace Duplicati.Server.Serialization.Interface
         /// The filter expression.
         /// If the filter is a regular expression, it starts and ends with hard brackets [ ]
         /// </summary>
-        string Expression { get; set; }
+        string? Expression { get; set; }
     }
 }
 

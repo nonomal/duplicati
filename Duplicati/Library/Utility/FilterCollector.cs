@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -41,7 +41,7 @@ namespace Duplicati.Library.Utility
             }
         }
 
-        private Dictionary<string, string> DoExtractOptions(List<string> args, Func<string, string, bool> callbackHandler = null)
+        private Dictionary<string, string?> DoExtractOptions(List<string> args, Func<string, string?, bool>? callbackHandler = null)
         {
             return CommandLineParser.ExtractOptions(args, (key, value) =>
             {
@@ -52,7 +52,13 @@ namespace Duplicati.Library.Utility
 
                     if (include || exclude)
                     {
-                        m_filters.Add(new FilterExpression(Environment.ExpandEnvironmentVariables(value), include));
+                        // Environment variable expansion is intentionally performed here rather than
+                        // inside FilterExpression: only command-line --include/--exclude arguments
+                        // are expanded, which mirrors how other options (e.g. --changed-files) are
+                        // pre-split by Options.cs before reaching the filter layer.
+                        var expanded = Environment.ExpandEnvironmentVariables(value);
+                        if (!string.IsNullOrWhiteSpace(expanded))
+                            m_filters.Add(new FilterExpression(expanded, include));
                         return false;
                     }
                 }
@@ -64,11 +70,11 @@ namespace Duplicati.Library.Utility
             });
         }
 
-        public static Tuple<Dictionary<string, string>, IFilter> ExtractOptions(List<string> args, Func<string, string, bool> callbackHandler = null)
+        public static Tuple<Dictionary<string, string?>, IFilter> ExtractOptions(List<string> args, Func<string, string?, bool>? callbackHandler = null)
         {
             var fc = new FilterCollector();
             var opts = fc.DoExtractOptions(args, callbackHandler);
-            return new Tuple<Dictionary<string, string>, IFilter>(opts, fc.Filter);
+            return new Tuple<Dictionary<string, string?>, IFilter>(opts, fc.Filter);
         }
     }
 }

@@ -12,15 +12,16 @@
 # Mikki Sørensen <Mikki-10@hotmail.com>, 2024
 # Ole J <hejole@gmail.com>, 2025
 # Kenneth Skovhede <kenneth@hexad.dk>, 2025
+# jhertel <jesper.hertel@gmail.com>, 2025
 # 
 #, fuzzy
 msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2025-04-30 18:10+0200\n"
+"POT-Creation-Date: 2026-12-04 13:01+0100\n"
 "PO-Revision-Date: 2016-10-04 18:53+0000\n"
-"Last-Translator: Kenneth Skovhede <kenneth@hexad.dk>, 2025\n"
+"Last-Translator: jhertel <jesper.hertel@gmail.com>, 2025\n"
 "Language-Team: Danish (https://app.transifex.com/duplicati/teams/67655/da/)\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -38,35 +39,26 @@ msgstr ""
 
 #: Library/Encryption/Strings.cs:29
 msgid "AES-256 encryption, built in"
-msgstr "AES-256 kryptering, indbygget"
+msgstr "AES-256-kryptering, indbygget"
 
 #: Library/Encryption/Strings.cs:30
 msgid "Empty passphrase not allowed"
 msgstr "Tom adgangskode ikke tilladt"
 
-#: Library/Encryption/Strings.cs:37
+#: Library/Encryption/Strings.cs:43
 #, csharp-format
 msgid "Failed to decrypt data (invalid passphrase?): {0}"
 msgstr "Kunne ikke dekryptere data (ugyldig adgangskode?): {0}"
 
-#: Library/Encryption/Strings.cs:42
+#: Library/Encryption/Strings.cs:48
 msgid "GNU Privacy Guard, external"
 msgstr "GNU Privacy Guard, ekstern"
 
-#: Library/Encryption/Strings.cs:43
-msgid ""
-"Use this switch to specify any extra options to GPG. You cannot specify the "
-"--passphrase-fd option here. The --decrypt option is always specified."
-msgstr ""
-"Brug dette argument til at angive ekstra muligheder for GPG. Du kan ikke "
-"angive indstillingen --passphrase-fd her. Indstillingen --decrypt er altid "
-"angivet."
-
-#: Library/Encryption/Strings.cs:44
+#: Library/Encryption/Strings.cs:50
 msgid "Extra GPG commandline options for decryption"
-msgstr "Ekstra GPG kommandolinje argumenter for dekryptering"
+msgstr "Ekstra GPG-kommandolinjeargumenter for dekryptering"
 
-#: Library/Encryption/Strings.cs:45
+#: Library/Encryption/Strings.cs:51
 msgid ""
 "Use this switch to specify any extra options to GPG. You cannot specify the "
 "--passphrase-fd option here. The --encrypt option is always specified."
@@ -75,20 +67,20 @@ msgstr ""
 "angive indstillingen --passphrase-fd her. Indstillingen --encrypt er altid "
 "angivet."
 
-#: Library/Encryption/Strings.cs:46
+#: Library/Encryption/Strings.cs:52
 msgid "Extra GPG commandline options for encryption"
-msgstr "Ekstra GPG kommandolinje argumenter til kryptering"
+msgstr "Ekstra GPG-kommandolinjeargumenter for kryptering"
 
-#: Library/Encryption/Strings.cs:47
+#: Library/Encryption/Strings.cs:57
 #, csharp-format
 msgid "Failed to execute GPG with \"{0} {1}\": {2}"
 msgstr "Fejlede kørsel af GPG  \"\" {0} \"{1}\": {2}"
 
-#: Library/Encryption/Strings.cs:49
+#: Library/Encryption/Strings.cs:59
 msgid "The path to GnuPG"
 msgstr "Stien til GnuPG"
 
-#: Library/Encryption/Strings.cs:50
+#: Library/Encryption/Strings.cs:60
 msgid ""
 "Use this option to supply the --armor option to GPG. The files will be "
 "larger but can be sent as pure text files."
@@ -96,29 +88,29 @@ msgstr ""
 "Brug dette argument til at levere argumentet --armor til GPG. Filerne bliver"
 " større, men kan sendes som rene tekstfiler."
 
-#: Library/Encryption/Strings.cs:51
+#: Library/Encryption/Strings.cs:61
 msgid "Use GPG Armor"
 msgstr "Brug GPG Armor"
 
-#: Library/Encryption/Strings.cs:53
+#: Library/Encryption/Strings.cs:63
 msgid "The GPG decryption command"
-msgstr "GPG dekryptering kommando"
+msgstr "GPG-dekrypteringskommandoen"
 
-#: Library/Encryption/Strings.cs:55
+#: Library/Encryption/Strings.cs:65
 msgid "The GPG encryption command"
-msgstr "GPG krypteringskommando"
+msgstr "GPG-krypteringskommandoen"
 
-#: Library/Encryption/Strings.cs:59
+#: Library/Encryption/Strings.cs:73
 #, csharp-format
 msgid "Decryption failed: {0}"
 msgstr "Dekryptering mislykkedes: {0}"
 
-#: Library/Encryption/Strings.cs:60
+#: Library/Encryption/Strings.cs:74
 msgid "Failure while invoking GnuPG, program won't flush output"
 msgstr ""
 "En fejl opstod mens GnuPG startede, programmet vil ikke printe resultatet"
 
-#: Library/Encryption/Strings.cs:61
+#: Library/Encryption/Strings.cs:75
 msgid "Failure while invoking GnuPG, program won't terminate"
 msgstr "Fejl under kald af GnuPG, programmet vil ikke stoppe"
 
@@ -128,7 +120,7 @@ msgstr "aliasser"
 
 #: Library/Interface/Strings.cs:27
 msgid "default value"
-msgstr "standard værdi"
+msgstr "standardværdi"
 
 #: Library/Interface/Strings.cs:28
 msgid "[DEPRECATED]"
@@ -170,6 +162,10 @@ msgstr "Streng"
 msgid "Timespan"
 msgstr "Tidsperiode"
 
+#: Library/Interface/Strings.cs:41
+msgid "DateTime"
+msgstr "Dato og tid"
+
 #: Library/Interface/Strings.cs:42
 msgid "Password"
 msgstr "Adgangskode"
@@ -186,14 +182,14 @@ msgstr "Mappen kan ikke oprettes, fordi den allerede eksisterer"
 msgid "The requested folder does not exist"
 msgstr "Den ønskede mappe eksisterer ikke"
 
-#: Library/Interface/Strings.cs:50
+#: Library/Interface/Strings.cs:52
 msgid "Cancelled"
 msgstr "Annulleret"
 
 #: Library/Interface/CustomExceptions.cs:85
 #: Library/Interface/CustomExceptions.cs:93
-#: Library/Backend/Jottacloud/Jottacloud.cs:314
-#: Library/Backend/SMB/SMBShareConnection.cs:361
+#: Library/Backend/Jottacloud/Jottacloud.cs:354
+#: Library/Backend/SMB/SMBShareConnection.cs:607
 msgid "The requested file does not exist"
 msgstr "Den ønskede fil eksisterer ikke"
 
@@ -251,15 +247,15 @@ msgid ""
 msgstr ""
 "Scriptet returnerede med succes, men output manglede {0} parameteren: {1}"
 
-#: Library/Snapshots/Strings.cs:37
+#: Library/Snapshots/Strings.cs:41
 msgid "Unexpected empty response while enumerating"
 msgstr "Uventet tomt svar under optælling"
 
-#: Library/Snapshots/Strings.cs:38
+#: Library/Snapshots/Strings.cs:42
 msgid "USN is not supported on Linux"
 msgstr "USN understøttes ikke på Linux"
 
-#: Library/Snapshots/Strings.cs:39
+#: Library/Snapshots/Strings.cs:43
 msgid ""
 "The number of files returned by USN was zero. This is likely an error. To "
 "remedy this, USN has been disabled."
@@ -267,25 +263,25 @@ msgstr ""
 "Antallet af filer, der blev returneret af USN, var nul. Dette er "
 "sandsynligvis en fejl. For at afhjælpe dette er USN blevet deaktiveret."
 
-#: Library/Snapshots/Strings.cs:45
+#: Library/Snapshots/Strings.cs:49
 msgid "Backup configuration changed"
 msgstr "Backup konfiguration ændret"
 
-#: Library/Backend/OpenStack/Strings.cs:29
+#: Library/Backend/OpenStack/Strings.cs:28
 msgid "OpenStack Simple Storage"
 msgstr "OpenStack Simple Storage"
 
-#: Library/Backend/OpenStack/Strings.cs:30
+#: Library/Backend/OpenStack/Strings.cs:29
 #, csharp-format
 msgid "Missing required option: {0}"
 msgstr "Manglende påkrævet argument: {0}"
 
-#: Library/Backend/OpenStack/Strings.cs:33
+#: Library/Backend/OpenStack/Strings.cs:32
 msgid "The domain name of the user used to connect to the server."
 msgstr "Domæne navnet på brugeren som forbinder til serveren"
 
-#: Library/Backend/OpenStack/Strings.cs:35 Library/Backend/S3/Strings.cs:34
-#: Library/Backend/Mega/Strings.cs:28 Library/Utility/Strings.cs:95
+#: Library/Backend/OpenStack/Strings.cs:34 Library/Backend/S3/Strings.cs:34
+#: Library/Backend/Mega/Strings.cs:28 Library/Utility/Strings.cs:124
 msgid ""
 "The username used to connect to the server. This may also be supplied as the"
 " environment variable \"AUTH_USERNAME\"."
@@ -293,7 +289,7 @@ msgstr ""
 "Brugernavnet der bruges til at forbinde til serveren. Brugernavnet kan også "
 "angives via miljøvariablen \"AUTH_USERNAME\"."
 
-#: Library/Backend/OpenStack/Strings.cs:37
+#: Library/Backend/OpenStack/Strings.cs:36
 msgid ""
 "The Tenant Name is commonly the paying user account name. This option must "
 "be supplied when authenticating with a password, but is not required when "
@@ -303,7 +299,7 @@ msgstr ""
 "påkrævet når man autentificere med password, men er ikke nødvendigt når man "
 "bruger en API nøgle "
 
-#: Library/Backend/OpenStack/Strings.cs:39
+#: Library/Backend/OpenStack/Strings.cs:38
 msgid ""
 "The API key can be used to connect without supplying a password and tenant "
 "ID with some providers."
@@ -311,7 +307,7 @@ msgstr ""
 "API nøglen kan blive brugt til at forbinde uden at angive password eller "
 "'Tenant ID' hos nogle udbydere"
 
-#: Library/Backend/OpenStack/Strings.cs:44
+#: Library/Backend/OpenStack/Strings.cs:43
 msgid "The keystone API version to use"
 msgstr "Keystone API version som skal benyttes"
 
@@ -386,7 +382,7 @@ msgid "Configure the SSL policy to use when encryption is enabled"
 msgstr ""
 "Angiv hvilken SSL politik der skal bruges når kryptering er aktiveret."
 
-#: Library/Backend/FTP/Strings.cs:52
+#: Library/Backend/FTP/Strings.cs:55
 msgid "Add a delay after uploading a file"
 msgstr "Tilføj forsinkelse efter upload af fil"
 
@@ -394,7 +390,7 @@ msgstr "Tilføj forsinkelse efter upload af fil"
 msgid "Google Cloud Storage"
 msgstr "Google Cloud Storage"
 
-#: Library/Backend/GoogleServices/Strings.cs:31
+#: Library/Backend/GoogleServices/Strings.cs:32
 #, csharp-format
 msgid ""
 "This option is only used when creating new buckets. Use this option to change what region the data is stored in. Charges vary with bucket location. Known bucket locations:\n"
@@ -403,7 +399,7 @@ msgstr ""
 "Denne indstilling bruges kun, når du opretter nye buckets. Brug denne mulighed til at ændre hvilken region dataene er gemt i. Udgifter varierer med bucket lokationer. Kendte bucket lokationer:\n"
 "{0}"
 
-#: Library/Backend/GoogleServices/Strings.cs:34
+#: Library/Backend/GoogleServices/Strings.cs:35
 #, csharp-format
 msgid ""
 "This option is only used when creating new buckets. Use this option to change what storage type the bucket has. Charges and functionality vary with bucket storage class. Known storage classes:\n"
@@ -412,59 +408,27 @@ msgstr ""
 "Denne indstilling bruges kun, når du opretter nye bucket's. Brug denne indstilling til at ændre hvilken lagertype bucket'en har. Udgifter og funktionalitet varierer med bucket lagerklasse. Kendte lagerklasser:\n"
 "{0}"
 
-#: Library/Backend/GoogleServices/Strings.cs:44
+#: Library/Backend/GoogleServices/Strings.cs:55
 msgid "Google Drive"
 msgstr "Google Drive"
 
-#: Library/Backend/GoogleServices/Strings.cs:46
-#: Library/Backend/File/Strings.cs:40 Library/Compression/Strings.cs:38
+#: Library/Backend/GoogleServices/Strings.cs:57
+#: Library/Backend/File/Strings.cs:44 Library/Compression/Strings.cs:38
+#: Library/Compression/Strings.cs:49 Library/Compression/Strings.cs:60
 #, csharp-format
 msgid "File not found: {0}"
 msgstr "Fil ikke fundet: {0}"
 
-#: Library/Backend/GoogleServices/Strings.cs:48
+#: Library/Backend/GoogleServices/Strings.cs:59
 msgid "Team drive ID"
 msgstr "Team drev ID"
-
-#: Library/Backend/CloudFiles/Strings.cs:27
-msgid "Rackspace CloudFiles"
-msgstr "Rackspace CloudFiles"
-
-#: Library/Backend/CloudFiles/Strings.cs:29
-msgid "Provide another authentication URL"
-msgstr "Angiv en anden URL til godkendelse"
-
-#: Library/Backend/CloudFiles/Strings.cs:33
-msgid "Use a UK account"
-msgstr "Brug en UK konto"
-
-#: Library/Backend/CloudFiles/Strings.cs:36
-msgid "MD5 Hash (ETag) verification failed"
-msgstr "MD5 Hash (ETag) verifikation fejlede"
-
-#: Library/Backend/CloudFiles/Strings.cs:37
-msgid "Failed to delete file"
-msgstr "Kunne ikke slette fil"
-
-#: Library/Backend/CloudFiles/Strings.cs:38
-#: Library/Backend/Jottacloud/Strings.cs:31
-msgid "Failed to upload file"
-msgstr "Kunne ikke uploade fil"
-
-#: Library/Backend/CloudFiles/Strings.cs:39
-msgid "No CloudFiles API Access Key given"
-msgstr "Der er ikke angivet en CloudFiles API Access Key"
-
-#: Library/Backend/CloudFiles/Strings.cs:40
-msgid "No CloudFiles userID given"
-msgstr "Der er ikke angivet et CloudFiles userID"
 
 #: Library/Backend/S3/Strings.cs:27
 msgid "S3 compatible"
 msgstr "S3 kompatibel"
 
 #: Library/Backend/S3/Strings.cs:32 Library/Backend/Mega/Strings.cs:26
-#: Library/Utility/Strings.cs:93
+#: Library/Utility/Strings.cs:122
 msgid ""
 "The password used to connect to the server. This may also be supplied as the"
 " environment variable \"AUTH_PASSWORD\"."
@@ -476,7 +440,7 @@ msgstr ""
 msgid "No S3 secret key given"
 msgstr "Ingen Amazon S3 secret key angivet"
 
-#: Library/Backend/S3/Strings.cs:37
+#: Library/Backend/S3/Strings.cs:38
 msgid "No S3 userID given"
 msgstr "Ingen Amazon S3 userID angivet"
 
@@ -500,7 +464,7 @@ msgstr "Offentlige SSH nøgle som skal tilføjes"
 msgid "SFTP (SSH)"
 msgstr "SFTP (SSH)"
 
-#: Library/Backend/SSHv2/Strings.cs:64
+#: Library/Backend/SSHv2/Strings.cs:70
 #, csharp-format
 msgid "Unable to set folder to {0}, error message: {1}"
 msgstr "Mappen kan ikke sættes til {0}, fejlmeddelelse: {1}"
@@ -526,6 +490,10 @@ msgstr "Tving sletning af filer"
 #: Library/Backend/Rclone/Strings.cs:27
 msgid "Rclone"
 msgstr "Rclone"
+
+#: Library/Backend/Rclone/Strings.cs:29
+msgid "Local repository"
+msgstr "Lokalt depot"
 
 #: Library/Backend/Rclone/Strings.cs:31
 msgid "Remote repository"
@@ -566,7 +534,7 @@ msgstr ""
 msgid "Move the file instead of copying it"
 msgstr "Flyt filen i stedet for at kopiere den"
 
-#: Library/Backend/File/Strings.cs:37
+#: Library/Backend/File/Strings.cs:39
 msgid "Force authentication against remote share"
 msgstr "Gennemtving godkendelse til den delte mappe"
 
@@ -585,10 +553,6 @@ msgstr "B2 Cloud Storage Account ID"
 #: Library/Backend/Backblaze/Strings.cs:36
 msgid "The bucket type used when creating a bucket"
 msgstr "Bucket typen der bruges ved oprettelse af en bucket"
-
-#: Library/Backend/Sia/Strings.cs:29
-msgid "Backup path"
-msgstr "Backup sti"
 
 #: Library/Backend/OneDrive/Strings.cs:26
 msgid ""
@@ -619,23 +583,23 @@ msgid "Microsoft OneDrive"
 msgstr "Microsoft OneDrive"
 
 #: Library/Backend/OneDrive/Strings.cs:48
-msgid "Microsoft SharePoint v2"
-msgstr "Microsoft SharePoint v2"
+msgid "Microsoft SharePoint"
+msgstr "Microsoft SharePoint"
 
-#: Library/Backend/OneDrive/Strings.cs:58
+#: Library/Backend/OneDrive/Strings.cs:59
 msgid "Microsoft Office 365 Group"
 msgstr "Microsoft Office 365 gruppe"
 
-#: Library/Backend/OneDrive/Strings.cs:62
+#: Library/Backend/OneDrive/Strings.cs:63
 msgid "Email address of the group"
 msgstr "Gruppens e-mail-adresse"
 
-#: Library/Backend/OneDrive/Strings.cs:64
+#: Library/Backend/OneDrive/Strings.cs:65
 #, csharp-format
 msgid "No groups were found with the given email address: {0}"
 msgstr "Ingen grupper fundet med den angivne e-mail-adresse: {0}"
 
-#: Library/Backend/OneDrive/Strings.cs:65
+#: Library/Backend/OneDrive/Strings.cs:66
 #, csharp-format
 msgid "Multiple groups were found with the given email address: {0}"
 msgstr "Flere grupper med den givne e-mail-adresse: {0}"
@@ -661,15 +625,19 @@ msgstr "Navnet på opbevaringskontoen"
 msgid "The access key"
 msgstr "Adgangsnøglen"
 
-#: Library/Backend/Jottacloud/Strings.cs:27
+#: Library/Backend/Jottacloud/Strings.cs:29
 msgid "Jottacloud"
 msgstr "Jottacloud"
 
-#: Library/Backend/Jottacloud/Strings.cs:30
+#: Library/Backend/Jottacloud/Strings.cs:32
 msgid "Illegal mount point given."
 msgstr "Ikke gyldigt mount givet"
 
-#: Library/Backend/Jottacloud/Strings.cs:32
+#: Library/Backend/Jottacloud/Strings.cs:33
+msgid "Failed to upload file"
+msgstr "Kunne ikke uploade fil"
+
+#: Library/Backend/Jottacloud/Strings.cs:39
 #, csharp-format
 msgid ""
 "The backup device to use. Will be created if not already exists. You can "
@@ -694,10 +662,6 @@ msgstr "Password ikke sat"
 msgid "No username given"
 msgstr "Brugernavn ikke sat"
 
-#: Library/Backend/SharePoint/Strings.cs:27
-msgid "Microsoft SharePoint"
-msgstr "Microsoft SharePoint"
-
 #: Library/Backend/SharePoint/Strings.cs:29
 #: Library/Backend/WEBDAV/Strings.cs:31
 msgid "Use windows integrated authentication to connect to the server"
@@ -715,22 +679,18 @@ msgstr ""
 msgid "Move deleted files to the recycle bin"
 msgstr "Flyt slettede filer til papirkurven"
 
-#: Library/Backend/SharePoint/Strings.cs:50
-msgid "Microsoft OneDrive for Business"
-msgstr "Microsoft OneDrive for Business"
-
 #: Library/Backend/Dropbox/Strings.cs:28
 msgid "Dropbox"
 msgstr "Dropbox"
 
 #: Library/Backend/Dropbox/Strings.cs:29
-#: Library/Backend/OAuthHelper/Strings.cs:29 Library/Utility/Strings.cs:102
+#: Library/Backend/OAuthHelper/Strings.cs:29 Library/Utility/Strings.cs:131
 #, csharp-format
 msgid "The authorization token retrieved from {0}"
 msgstr "Autorizationskoden fra {0}"
 
 #: Library/Backend/Dropbox/Strings.cs:30
-#: Library/Backend/OAuthHelper/Strings.cs:30 Library/Utility/Strings.cs:103
+#: Library/Backend/OAuthHelper/Strings.cs:30 Library/Utility/Strings.cs:132
 msgid "The authorization code"
 msgstr "Autorizationskoden"
 
@@ -755,6 +715,10 @@ msgstr "Tahoe-LAFS"
 #: Library/Backend/Storj/Strings.cs:30
 msgid "Authentication method"
 msgstr "Godkendelsesmetode"
+
+#: Library/Backend/Storj/Strings.cs:32
+msgid "Satellite"
+msgstr "Satellit"
 
 #: Library/Backend/Storj/Strings.cs:34
 msgid "API key"
@@ -795,7 +759,7 @@ msgstr ""
 "Kunne ikke oprette, åbne eller opgradere databasen.\n"
 "Fejlmeddelelse: {0}"
 
-#: Library/RestAPI/Strings.cs:33
+#: Library/RestAPI/Strings.cs:34
 msgid ""
 "Supported commandline arguments:\n"
 "\n"
@@ -803,16 +767,16 @@ msgstr ""
 "Understøttede kommandolinje argumenter:\n"
 "\n"
 
-#: Library/RestAPI/Strings.cs:36
+#: Library/RestAPI/Strings.cs:37
 #, csharp-format
 msgid "--{0}: {1}"
 msgstr "--{0}: {1}"
 
-#: Library/RestAPI/Strings.cs:38 CommandLine/CLI/Strings.cs:45
+#: Library/RestAPI/Strings.cs:39 CommandLine/CLI/Strings.cs:47
 msgid "Path to a file with parameters"
 msgstr "Sti til en fil med parametre"
 
-#: Library/RestAPI/Strings.cs:39
+#: Library/RestAPI/Strings.cs:40
 #, csharp-format
 msgid ""
 "Filters cannot be specified on the commandline if filters are also present "
@@ -825,24 +789,19 @@ msgstr ""
 "angive filter inde i parameter filen. Hvert filter skal starte med enten + "
 "eller -, og flere filter skal sammensættes med {3}"
 
-#: Library/RestAPI/Strings.cs:40 CommandLine/CLI/Strings.cs:41
+#: Library/RestAPI/Strings.cs:41 CommandLine/CLI/Strings.cs:43
 #, csharp-format
 msgid "Unable to read the parameters file \"{0}\", reason: {1}"
 msgstr "Kunne ikke læse parameter filen \"{0}\", årsag: {1}"
 
-#: Library/RestAPI/Strings.cs:46
-#, csharp-format
-msgid "A serious error occurred in Duplicati: {0}"
-msgstr "Der opstod en alvorlig fejl i Duplicati: {0}"
-
-#: Library/RestAPI/Strings.cs:51
+#: Library/RestAPI/Strings.cs:53
 #, csharp-format
 msgid "Unsupported version of SQLite detected ({0}), must be {1} or higher"
 msgstr ""
 "Ikke-understøttet version af SQLite opdaget ({0}), skal være {1} eller "
 "højere"
 
-#: Library/RestAPI/Strings.cs:53
+#: Library/RestAPI/Strings.cs:55
 msgid ""
 "The port the webserver listens on. Multiple values may be supplied with a "
 "comma in between."
@@ -850,7 +809,7 @@ msgstr ""
 "Den port, webserveren lytter til. Flere værdier kan angives med et komma "
 "imellem."
 
-#: Library/RestAPI/Strings.cs:58
+#: Library/RestAPI/Strings.cs:60
 msgid ""
 "The interface the webserver listens on. The special values \"*\" and \"any\""
 " means any interface. The special value \"loopback\" means the loopback "
@@ -860,17 +819,7 @@ msgstr ""
 " \"any\" betyder all interfaces. Specialværdien \"loopback\" betyder "
 "loopback-adapteren."
 
-#: Library/RestAPI/Strings.cs:59
-msgid ""
-"The password required to access the webserver. This option is saved so you "
-"do not need to set it on each run. Setting an empty value disables the "
-"password."
-msgstr ""
-"Koden der angives for at få adgang til webserveren. Denne indstilling er "
-"gemt, så du ikke behøver at angive den ved hver opstart. Hvis der angives en"
-" tom streng, deaktiveres adgangskoden."
-
-#: Library/RestAPI/Strings.cs:60
+#: Library/RestAPI/Strings.cs:63
 msgid ""
 "The hostnames that are accepted, separated with semicolons. If any of the "
 "hostnames are \"*\", all hostnames are allowed and the hostname checking is "
@@ -879,26 +828,15 @@ msgstr ""
 "Hostnavne der er accepteret, separeret med semikolon. Hvis nogle af "
 "hostnavne er \"*\" vil alle hostnavne være tilladt."
 
-#: Library/RestAPI/Strings.cs:65 Library/Main/Strings.cs:251
+#: Library/RestAPI/Strings.cs:70 Library/Main/Strings.cs:342
 msgid "Set the time after which log data will be purged from the database."
 msgstr "Indstil den tid, hvorefter logdata vil blive fjernet fra databasen."
 
-#: Library/RestAPI/Strings.cs:66 Library/Main/Strings.cs:252
+#: Library/RestAPI/Strings.cs:71 Library/Main/Strings.cs:343
 msgid "Clean up old log data"
 msgstr "Ryd gammel logdata"
 
-#: Library/RestAPI/Strings.cs:67
-#, csharp-format
-msgid ""
-"Duplicati needs to store a small database with all settings. Use this option"
-" to choose where the settings are stored. This option can also be set with "
-"the environment variable {0}."
-msgstr ""
-"Duplicati skal gemme en lille database med alle indstillinger. Brug denne "
-"indstilling til at vælge, hvor indstillingerne er gemt. Denne mulighed kan "
-"også indstilles med miljøvariablen {0}."
-
-#: Library/RestAPI/Strings.cs:69
+#: Library/RestAPI/Strings.cs:76
 #, csharp-format
 msgid ""
 "This option sets the encryption key used to scramble the local settings "
@@ -910,16 +848,16 @@ msgstr ""
 "miljøvariablen {0}. Brug indstillingen --{1} for at deaktivere "
 "obfuskeringen."
 
-#: Library/RestAPI/Strings.cs:72 Library/Main/Strings.cs:89
+#: Library/RestAPI/Strings.cs:79 Library/Main/Strings.cs:140
 msgid "Temporary storage folder"
 msgstr "Midlertidig mappe"
 
-#: Library/RestAPI/Strings.cs:91 Library/RestAPI/Strings.cs:113
+#: Library/RestAPI/Strings.cs:134 Library/RestAPI/Strings.cs:195
 #, csharp-format
 msgid "Server has started and is listening on {0}, port {1}"
 msgstr "Serveren er startet og lytter på {0}, port {1}"
 
-#: Library/RestAPI/Strings.cs:109
+#: Library/RestAPI/Strings.cs:191
 #, csharp-format
 msgid ""
 "Unable to find a valid date, given the start date {0}, the repetition "
@@ -928,16 +866,12 @@ msgstr ""
 "Kan ikke finde en gyldig dato, givet startdatoen {0}, gentagelsesintervallet"
 " {1} og de tilladte dage {2}"
 
-#: Library/RestAPI/Strings.cs:115
+#: Library/RestAPI/Strings.cs:198
 #, csharp-format
 msgid "Unable to open a socket for listening, tried ports: {0}"
 msgstr "Kunne ikke åbne et socket til at lytte på, forsøgte disse porte: {0}"
 
-#: Library/SQLiteHelper/Strings.cs:24
-msgid "backup"
-msgstr "backup"
-
-#: Library/SQLiteHelper/Strings.cs:26
+#: Library/SQLiteHelper/Strings.cs:25
 #, csharp-format
 msgid ""
 "\n"
@@ -952,293 +886,275 @@ msgstr ""
 "Dette skyldes sandsynligvis opgradering til en nyere version og derefter nedgradering.\n"
 "Hvis dette er tilfældet, er der sandsynligvis en backupfil af den tidligere databaseversion i mappen {2}."
 
-#: Library/Main/Strings.cs:40
+#: Library/Main/Strings.cs:54
 #, csharp-format
 msgid "Invalid path: \"{0}\" ({1})"
 msgstr "Ugyldig sti: \"{0}\" ({1})"
 
-#: Library/Main/Strings.cs:55
+#: Library/Main/Strings.cs:76
 msgid "Restore to another folder"
 msgstr "Gendan til en anden mappe"
 
-#: Library/Main/Strings.cs:63
+#: Library/Main/Strings.cs:98
 msgid "Disable encryption"
 msgstr "Deaktiver kryptering"
 
-#: Library/Main/Strings.cs:67
+#: Library/Main/Strings.cs:102
 msgid "Passphrase used to encrypt backups"
 msgstr "Kodeord brugt til kryptering af backup"
 
-#: Library/Main/Strings.cs:73
+#: Library/Main/Strings.cs:110
 msgid "Show all versions"
 msgstr "Vis alle versioner"
 
-#: Library/Main/Strings.cs:77
+#: Library/Main/Strings.cs:120
 msgid "Show folder contents"
 msgstr "Vis mappeindhold"
 
-#: Library/Main/Strings.cs:79
+#: Library/Main/Strings.cs:124
 msgid "Time to wait between retries"
 msgstr "Tid til at vente mellem forsøg"
 
-#: Library/Main/Strings.cs:92
+#: Library/Main/Strings.cs:143
 msgid "Thread priority"
 msgstr "Tråd prioritet"
 
-#: Library/Main/Strings.cs:102
+#: Library/Main/Strings.cs:153
 msgid "Select what module to use for compression"
 msgstr "Vælg hvilket modul, der skal bruges til komprimering"
 
-#: Library/Main/Strings.cs:104
+#: Library/Main/Strings.cs:155
 msgid "Select what module to use for encryption"
 msgstr "Vælg det modul, der skal bruges til kryptering"
 
-#: Library/Main/Strings.cs:118
+#: Library/Main/Strings.cs:171
 msgid "The number of concurrent uploads allowed"
 msgstr "Antal samtidige uploads tilladt"
 
-#: Library/Main/Strings.cs:122
+#: Library/Main/Strings.cs:175
 msgid "Log internal information to a file"
 msgstr "Log interne oplysninger til en fil"
 
-#: Library/Main/Strings.cs:124
+#: Library/Main/Strings.cs:177
 msgid "Log information level"
 msgstr "Log informationsniveau"
 
-#: Library/Main/Strings.cs:141
+#: Library/Main/Strings.cs:205
 msgid "Do not re-use connections"
 msgstr "Genbrug ikke forbindelser"
 
-#: Library/Main/Strings.cs:145
+#: Library/Main/Strings.cs:209
 msgid "Upload empty backup files"
 msgstr "Upload tomme backup filer"
 
-#: Library/Main/Strings.cs:153
+#: Library/Main/Strings.cs:217
 msgid "Symlink handling"
 msgstr "Symlink håndtering"
 
-#: Library/Main/Strings.cs:155
+#: Library/Main/Strings.cs:219
 msgid "Hardlink handling"
 msgstr "Hardlink håndtering"
 
-#: Library/Main/Strings.cs:161
+#: Library/Main/Strings.cs:229
 msgid "Name of the backup"
 msgstr "Navn på backupen"
 
-#: Library/Main/Strings.cs:163
+#: Library/Main/Strings.cs:231
 msgid "Backup ID"
 msgstr "Backup ID"
 
-#: Library/Main/Strings.cs:171
+#: Library/Main/Strings.cs:239
 msgid "Manage non-compressible file extensions"
 msgstr "Administrer ikke-komprimerbare filtyper"
 
-#: Library/Main/Strings.cs:175
+#: Library/Main/Strings.cs:243
 msgid "List of files to examine for changes"
 msgstr "Liste over filer, der skal undersøges for ændringer"
 
-#: Library/Main/Strings.cs:177
+#: Library/Main/Strings.cs:247
 msgid "Path to the local state database"
 msgstr "Sti til den lokale tilstandsdatabase"
 
-#: Library/Main/Strings.cs:179
+#: Library/Main/Strings.cs:249
 msgid "List of deleted files"
 msgstr "Liste over slettede filer"
 
-#: Library/Main/Strings.cs:192
+#: Library/Main/Strings.cs:264
 msgid "The hash algorithm used on blocks"
 msgstr "Hash-algoritme, der anvendes til blokke"
 
-#: Library/Main/Strings.cs:194
+#: Library/Main/Strings.cs:266
 msgid "The hash algorithm used on files"
 msgstr "Hashalgoritmen der bruges til filer"
 
-#: Library/Main/Strings.cs:198
+#: Library/Main/Strings.cs:270
 msgid "Volume size threshold"
 msgstr "Volumenstørrelsestærskel"
 
-#: Library/Main/Strings.cs:202
+#: Library/Main/Strings.cs:274
 msgid "Use local file data when restoring"
 msgstr "Brug lokale fildata, ved gendannelse"
 
-#: Library/Main/Strings.cs:207
+#: Library/Main/Strings.cs:279
 msgid "Keep a number of versions"
 msgstr "Antal versioner, der skal beholdes"
 
-#: Library/Main/Strings.cs:215
+#: Library/Main/Strings.cs:300
 msgid "Overwrite files when restoring"
 msgstr "Overskriv filer ved genoprettelse"
 
-#: Library/Main/Strings.cs:359
-#, csharp-format
-msgid "Failed to create a snapshot: {0}"
-msgstr "Kunne ikke oprette snapshot: {0}"
-
-#: Library/Modules/Builtin/Strings.cs:31
+#: Library/Modules/Builtin/Strings.cs:32
 msgid "Confirm encryption passphrase"
 msgstr "Bekræft krypteringskoden"
 
-#: Library/Modules/Builtin/Strings.cs:33
+#: Library/Modules/Builtin/Strings.cs:34
 msgid "Enter encryption passphrase"
 msgstr "Indtast krypteringssætning"
 
-#: Library/Modules/Builtin/Strings.cs:34
+#: Library/Modules/Builtin/Strings.cs:35
 msgid "The passphrases do not match"
 msgstr "Kodeordene stemmer ikke overens"
 
-#: Library/Modules/Builtin/Strings.cs:43
-#: Library/Modules/Builtin/Strings.cs:237 Library/Utility/Strings.cs:84
-msgid "Accept any server certificate"
-msgstr "Accepter enhvert servercertifikat"
-
-#: Library/Modules/Builtin/Strings.cs:51
-msgid "Alternate OAuth URL"
-msgstr "Alternativ OAuth-URL"
-
-#: Library/Modules/Builtin/Strings.cs:76
+#: Library/Modules/Builtin/Strings.cs:47
 msgid "Run script"
 msgstr "Kør script"
 
-#: Library/Modules/Builtin/Strings.cs:78
+#: Library/Modules/Builtin/Strings.cs:49
 msgid "Run a script on exit"
 msgstr "Kør et script når handling udført"
 
-#: Library/Modules/Builtin/Strings.cs:79
+#: Library/Modules/Builtin/Strings.cs:52
 #, csharp-format
 msgid "The script \"{0}\" returned with exit code {1}"
 msgstr "Scriptet \"{0}\" returneres med kode {1}"
 
-#: Library/Modules/Builtin/Strings.cs:82
+#: Library/Modules/Builtin/Strings.cs:55
 msgid "Run a required script on startup"
 msgstr "Kør et påkrævet script ved opstart"
 
-#: Library/Modules/Builtin/Strings.cs:88
+#: Library/Modules/Builtin/Strings.cs:61
 msgid "Run a script on startup"
 msgstr "Kør et script ved opstart"
 
-#: Library/Modules/Builtin/Strings.cs:89
+#: Library/Modules/Builtin/Strings.cs:62
 #, csharp-format
 msgid "The script \"{0}\" reported error messages: {1}"
 msgstr "Skriptet \"{0}\" rapporterede fejlmeddelelser: {1}"
 
-#: Library/Modules/Builtin/Strings.cs:98
+#: Library/Modules/Builtin/Strings.cs:73
+#: Library/Modules/Builtin/Strings.cs:162
+#: Library/Modules/Builtin/Strings.cs:261
+#: Library/Modules/Builtin/Strings.cs:301 Library/Utility/Strings.cs:111
+msgid "Accept any server certificate"
+msgstr "Accepter enhvert servercertifikat"
+
+#: Library/Modules/Builtin/Strings.cs:79
 msgid "Send mail"
 msgstr "Send mail"
 
-#: Library/Modules/Builtin/Strings.cs:109
+#: Library/Modules/Builtin/Strings.cs:93
 msgid "The message body"
 msgstr "Meddelelsesteksten"
 
-#: Library/Modules/Builtin/Strings.cs:111
+#: Library/Modules/Builtin/Strings.cs:97
 msgid "SMTP Password"
 msgstr "SMTP Password"
 
-#: Library/Modules/Builtin/Strings.cs:116
+#: Library/Modules/Builtin/Strings.cs:102
 msgid "Email recipient(s)"
 msgstr "E-mail-modtager(e)"
 
-#: Library/Modules/Builtin/Strings.cs:123
+#: Library/Modules/Builtin/Strings.cs:109
 msgid "Email sender"
 msgstr "E-mail afsender"
 
-#: Library/Modules/Builtin/Strings.cs:126
-#: Library/Modules/Builtin/Strings.cs:164
+#: Library/Modules/Builtin/Strings.cs:112
+#: Library/Modules/Builtin/Strings.cs:155
 #: Library/Modules/Builtin/Strings.cs:198
-#: Library/Modules/Builtin/Strings.cs:227
+#: Library/Modules/Builtin/Strings.cs:251
 msgid "The messages to send"
 msgstr "Beskeder, der skal sendes"
 
-#: Library/Modules/Builtin/Strings.cs:131
+#: Library/Modules/Builtin/Strings.cs:117
 msgid "SMTP Url"
 msgstr "SMTP Url"
 
-#: Library/Modules/Builtin/Strings.cs:133
+#: Library/Modules/Builtin/Strings.cs:119
 msgid "The email subject"
 msgstr "E-mail emnet"
 
-#: Library/Modules/Builtin/Strings.cs:135
+#: Library/Modules/Builtin/Strings.cs:121
 msgid "SMTP Username"
 msgstr "SMTP brugernavn"
 
-#: Library/Modules/Builtin/Strings.cs:136
+#: Library/Modules/Builtin/Strings.cs:122
 #, csharp-format
 msgid "Whole SMTP communication: {0}"
 msgstr "Hele SMTP-kommunikationen: {0}"
 
-#: Library/Modules/Builtin/Strings.cs:137
+#: Library/Modules/Builtin/Strings.cs:123
 #, csharp-format
 msgid "Failed to send email with server: {0}, message: {1}, retrying with {2}"
 msgstr ""
 "Kunne ikke sende e-mail med server: {0}, meddelelse: {1}, forsøger igen med "
 "{2}"
 
-#: Library/Modules/Builtin/Strings.cs:138
+#: Library/Modules/Builtin/Strings.cs:124
 #, csharp-format
 msgid "Email sent successfully using server: {0}"
 msgstr "Email sendt med succes ved hjælp af server: {0}"
 
-#: Library/Modules/Builtin/Strings.cs:144
+#: Library/Modules/Builtin/Strings.cs:132
 msgid ""
 "This module provides support for sending status reports via XMPP messages"
 msgstr ""
 "Dette modul giver support til afsendelse af statusrapporter via XMPP-"
 "meddelelser"
 
-#: Library/Modules/Builtin/Strings.cs:145
+#: Library/Modules/Builtin/Strings.cs:133
 msgid "XMPP report module"
 msgstr "XMPP rapport modul"
 
-#: Library/Modules/Builtin/Strings.cs:147
+#: Library/Modules/Builtin/Strings.cs:135
 msgid "XMPP recipient email"
 msgstr "XMPP modtager email"
 
-#: Library/Modules/Builtin/Strings.cs:157
+#: Library/Modules/Builtin/Strings.cs:148
 #: Library/Modules/Builtin/Strings.cs:189
-#: Library/Modules/Builtin/Strings.cs:220
+#: Library/Modules/Builtin/Strings.cs:241
 msgid "The message template"
 msgstr "Meddelelsesskabelonen"
 
-#: Library/Modules/Builtin/Strings.cs:159
+#: Library/Modules/Builtin/Strings.cs:150
 msgid "The XMPP username"
 msgstr "XMPP brugernavnet"
 
-#: Library/Modules/Builtin/Strings.cs:161
+#: Library/Modules/Builtin/Strings.cs:152
 msgid "The XMPP password"
 msgstr "XMPP-adgangskoden"
 
-#: Library/Modules/Builtin/Strings.cs:162
-#: Library/Modules/Builtin/Strings.cs:196
-#: Library/Modules/Builtin/Strings.cs:225
-#, csharp-format
-msgid ""
-"You can specify one of \"{0}\", \"{1}\", \"{2}\", \"{3}\". \n"
-"You can supply multiple options with a comma separator, e.g. \"{0},{1}\". The special value \"{4}\" is a shorthand for \"{0},{1},{2},{3}\" and will cause all backup operations to send a message."
-msgstr ""
-"Du kan angive én af \"{0}\", \"{1}\", \"{2}\", \"{3}\". \n"
-"Du kan angive flere muligheder adskilt med komma f.eks. \"{0},{1}\". Specialværdien \"{4}\" er en forenkling af \"{0},{1},{2},{3}\" og vil medføre at alle backup aktiviteter sender en besked."
-
-#: Library/Modules/Builtin/Strings.cs:166
+#: Library/Modules/Builtin/Strings.cs:157
 #: Library/Modules/Builtin/Strings.cs:200
-#: Library/Modules/Builtin/Strings.cs:229
+#: Library/Modules/Builtin/Strings.cs:253
 msgid "Send messages for all operations"
 msgstr "Send meddelelser fra alle operationer"
 
-#: Library/Modules/Builtin/Strings.cs:167
+#: Library/Modules/Builtin/Strings.cs:158
 msgid "Timeout occurred while logging in to jabber server"
 msgstr "Timeout opstod, mens du loggede ind på jabber-serveren"
 
-#: Library/Modules/Builtin/Strings.cs:207
+#: Library/Modules/Builtin/Strings.cs:225
 msgid ""
 "This module provides support for sending status reports via HTTP messages"
 msgstr ""
 "Dette modul giver support til afsendelse af statusrapporter via HTTP-"
 "meddelelser"
 
-#: Library/Modules/Builtin/Strings.cs:208
+#: Library/Modules/Builtin/Strings.cs:226
 msgid "HTTP report module"
 msgstr "HTTP rapport modul"
 
-#: Library/Modules/Builtin/Strings.cs:222
+#: Library/Modules/Builtin/Strings.cs:243
 msgid "The name of the parameter to send the message as"
 msgstr "Navnet på parameteren som beskeden bliver sendt som"
 
@@ -1260,49 +1176,53 @@ msgstr ""
 "Fejl under godkendelse af certifikat hash, fejlmeddelelse: {0}, SSL-"
 "fejlnavn: {1}"
 
-#: Library/Utility/Strings.cs:39
+#: Library/Utility/Strings.cs:56
 #, csharp-format
 msgid "Temporary folder does not exist: {0}"
 msgstr "Midlertidig mappe eksisterer ikke: {0}"
 
-#: Library/Utility/Strings.cs:43
+#: Library/Utility/Strings.cs:60
 #, csharp-format
 msgid "Failed to parse the segment: {0}, invalid integer"
 msgstr "Kunne ikke behandle segmentet: {0}, ugyldigt heltal"
 
-#: Library/Utility/Strings.cs:44
+#: Library/Utility/Strings.cs:61
 #, csharp-format
 msgid "Invalid specifier: {0}"
 msgstr "Ugyldig specifikation: {0}"
 
-#: Library/Utility/Strings.cs:45
+#: Library/Utility/Strings.cs:62
 #, csharp-format
 msgid "Unparsed data: {0}"
 msgstr "Ubehandlet data: {0}"
 
-#: Library/Utility/Strings.cs:50
+#: Library/Utility/Strings.cs:67
 #, csharp-format
 msgid "The Uri is invalid: {0}"
 msgstr "Uri er ugyldig: {0}"
 
-#: Library/Utility/Strings.cs:51
+#: Library/Utility/Strings.cs:68
 #, csharp-format
 msgid "The Uri is missing a hostname: {0}"
 msgstr "Uri mangler et værtsnavn: {0}"
 
-#: Library/Utility/Strings.cs:55
+#: Library/Utility/Strings.cs:73
 #, csharp-format
 msgid "{0} bytes"
 msgstr "{0} bytes"
 
-#: Library/Utility/Strings.cs:60
+#: Library/Utility/Strings.cs:78
 #, csharp-format
 msgid "The string \"{0}\" could not be parsed into a date"
 msgstr "Strengen \"{0}\" kunne ikke oversættes til en dato"
 
-#: Library/Utility/Strings.cs:64
+#: Library/Utility/Strings.cs:82
 msgid "Cannot read and write on the same stream"
 msgstr "Kan ikke læse og skrive på den samme stream"
+
+#: Library/Utility/Strings.cs:135
+msgid "Alternate OAuth URL"
+msgstr "Alternativ OAuth-URL"
 
 #: CommandLine/CLI/Strings.cs:27
 #, csharp-format
@@ -1323,53 +1243,53 @@ msgstr ""
 msgid "Command not supported: {0}"
 msgstr "Kommando understøttes ikke: {0}"
 
-#: CommandLine/CLI/Strings.cs:32
+#: CommandLine/CLI/Strings.cs:33
 msgid "The following filesets would be deleted:"
 msgstr "De følgende fil lister vil blive slettet:"
 
-#: CommandLine/CLI/Strings.cs:33
+#: CommandLine/CLI/Strings.cs:34
 msgid "These filesets were deleted:"
 msgstr "Disse fil lister blev slettet:"
 
-#: CommandLine/CLI/Strings.cs:34
+#: CommandLine/CLI/Strings.cs:35
 msgid "Supported backends:"
 msgstr "Understøttede destinationer:"
 
-#: CommandLine/CLI/Strings.cs:35
+#: CommandLine/CLI/Strings.cs:36
 msgid "Supported compression modules:"
 msgstr "Understøttede komprimerings moduler:"
 
-#: CommandLine/CLI/Strings.cs:36
+#: CommandLine/CLI/Strings.cs:37
 msgid "Supported encryption modules:"
 msgstr "Understøttede krypterings moduler:"
 
-#: CommandLine/CLI/Strings.cs:37
+#: CommandLine/CLI/Strings.cs:39
 msgid "Supported options:"
 msgstr "Understøttede indstillinger:"
 
-#: CommandLine/CLI/Strings.cs:40
+#: CommandLine/CLI/Strings.cs:42
 msgid "Supported generic modules:"
 msgstr "Understøttede generiske moduler:"
 
-#: CommandLine/CLI/Strings.cs:46
+#: CommandLine/CLI/Strings.cs:48
 #, csharp-format
 msgid "An error occured: {0}"
 msgstr "En fejl opstod: {0}"
 
-#: CommandLine/CLI/Strings.cs:47
+#: CommandLine/CLI/Strings.cs:49
 #, csharp-format
 msgid "The inner error message is: {0}"
 msgstr "Den indre fejlbesked er: {0}"
 
-#: CommandLine/CLI/Strings.cs:49
+#: CommandLine/CLI/Strings.cs:51
 msgid "Include files"
 msgstr "Inkludér filer"
 
-#: CommandLine/CLI/Strings.cs:51
+#: CommandLine/CLI/Strings.cs:53
 msgid "Exclude files"
 msgstr "Ekskludér filer"
 
-#: CommandLine/CLI/Strings.cs:52
+#: CommandLine/CLI/Strings.cs:54
 msgid ""
 "If this option is used with a backup operation, it is interpreted as a list "
 "of files to add to the filesets. When used with list or restore, it will "
@@ -1380,11 +1300,11 @@ msgstr ""
 "med list eller gendan vil den liste eller gendanne kontrol filer i stedet "
 "for de normale filer."
 
-#: CommandLine/CLI/Strings.cs:53
+#: CommandLine/CLI/Strings.cs:55
 msgid "Use control files"
 msgstr "Brug kontrol filer"
 
-#: CommandLine/CLI/Strings.cs:54
+#: CommandLine/CLI/Strings.cs:56
 msgid ""
 "If this option is set, progress reports and other messages that would "
 "normally go to the console will be redirected to the log."
@@ -1392,15 +1312,15 @@ msgstr ""
 "Hvis denne indstilling er sat, vil status og andre beskeder der normalt "
 "vises i konsollen blive skrevet til loggen istedet."
 
-#: CommandLine/CLI/Strings.cs:55
+#: CommandLine/CLI/Strings.cs:57
 msgid "Disable console output"
 msgstr "Deaktiver konsol udskrift"
 
-#: CommandLine/CLI/Strings.cs:57
+#: CommandLine/CLI/Strings.cs:60
 msgid "Toggle automatic updates"
 msgstr "Skift indstillinger for automatiske opdateringer"
 
-#: CommandLine/CLI/Strings.cs:58
+#: CommandLine/CLI/Strings.cs:61
 msgid ""
 "Set this option if you prefer to have the commandline version automatically "
 "update"
@@ -1408,7 +1328,7 @@ msgstr ""
 "vælg denne indstilling, hvis du foretrækker at kommandolinie programmet "
 "opdateres automatisk"
 
-#: CommandLine/CLI/Strings.cs:69
+#: CommandLine/CLI/Strings.cs:97
 #, csharp-format
 msgid "This link may provide additional information: {0}"
 msgstr "Det her link kan give nyttige oplysninger: {0}"

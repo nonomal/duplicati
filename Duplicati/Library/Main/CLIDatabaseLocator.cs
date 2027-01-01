@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -24,8 +24,6 @@ using System.Linq;
 using System.Collections.Generic;
 using Duplicati.Library.Common.IO;
 using System.Text.RegularExpressions;
-
-#nullable enable
 
 namespace Duplicati.Library.Main
 {
@@ -73,6 +71,10 @@ namespace Duplicati.Library.Main
             /// The path to the parameter file
             /// </summary>
             public required string? ParameterFile;
+            /// <summary>
+            /// Flag to indicate if the database is for sync operations
+            /// </summary>
+            public bool IsSyncDb = false;
         }
 
         /// <summary>
@@ -105,10 +107,11 @@ namespace Duplicati.Library.Main
         /// <param name="options">The options to use</param>
         /// <param name="autoCreate">If <c>true</c>, a new database is created if none is found</param>
         /// <param name="anyUsername">If <c>true</c>, any username is accepted</param>
+        /// <param name="isSyncDb">If <c>true</c>, the database is for sync operations</param>
         /// <returns>The database path or null</returns>
-        public static string? GetDatabasePathForCLI(string backend, Options? options, bool autoCreate = true, bool anyUsername = false)
+        public static string? GetDatabasePathForCLI(string backend, Options? options, bool autoCreate, bool anyUsername, bool isSyncDb)
         {
-            options ??= new Options(new Dictionary<string, string>());
+            options ??= new Options(new Dictionary<string, string?>());
 
             if (!string.IsNullOrEmpty(options.Dbpath))
                 return options.Dbpath;
@@ -128,8 +131,8 @@ namespace Duplicati.Library.Main
                 configs = Newtonsoft.Json.JsonConvert.DeserializeObject<List<BackendEntry>>(System.IO.File.ReadAllText(file, System.Text.Encoding.UTF8))
                     ?? new List<BackendEntry>();
 
-            var uri = new Library.Utility.Uri(backend);
-            var server = uri.Host;
+            var uri = new Library.Utility.RelaxedUri(backend);
+            var server = uri.Host ?? "";
             var path = uri.Path;
             var type = uri.Scheme;
             var port = uri.Port;
@@ -168,7 +171,8 @@ namespace Duplicati.Library.Main
                                n.Port == port &&
                                n.Server == server &&
                                n.Path == path &&
-                               n.Prefix == prefix
+                               n.Prefix == prefix &&
+                               n.IsSyncDb == isSyncDb
                            select n).ToList();
 
             if (matches.Count > 1)
@@ -223,7 +227,8 @@ namespace Duplicati.Library.Main
                     //Passwordhash = password,
                     Port = port,
                     Databasepath = newpath,
-                    ParameterFile = null
+                    ParameterFile = null,
+                    IsSyncDb = isSyncDb
                 });
 
                 var settings = new Newtonsoft.Json.JsonSerializerSettings();

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -31,6 +31,38 @@ namespace Duplicati.UnitTest
     [Category("Compression")]
     public class CompressionTests : BasicSetupHelper
     {
+        /// <summary>
+        /// Some of the methods that could be chosen cannot be written to a zip archive, and the backup failed
+        /// </summary>
+        [Test]
+        public void EveryZipCompressionMethodCanBeWrittenAndRead()
+        {
+            var data = new byte[200_000];
+            new Random(1).NextBytes(data.AsSpan(0, 100_000));
+
+            var methods = Library.DynamicLoader.CompressionLoader.GetSupportedCommands("zip").Single(x => x.Name == "zip-compression-method").ValidValues;
+            Assert.That(methods, Does.Contain("Deflate"));
+            Assert.Multiple(() =>
+            {
+                foreach (var method in methods)
+                    Assert.That(() =>
+                    {
+                        var opts = new Dictionary<string, string> { ["zip-compression-method"] = method };
+                        using var stream = new MemoryStream();
+                        using (var zip = Library.DynamicLoader.CompressionLoader.GetModule("zip", stream, Library.Interface.ArchiveMode.Write, opts))
+                        using (var entry = zip.CreateFile("sample", Library.Interface.CompressionHint.Compressible, DateTime.Now))
+                            entry.Write(data, 0, data.Length);
+
+                        using var written = new MemoryStream(stream.ToArray());
+                        using var reader = Library.DynamicLoader.CompressionLoader.GetModule("zip", written, Library.Interface.ArchiveMode.Read, []);
+                        using var contents = new MemoryStream();
+                        using (var entry = reader.OpenRead("sample"))
+                            entry.CopyTo(contents);
+                        return contents.ToArray();
+                    }, Is.EqualTo(data), method);
+            });
+        }
+
         [TestCase("zip-io")]
         [TestCase("zip-sc")]
         public void TestCompressionHints(string module)
@@ -117,10 +149,11 @@ namespace Duplicati.UnitTest
                     // Get files list
                     var files = z0.ListFiles(null);
 
+
                     // Read second file
                     using (var fd = z0.OpenRead(files[1]))
                     {
-                        bool match = testset2.All(b => b == fd.ReadByte()) && fd.ReadByte() == -1;
+                        var match = CompareStreamToContent(fd, testset2);
                         if (!match)
                             throw new Exception("Decompressed file sample2 contents do not match the source file.");
                     }
@@ -128,12 +161,86 @@ namespace Duplicati.UnitTest
                     // Read first file
                     using (var fd = z0.OpenRead(files[0]))
                     {
-                        bool match = testset1.All(b => b == fd.ReadByte()) && fd.ReadByte() == -1;
+                        var match = CompareStreamToContent(fd, testset1);
                         if (!match)
                             throw new Exception("Decompressed file sample1 contents do not match the source file.");
                     }
                 }
             }
+        }
+
+        private static bool CompareStreamToContent(Stream stream, IEnumerable<byte> content)
+        {
+            // Previous slower version relies on ReadByte() which is not representative of common use
+            //return content.All(b => b == stream.ReadByte()) && stream.ReadByte() == -1;
+
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            var result = ms.ToArray();
+            var expected = content.ToArray();
+
+            return result.SequenceEqual(expected);
+
+        }
+
+        /// <summary>
+        /// An archive written with '\' as the separator, as some older tools did on Windows, is read with '/'.
+        /// A file that is reported as present must also be readable by the same name.
+        /// </summary>
+        /// <param name="module">The compression module</param>
+        [TestCase("zip-sc")]
+        [TestCase("zip-io")]
+        public void AFileWrittenWithABackslashIsReadByItsForwardSlashName(string module)
+        {
+            var content = new byte[] { 1, 2, 3, 4, 5 };
+            using var stream = new MemoryStream();
+            using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            using (var entry = archive.CreateEntry("vol\\block").Open())
+                entry.Write(content);
+
+            var opts = new Dictionary<string, string>
+            {
+                ["zip-compression-library"] = module == "zip-sc" ? "SharpCompress" : "BuiltIn"
+            };
+
+            stream.Position = 0;
+            using var zip = Library.DynamicLoader.CompressionLoader.GetModule("zip", stream, Library.Interface.ArchiveMode.Read, opts);
+            Assert.That(zip.FileExists("vol/block"), Is.True, "The file should be found by its forward slash name");
+
+            using var read = zip.OpenRead("vol/block");
+            Assert.That(read, Is.Not.Null, "A file that is found should also be readable by the same name");
+            using var copy = new MemoryStream();
+            read!.CopyTo(copy);
+            Assert.That(copy.ToArray(), Is.EqualTo(content));
+        }
+
+        /// <summary>
+        /// When a name is in an archive twice, the file that is read is the one the listing and
+        /// the time stamp come from: the last one, for both libraries.
+        /// </summary>
+        /// <param name="module">The compression module</param>
+        [TestCase("zip-sc")]
+        [TestCase("zip-io")]
+        public void ADuplicateNameReadsTheLastEntry(string module)
+        {
+            using var stream = new MemoryStream();
+            using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            {
+                using (var entry = archive.CreateEntry("sample").Open())
+                    entry.WriteByte(1);
+                using (var entry = archive.CreateEntry("sample").Open())
+                    entry.WriteByte(2);
+            }
+
+            var opts = new Dictionary<string, string>
+            {
+                ["zip-compression-library"] = module == "zip-sc" ? "SharpCompress" : "BuiltIn"
+            };
+
+            stream.Position = 0;
+            using var zip = Library.DynamicLoader.CompressionLoader.GetModule("zip", stream, Library.Interface.ArchiveMode.Read, opts);
+            using var read = zip.OpenRead("sample");
+            Assert.That(read!.ReadByte(), Is.EqualTo(2), "The last entry for the name should be read");
         }
 
         /// <summary>
@@ -144,6 +251,12 @@ namespace Duplicati.UnitTest
         [TestCase("zip-io")]
         public void TestMaskingDuplicates(string module)
         {
+#if !DEBUG
+            // The duplicate-entry warning is only emitted in unittest mode,
+            // and the "unittest-mode" option only exists in DEBUG builds,
+            // so a release build logs it as verbose instead
+            Assert.Ignore("The duplicate archive entry warning requires a DEBUG build");
+#else
             using (var stream = new MemoryStream())
             {
                 var opts = new Dictionary<string, string>();
@@ -187,10 +300,11 @@ namespace Duplicati.UnitTest
                 {
                     // Get files list
                     var files = z0.ListFiles(null);
-                    Assert.AreEqual(1, files.Length);
+                    Assert.That(1, Is.EqualTo(files.Length), "Expected only one file in the archive, but found multiple.");
                     Assert.That(logMessages.Any(x => x.Level == LogMessageType.Warning && x.Message.Contains("duplicate", StringComparison.OrdinalIgnoreCase)));
                 }
             }
+#endif
         }
 
     }

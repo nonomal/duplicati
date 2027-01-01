@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,7 +20,6 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System.Diagnostics.CodeAnalysis;
-using System.IO.Pipelines;
 using System.Runtime.CompilerServices;
 using Duplicati.Library.Common.IO;
 using Duplicati.Library.Interface;
@@ -41,11 +40,6 @@ namespace Duplicati.Library.SourceProvider;
 public class BackendSourceFileEntry(BackendSourceProvider parent, string path, bool isFolder, bool isRootEntry, DateTime createdUtc, DateTime lastModificationUtc, long size)
     : ISourceProviderEntry
 {
-    /// <summary>
-    /// The log tag for this instance
-    /// </summary>
-    private static string LOGTAG = Logging.Log.LogTagFromType<BackendSourceFileEntry>();
-
     /// <inheritdoc/>
     public bool IsFolder => isFolder;
 
@@ -56,13 +50,22 @@ public class BackendSourceFileEntry(BackendSourceProvider parent, string path, b
     public bool IsRootEntry => isRootEntry;
 
     /// <inheritdoc/>
-    public DateTime CreatedUtc => createdUtc;
+    public DateTime CreatedUtc => ToUtc(createdUtc);
 
     /// <inheritdoc/>
-    public DateTime LastModificationUtc => lastModificationUtc;
+    public DateTime LastModificationUtc => ToUtc(lastModificationUtc);
+
+    /// <summary>
+    /// Converts a time that a backend reports in local time (e.g. the file backend) to UTC,
+    /// so it compares with the UTC times of the other entries. Other times are kept as they are.
+    /// </summary>
+    /// <param name="time">The time from the backend</param>
+    /// <returns>The time in UTC</returns>
+    private static DateTime ToUtc(DateTime time)
+        => time.Kind == DateTimeKind.Local ? time.ToUniversalTime() : time;
 
     /// <inheritdoc/>
-    public string Path => SystemIO.IO_OS.PathCombine(parent?.MountedPath, NormalizePathToLocalSystem(path));
+    public string Path => SystemIO.IO_OS.PathCombine(parent.MountedPath, NormalizePathToLocalSystem(path));
 
     /// <inheritdoc/>
     public long Size => size;
@@ -78,10 +81,7 @@ public class BackendSourceFileEntry(BackendSourceProvider parent, string path, b
         : FileAttributes.Normal;
 
     /// <inheritdoc/>
-    public Dictionary<string, string> MinorMetadata => new Dictionary<string, string>();
-
-    /// <inheritdoc/>
-    public bool IsBlockDevice => false;
+    public bool IsSpecialFile => false;
 
     /// <inheritdoc/>
     public bool IsCharacterDevice => false;
@@ -180,14 +180,14 @@ public class BackendSourceFileEntry(BackendSourceProvider parent, string path, b
         });
 
     /// <inheritdoc/>
-    public async Task<bool> FileExists(string path, CancellationToken cancellationToken)
+    public async Task<bool> FileExists(string filename, CancellationToken cancellationToken)
     {
         if (!isFolder)
             throw new InvalidOperationException("FileExists cannot be called on folders");
 
         try
         {
-            var entry = await parent.WrappedBackend.GetEntryAsync(NormalizePathTo(path, '/'), cancellationToken);
+            var entry = await parent.WrappedBackend.GetEntryAsync(NormalizePathTo(SystemIO.IO_OS.PathCombine(path, filename), '/'), cancellationToken);
             return entry != null && !entry.IsFolder;
         }
         catch (FileNotFoundException)
@@ -197,96 +197,17 @@ public class BackendSourceFileEntry(BackendSourceProvider parent, string path, b
     }
 
     /// <inheritdoc/>
-    public Task<Stream?> OpenMetadataRead(CancellationToken cancellationToken)
-        => Task.FromResult<Stream?>(null);
-
-    /// <summary>
-    /// Helper class for reporting th length of a stream
-    /// </summary>
-    /// <param name="stream">The stream to wrap</param>
-    /// <param name="reportedLength">The length to report</param>
-    private class LengthReportingStream(Stream stream, long reportedLength) : OverrideableStream(stream)
-    {
-        /// <summary>
-        /// Track the position
-        /// </summary>
-        private long position = 0;
-
-        /// <inheritdoc/>
-        public override long Length => reportedLength;
-
-        /// <inheritdoc/>
-        public override long Position
-        {
-            get => position;
-            set => position = base.Position = value;
-        }
-
-        /// <inheritdoc/>
-        public override void Write(byte[] buffer, int offset, int count)
-        {
-            base.Write(buffer, offset, count);
-            position += count;
-        }
-
-        /// <inheritdoc/>
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            var read = base.Read(buffer, offset, count);
-            position += read;
-            return read;
-        }
-
-        /// <inheritdoc/>
-        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        {
-            var read = await base.ReadAsync(buffer, offset, count, cancellationToken);
-            position += read;
-            return read;
-        }
-
-        /// <inheritdoc/>
-        public override async Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        {
-            await base.WriteAsync(buffer, offset, count, cancellationToken);
-            position += count;
-        }
-    }
-
-    /// <inheritdoc/>
     public async Task<Stream> OpenRead(CancellationToken cancellationToken)
     {
         if (isFolder)
             throw new InvalidOperationException("OpenRead can only be called on files");
 
-        if (parent.WrappedBackend is IStreamingBackend streamingBackend)
+        if (await parent.WrappedBackend.GetCapabilityAsync<IStreamingBackend>(cancellationToken).ConfigureAwait(false) is { } streamingBackend && streamingBackend.SupportsStreaming)
         {
-            var pipe = new Pipe();
-
-            // Start writing data to the pipe asynchronously
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await streamingBackend.GetAsync(NormalizePathTo(path, '/'), pipe.Writer.AsStream(), cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    await pipe.Writer.CompleteAsync(ex).ConfigureAwait(false);
-                }
-                finally
-                {
-                    await pipe.Writer.CompleteAsync().ConfigureAwait(false);
-                }
-            })
-            .ContinueWith(t =>
-            {
-                if (t.IsFaulted)
-                    Logging.Log.WriteWarningMessage(LOGTAG, "ErrorPipingStream", t.Exception, "Error piping stream for {0}", this.Path);
-            });
-
-            // Return the readable stream so the caller can read data as it's produced
-            return new LengthReportingStream(pipe.Reader.AsStream(), size);
+            // The download starts on the first read, and is started again from the current
+            // position if the connection is lost while the caller is busy elsewhere
+            var resumeEnabledBackend = await parent.WrappedBackend.GetCapabilityAsync<IResumeEnabledBackend>(cancellationToken).ConfigureAwait(false);
+            return new ResumingBackendReadStream(streamingBackend, resumeEnabledBackend, NormalizePathTo(path, '/'), this.Path, size, parent.ResumeAttempts, parent.ResumeDelay, cancellationToken);
         }
         else
         {
@@ -297,6 +218,8 @@ public class BackendSourceFileEntry(BackendSourceProvider parent, string path, b
                 tempFile = new TempFile();
                 await parent.WrappedBackend.GetAsync(path, tempFile, cancellationToken);
                 file = TempFileStream.Create(tempFile);
+                if (file.Length < size)
+                    throw new IOException($"The downloaded file for {this.Path} is {file.Length} bytes, but the reported size is {size} bytes");
                 return file;
             }
             catch
@@ -307,6 +230,12 @@ public class BackendSourceFileEntry(BackendSourceProvider parent, string path, b
             }
         }
     }
+
+    /// <inheritdoc/>
+    public Task<Dictionary<string, string?>> GetMinorMetadata(CancellationToken cancellationToken)
+        => Task.FromResult(isRootEntry
+            ? parent.GetRootMetadata()
+            : new Dictionary<string, string?>());
 
     /// <summary>
     /// Normalizes the path, turning backslashes into forward slashes,
@@ -333,15 +262,5 @@ public class BackendSourceFileEntry(BackendSourceProvider parent, string path, b
             .Replace('/', separator)
             .Replace('\\', separator);
     }
-
-    /// <summary>
-    /// Creates a new backend source entry from a file entry
-    /// </summary>
-    /// <param name="parent">The parent backend</param>
-    /// <param name="entry">The file entry</param>
-    /// <param name="prefix">The prefix to add to the path</param>
-    /// <returns>The new backend source entry</returns>
-    public static BackendSourceFileEntry FromFileEntry(BackendSourceProvider parent, string prefix, IFileEntry entry)
-        => new BackendSourceFileEntry(parent, SystemIO.IO_OS.PathCombine(prefix, entry.Name), entry.IsFolder, false, entry.Created, entry.LastModification, entry.Size);
 }
 

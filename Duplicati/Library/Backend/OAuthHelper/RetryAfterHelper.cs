@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -90,7 +90,7 @@ namespace Duplicati.Library
         /// Sets the Retry-After header value for the next request.
         /// </summary>
         /// <param name="retryAfter">The Retry-After header value to set.</param>
-        public void SetRetryAfter(RetryConditionHeaderValue retryAfter)
+        public void SetRetryAfter(RetryConditionHeaderValue? retryAfter)
         {
             if (retryAfter != null)
             {
@@ -149,16 +149,26 @@ namespace Duplicati.Library
             TimeSpan delay = this.GetDelayTime();
 
             if (delay > TimeSpan.Zero)
-            {
                 Log.WriteInformationMessage(
                     LOGTAG,
                     "RetryAfterWait",
                     "Waiting for {0} to respect Retry-After header",
                     delay);
 
-                await Task.Delay(delay, cancelToken).ConfigureAwait(false);
+            // The delay counts whole milliseconds on a clock of its own, so it can end a little
+            // before the time it waited for. Wait again until that time has passed, so that
+            // IsHoldingBack is false once the wait is over.
+            while (delay > TimeSpan.Zero)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(delay.TotalMilliseconds)), cancelToken).ConfigureAwait(false);
+                delay = this.GetDelayTime();
             }
         }
+
+        /// <summary>
+        /// Gets a value indicating whether requests are held back by a Retry-After that has not passed yet
+        /// </summary>
+        public bool IsHoldingBack => GetDelayTime() > TimeSpan.Zero;
 
         /// <summary>
         /// Gets the delay time until the next request can be made.

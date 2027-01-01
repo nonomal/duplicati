@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -30,15 +30,15 @@ namespace Duplicati.Library.Main.Volumes
         FilelistEntryType Type { get; }
         string TypeString { get; }
         string Path { get; }
-        string Hash { get; }
+        string? Hash { get; }
         long Size { get; }
         DateTime Time { get; }
-        string Metahash { get; }
-        string Metablockhash { get; }
+        string? Metahash { get; }
+        string? Metablockhash { get; }
         long Metasize { get; }
-        string Blockhash { get; }
+        string? Blockhash { get; }
         long Blocksize { get; }
-        IEnumerable<string> BlocklistHashes { get; }
-        IEnumerable<string> MetaBlocklistHashes { get; }
+        IEnumerable<string>? BlocklistHashes { get; }
+        IEnumerable<string>? MetaBlocklistHashes { get; }
     }
 }

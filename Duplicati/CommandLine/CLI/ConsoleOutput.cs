@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -35,17 +35,18 @@ namespace Duplicati.CommandLine
         public TextWriter Output { get; private set; }
         public bool FullResults { get; private set; }
         
-        public ConsoleOutput(TextWriter output, Dictionary<string, string> options)
+        public ConsoleOutput(TextWriter output, Dictionary<string, string?> options)
         {
             this.Output = output;
             this.QuietConsole = Library.Utility.Utility.ParseBoolOption(options, "quiet-console");
             this.VerboseErrors = Library.Utility.Utility.ParseBoolOption(options, "debug-output");
-            this.FullResults = Library.Utility.Utility.ParseBoolOption(options, "full-results");
+            this.FullResults = Library.Utility.Utility.ParseBoolOption(options, "full-result")
+                || Library.Utility.Utility.ParseBoolOption(options, "full-results");
         }
 
         #region IMessageSink implementation
 
-        public IOperationProgress OperationProgress { get; private set; }
+        public IOperationProgress? OperationProgress { get; private set; }
 
         private void InvokePhaseChanged(OperationPhase p1, OperationPhase p2)
         {
@@ -53,9 +54,9 @@ namespace Duplicati.CommandLine
                 PhaseChanged(p1, p2);
         }
         
-        public event PhaseChangedDelegate PhaseChanged;
+        public event PhaseChangedDelegate? PhaseChanged;
         
-        public void BackendEvent(BackendActionType action, BackendEventType type, string path, long size)
+        public void BackendEvent(BackendActionType action, BackendEventType type, string? path, long size)
         {
             lock(m_lock)
                 if (type == BackendEventType.Started)

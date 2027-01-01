@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,6 +20,7 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Duplicati.Library.Encryption;
@@ -38,6 +39,7 @@ namespace Duplicati.Agent;
 /// <param name="SettingsEncryptionKey">The encryption key for the local settings</param>
 /// <param name="ServerCertificates">The server certificates</param>
 /// <param name="Key">The encryption key to use for agent settings</param>
+/// <param name="PendingSettings">Serialized registration settings awaiting application</param>
 public sealed record Settings(
     string Filename,
     string JWT,
@@ -45,7 +47,8 @@ public sealed record Settings(
     string CertificateUrl,
     string? SettingsEncryptionKey,
     IEnumerable<MiniServerCertificate> ServerCertificates,
-    EncryptedFieldHelper.KeyInstance? Key
+    EncryptedFieldHelper.KeyInstance? Key,
+    string? PendingSettings
 )
 {
     /// <summary>
@@ -86,7 +89,7 @@ public sealed record Settings(
             : EncryptedFieldHelper.KeyInstance.CreateKey(key);
 
         var tmp = (File.Exists(path) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), JsonOptions) : null)
-            ?? new Settings(path, string.Empty, string.Empty, string.Empty, string.Empty, Array.Empty<MiniServerCertificate>(), null);
+            ?? new Settings(path, string.Empty, string.Empty, string.Empty, string.Empty, Array.Empty<MiniServerCertificate>(), null, null);
 
         try
         {
@@ -95,6 +98,7 @@ public sealed record Settings(
                 Filename = path,
                 JWT = EncryptedFieldHelper.Decrypt(tmp.JWT, keyInstance),
                 SettingsEncryptionKey = EncryptedFieldHelper.Decrypt(tmp.SettingsEncryptionKey, keyInstance),
+                PendingSettings = EncryptedFieldHelper.Decrypt(tmp.PendingSettings, keyInstance),
                 Key = keyInstance
             };
         }
@@ -109,6 +113,68 @@ public sealed record Settings(
     }
 
     /// <summary>
+    /// The name of the secret that holds the key for the settings file, when no passphrase is given
+    /// </summary>
+    public const string DefaultKeySecretName = "duplicati-agent-settings-key";
+
+    /// <summary>
+    /// Checks if the settings file has encrypted fields
+    /// </summary>
+    /// <param name="path">The path to the file</param>
+    /// <returns><c>true</c> if the file exists and has encrypted fields</returns>
+    public static bool IsEncrypted(string path)
+    {
+        if (!File.Exists(path))
+            return false;
+
+        var tmp = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), JsonOptions);
+        return tmp != null && (EncryptedFieldHelper.IsEncryptedString(tmp.JWT) || EncryptedFieldHelper.IsEncryptedString(tmp.SettingsEncryptionKey) || EncryptedFieldHelper.IsEncryptedString(tmp.PendingSettings));
+    }
+
+    /// <summary>
+    /// Gets the key for the settings file from the secret provider, to use when no passphrase is given.
+    /// The key is created and stored in the provider if there is none, unless the file is already encrypted,
+    /// as a new key cannot read it.
+    /// </summary>
+    /// <param name="provider">The default secret provider, if any</param>
+    /// <param name="path">The path to the settings file</param>
+    /// <param name="cancellationToken">The cancellation token</param>
+    /// <returns>The key, or <c>null</c> if the provider has no key and none could be stored</returns>
+    public static async Task<string?> GetOrCreateDefaultKeyAsync(ISecretProvider? provider, string path, CancellationToken cancellationToken)
+    {
+        if (provider == null)
+            return null;
+
+        try
+        {
+            var existing = await provider.ResolveSecretAsync(DefaultKeySecretName, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(existing))
+                return existing;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A provider reports a secret it does not have as an error
+        }
+
+        if (!provider.IsSetSupported || IsEncrypted(path))
+            return null;
+
+        var created = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        try
+        {
+            await provider.SetSecretAsync(DefaultKeySecretName, created, false, cancellationToken).ConfigureAwait(false);
+
+            // The file is only encrypted with a key that can be read back
+            var stored = await provider.ResolveSecretAsync(DefaultKeySecretName, cancellationToken).ConfigureAwait(false);
+            return stored == created ? created : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Saves the settings 
     /// </summary>
     public void Save()
@@ -119,11 +185,42 @@ public sealed record Settings(
             : tmp with
             {
                 JWT = EncryptFieldIfPossible(JWT, Key),
-                SettingsEncryptionKey = EncryptFieldIfPossible(SettingsEncryptionKey, Key)
+                SettingsEncryptionKey = EncryptFieldIfPossible(SettingsEncryptionKey, Key),
+                PendingSettings = EncryptFieldIfPossible(PendingSettings, Key)
             };
 
         File.WriteAllText(Filename, JsonSerializer.Serialize(tmp, JsonOptions));
     }
+
+    /// <summary>
+    /// Deserializes any pending registration settings that have not yet been applied to the local server.
+    /// </summary>
+    internal Dictionary<string, string?>? GetPendingSettings()
+    {
+        if (string.IsNullOrWhiteSpace(PendingSettings))
+            return null;
+
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, string?>>(PendingSettings, JsonOptions);
+            return parsed != null && parsed.Count > 0 ? parsed : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Returns a copy of these settings with serialized pending registration settings (or null to clear them).
+    /// </summary>
+    internal Settings WithPendingSettings(Dictionary<string, string?>? pendingSettings)
+        => this with
+        {
+            PendingSettings = pendingSettings != null && pendingSettings.Count > 0
+                ? JsonSerializer.Serialize(pendingSettings, JsonOptions)
+                : null
+        };
 
     /// <summary>
     /// Encrypts a field if possible

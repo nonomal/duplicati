@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,26 +20,30 @@
 // DEALINGS IN THE SOFTWARE.
 
 using Duplicati.Library.Interface;
+using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Duplicati.Library.Backend.pCloud;
 using Duplicati.Library.Utility;
-using Uri = System.Uri;
 using System.Runtime.CompilerServices;
 using Duplicati.Library.Utility.Options;
+using Duplicati.StreamUtil;
+
+[assembly: InternalsVisibleTo("Duplicati.UnitTest")]
 
 namespace Duplicati.Library.Backend;
 
 /// <summary>
 /// Native pCloud Backend API implementation
 /// </summary>
-public class pCloudBackend : IStreamingBackend
+public class pCloudBackend : IStreamingBackend, IRenameEnabledBackend
 {
     /// <summary>
     /// The URL used to get a new token
     /// </summary>
-    private static readonly string TOKEN_URL = OAuthHelper.OAUTH_LOGIN_URL_NEW("pcloud");
+    private static readonly string TOKEN_URL = AuthIdOptionsHelper.GetOAuthLoginUrlNew("pcloud", null);
     /// <summary>
     /// Implementation of interface property for the backend key
     /// </summary>
@@ -54,6 +58,9 @@ public class pCloudBackend : IStreamingBackend
     /// Implementation of interface property for the backend description
     /// </summary>
     public string Description => Strings.pCloudBackend.Description;
+
+    /// <inheritdoc/>
+    public bool SupportsStreaming => true;
 
     /// <summary>
     /// The server URL to be used (pcloud uses 2 different endpoints depending if its an european or non european hosting)
@@ -83,7 +90,7 @@ public class pCloudBackend : IStreamingBackend
     /// <summary>
     /// HttpClient to be used for requests
     /// </summary>
-    private readonly HttpClient _HttpClient;
+    private HttpClient _HttpClient;
 
     /// <summary>
     /// Variable being used to cache the folder ID, as it is required to upload files
@@ -91,6 +98,13 @@ public class pCloudBackend : IStreamingBackend
     /// requests
     /// </summary>
     private ulong? _CachedFolderID;
+
+    /// <summary>
+    /// The file IDs that uploads returned, by file name. A folder listing right after
+    /// an upload does not always show the new file yet, so a file uploaded through this
+    /// instance is found by the ID the upload returned instead of by a listing.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, ulong> _UploadedFileIds = new();
 
     /// <summary>
     /// Path separators (both Windows \ and unix /) to be used in path manipulation
@@ -124,26 +138,49 @@ public class pCloudBackend : IStreamingBackend
     /// </summary>
     /// <param name="url">URL in Duplicati Uri format</param>
     /// <param name="options">options to be used in the backend</param>
+    /// <summary>
+    /// The parts of a pcloud url that the backend configures itself from.
+    /// </summary>
+    /// <param name="Host">The pCloud api endpoint to talk to.</param>
+    /// <param name="Path">The remote folder, decoded, without leading or trailing separators or whitespace.</param>
+    internal readonly record struct PCloudUrl(string Host, string Path);
+
+    /// <summary>
+    /// Splits a pcloud url into the parts the backend needs.
+    /// </summary>
+    /// <param name="url">The url to split.</param>
+    /// <returns>The parts the backend needs.</returns>
+    internal static PCloudUrl ParsePCloudUrl(string url)
+    {
+        var uri = new Uri(url);
+        uri.RequireHost(url);
+        uri.RequireNoFragment(url);
+
+        // The path arrives escaped, where the previous parser handed it over decoded.
+        var path = Uri.UnescapeDataString(uri.AbsolutePath);
+
+        // Ensure that the path is in the correct format, without starting or tailing slashes
+        return new PCloudUrl(uri.Host, path.TrimStart(PATH_SEPARATORS).TrimEnd(PATH_SEPARATORS).Trim());
+    }
+
     public pCloudBackend(string url, Dictionary<string, string?> options)
     {
-        var uri = new Utility.Uri(url);
-        uri.RequireHost();
+        var uri = ParsePCloudUrl(url);
         _DnsName = uri.Host;
 
         _Token = AuthIdOptionsHelper.Parse(options)
             .RequireCredentials(TOKEN_URL)
             .AuthId!;
 
-        if (!PCLOUD_SERVERS.ContainsValue(uri.Host))
+        if (!PCLOUD_SERVERS.ContainsValue(_DnsName))
             throw new UserInformationException(Strings.pCloudBackend.InvalidServerSpecified,
                 "InvalidpCloudServerSpecified");
 
-        if (string.IsNullOrWhiteSpace(uri.Host))
+        if (string.IsNullOrWhiteSpace(_DnsName))
             throw new UserInformationException(Strings.pCloudBackend.NoServerSpecified, "NopCloudServerSpecified");
 
-        // Ensure that the path is in the correct format, without starting or tailing slashes
-        _Path = uri.Path.TrimStart(PATH_SEPARATORS).TrimEnd(PATH_SEPARATORS).Trim();
-        _ServerUrl = uri.Host;
+        _Path = uri.Path;
+        _ServerUrl = _DnsName;
         _Timeouts = TimeoutOptionsHelper.Parse(options);
 
         var httpHandler = new HttpClientHandler();
@@ -159,6 +196,21 @@ public class pCloudBackend : IStreamingBackend
     }
 
     /// <summary>
+    /// Builds the backend on a caller supplied handler, so the request handling
+    /// can be exercised without a pCloud account
+    /// </summary>
+    /// <param name="url">URL in Duplicati Uri format</param>
+    /// <param name="options">options to be used in the backend</param>
+    /// <param name="handler">The message handler to send requests through</param>
+    internal pCloudBackend(string url, Dictionary<string, string?> options, HttpMessageHandler handler)
+        : this(url, options)
+    {
+        _HttpClient.Dispose();
+        _HttpClient = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        _HttpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _Token);
+    }
+
+    /// <summary>
     /// Implementation of interface property to return supported command parameters
     /// </summary>
     public IList<ICommandLineArgument> SupportedCommands => [
@@ -166,6 +218,7 @@ public class pCloudBackend : IStreamingBackend
             CommandLineArgument.ArgumentType.Password,
             Strings.pCloudBackend.AuthPasswordDescriptionShort,
             Strings.pCloudBackend.AuthPasswordDescriptionLong(TOKEN_URL)),
+        .. TimeoutOptionsHelper.GetOptions()
     ];
 
     /// <summary>
@@ -185,11 +238,20 @@ public class pCloudBackend : IStreamingBackend
             IsFolder = item.isfolder,
             Name = item.name,
             Size = item.size ?? 0,
-            LastAccess = DateTime.Parse(item.created),
-            LastModification = DateTime.Parse(item.modified)
+            LastAccess = ParseTimestamp(item.created),
+            LastModification = ParseTimestamp(item.modified)
         })
             .ToList();
     }
+
+    /// <summary>
+    /// Parses a pCloud timestamp, an RFC 2822 value such as "Thu, 05 Jan 2023 10:34:13 +0000".
+    /// The result is in UTC, so it compares correctly against the timestamps of other backends.
+    /// </summary>
+    /// <param name="timestamp">The timestamp value.</param>
+    /// <returns>The timestamp in UTC.</returns>
+    internal static DateTime ParseTimestamp(string timestamp)
+        => DateTime.Parse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
 
     /// <summary>
     /// Lists folders with pCloud metadata, necessary to obtain the folder IDs
@@ -264,18 +326,23 @@ public class pCloudBackend : IStreamingBackend
 
         var encodedPath = Uri.EscapeDataString(remotename);
 
-        using var request =
-            CreateRequest($"/uploadfile?folderid={_CachedFolderID}&filename={encodedPath}&nopartial=1",
-                HttpMethod.Post);
-        using var timeoutStream = input.ObserveReadTimeout(_Timeouts.ReadWriteTimeout, false);
-        request.Content = new StreamContent(timeoutStream);
-        request.Content.Headers.ContentLength = timeoutStream.Length;
-        request.Content.Headers.ContentType =
-            new MediaTypeHeaderValue("application/octet-stream");
+        var content = string.Empty;
+        await Utility.Utility.WithUploadTimeout(input, _Timeouts.ReadWriteTimeout, _Timeouts.UploadCompletionTimeout, cancellationToken, async (timeoutStream, ct) =>
+        {
+            using var request =
+                CreateRequest($"/uploadfile?folderid={_CachedFolderID}&filename={encodedPath}&nopartial=1",
+                    HttpMethod.Post);
+            request.Content = new StreamContent(timeoutStream);
+            request.Content.Headers.ContentLength = input.Length;
+            request.Content.Headers.ContentType =
+                new MediaTypeHeaderValue("application/octet-stream");
 
-        using var response = await _HttpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+            using var response = await _HttpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
 
-        var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+
+            content = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }).ConfigureAwait(false);
         var uploadResponse = JsonSerializer.Deserialize<pCloudUploadResponse>(content)
             ?? throw new Exception("Failed to deserialize upload response");
 
@@ -284,13 +351,18 @@ public class pCloudBackend : IStreamingBackend
 
         if (uploadResponse.result != 0)
             throw new Exception(Strings.pCloudBackend.FailedWithUnexpectedErrorCode("upload", uploadResponse.result));
+
+        if (uploadResponse.fileids is [var fileId])
+            _UploadedFileIds[remotename] = fileId;
+        else
+            _UploadedFileIds.TryRemove(remotename, out _);
     }
 
     /// <summary>
     /// Download files from remote
     /// </summary>
     /// <param name="remotename">Filename at remote location</param>
-    /// <param name="output">Destination stream to write to</param>
+    /// <param name="localname">Destination file path to write to</param>
     /// <param name="cancellationToken">CancellationToken that is combined with internal timeout token</param>
     /// <exception cref="FileMissingException">FileMissingException when file is not found</exception>
     /// <exception cref="Exception">Exceptions arising from either code execution or FileMissingException</exception>
@@ -327,7 +399,9 @@ public class pCloudBackend : IStreamingBackend
             ?? throw new Exception("Failed to deserialize getfilelink response");
 
         if (pCloudErrorList.ErrorMessages.TryGetValue(getFileIdResponse.result, out var message))
-            throw new FileMissingException(message);
+            throw getFileIdResponse.result == 2009
+                ? new FileMissingException(message)
+                : new Exception(message);
 
         if (getFileIdResponse.result != 0)
             throw new Exception(
@@ -351,7 +425,7 @@ public class pCloudBackend : IStreamingBackend
             using var request = CreateRequest(string.Empty, HttpMethod.Get);
             request.RequestUri = new Uri(await GetFileLink(remotename, cancellationToken).ConfigureAwait(false));
 
-            using var timeoutStream = output.ObserveWriteTimeout(_Timeouts.ReadWriteTimeout, false);
+            using var timeoutStream = output.ObserveWriteTimeout(_Timeouts.ReadWriteTimeout, false, TimeoutMode.Gap);
             await _HttpClient.DownloadFile(request, timeoutStream, null,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -385,6 +459,26 @@ public class pCloudBackend : IStreamingBackend
     /// <exception cref="FileMissingException">FileMissingException when file is not found</exception>
     /// <exception cref="Exception">Exceptions arising from either code execution or business logic when return code from pcloud indicates an error.</exception>
     public async Task DeleteAsync(string remotename, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await DeleteFileAsync(remotename, cancellationToken).ConfigureAwait(false);
+            _UploadedFileIds.TryRemove(remotename, out _);
+        }
+        catch (FileMissingException)
+        {
+            _UploadedFileIds.TryRemove(remotename, out _);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Deletes a remote file by its file ID
+    /// </summary>
+    /// <param name="remotename">filename to be deleted on the remote</param>
+    /// <param name="cancellationToken">CancellationToken that is combined with internal timeout token</param>
+    /// <exception cref="FileMissingException">FileMissingException when file is not found</exception>
+    private async Task DeleteFileAsync(string remotename, CancellationToken cancellationToken)
     {
         using var request = CreateRequest($"/deletefile?fileid={await GetFileId(remotename, cancellationToken).ConfigureAwait(false)}", HttpMethod.Get);
 
@@ -422,16 +516,15 @@ public class pCloudBackend : IStreamingBackend
     /// <summary>
     /// Tests backend connectivity by verifying the configured path exists
     /// </summary>
+    /// <param name="alsoWrite">If true, also test write permissions</param>
     /// <param name="cancellationToken">The cancellation token (not used)</param>
     /// <exception cref="FolderMissingException">Thrown when configured path does not exist</exception>
-    public async Task TestAsync(CancellationToken cancellationToken)
+    public async Task TestAsync(bool alsoWrite, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(_Path) || _Path.Split(PATH_SEPARATORS, StringSplitOptions.RemoveEmptyEntries).Length == 0)
             return;
 
-        // This method will search for the folderId recursively and throw an exception if the folder is not found
-        await GetFolderId(cancellationToken).ConfigureAwait(false);
-
+        await this.TestBackendAsync(alsoWrite, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -464,7 +557,7 @@ public class pCloudBackend : IStreamingBackend
     /// <returns>The folderID of the newly created folder</returns>
     private async Task<ulong> CreateFolder(CancellationToken cancellationToken, ulong parentFolderId, string folderName)
     {
-        using var request = CreateRequest($"/createfolderifnotexists?folderid={parentFolderId}&name={folderName}", HttpMethod.Get);
+        using var request = CreateRequest($"/createfolderifnotexists?folderid={parentFolderId}&name={Uri.EscapeDataString(folderName)}", HttpMethod.Get);
 
         using var response = await Utility.Utility.WithTimeout(_Timeouts.ShortTimeout, cancellationToken,
             ct => _HttpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct)
@@ -497,6 +590,9 @@ public class pCloudBackend : IStreamingBackend
     /// <exception cref="FileMissingException"></exception>
     private async Task<ulong> GetFileId(string name, CancellationToken cancellationToken)
     {
+        if (_UploadedFileIds.TryGetValue(name, out var uploadedId))
+            return uploadedId;
+
         _CachedFolderID ??= await GetFolderId(cancellationToken).ConfigureAwait(false);
 
         var result = await ListWithMetadata((ulong)_CachedFolderID, cancellationToken).ConfigureAwait(false);
@@ -538,7 +634,7 @@ public class pCloudBackend : IStreamingBackend
     private HttpRequestMessage CreateRequest(string url, HttpMethod? method = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, $"https://{_ServerUrl}/{url}");
-        request.Headers.Add(HttpRequestHeader.UserAgent.ToString(),
+        request.Headers.Add("User-Agent",
             "Duplicati pCloud Client v" + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version);
 
         if (method != null)
@@ -553,5 +649,38 @@ public class pCloudBackend : IStreamingBackend
     /// </summary>
     public void Dispose()
     {
+    }
+
+    public async Task RenameAsync(string oldname, string newname, CancellationToken cancellationToken)
+    {
+        var fileId = await GetFileId(oldname, cancellationToken).ConfigureAwait(false);
+        var encodedNewName = Uri.EscapeDataString(newname);
+
+        using var request = CreateRequest($"/renamefile?fileid={fileId}&toname={encodedNewName}", HttpMethod.Get);
+        using var response = await Utility.Utility.WithTimeout(_Timeouts.ShortTimeout, cancellationToken,
+            ct => _HttpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct)
+        ).ConfigureAwait(false);
+
+        response.EnsureSuccessStatusCode();
+
+        var content = await Utility.Utility.WithTimeout(_Timeouts.ShortTimeout, cancellationToken,
+            ct => response.Content.ReadAsStringAsync(ct)
+        ).ConfigureAwait(false);
+
+        var renameResponse = JsonSerializer.Deserialize<pCloudDeleteResponse>(content)
+             ?? throw new Exception("Failed to deserialize rename file response");
+
+        if (renameResponse.result != 0)
+        {
+            if (pCloudErrorList.ErrorMessages.TryGetValue(renameResponse.result, out var message))
+                throw new Exception(message);
+            throw new Exception(Strings.pCloudBackend.FailedWithUnexpectedErrorCode("rename", renameResponse.result));
+        }
+
+        // The file keeps its ID when it is renamed
+        if (_UploadedFileIds.TryRemove(oldname, out var renamedId))
+            _UploadedFileIds[newname] = renamedId;
+        else
+            _UploadedFileIds.TryRemove(newname, out _);
     }
 }

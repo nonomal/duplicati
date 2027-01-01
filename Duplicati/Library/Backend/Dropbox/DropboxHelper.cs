@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -21,292 +21,345 @@
 
 using Duplicati.Library.Utility;
 using Duplicati.Library.Utility.Options;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Duplicati.StreamUtil;
 
 namespace Duplicati.Library.Backend
 {
-    public class DropboxHelper : OAuthHelper
+    public class DropboxHelper : OAuthHelperHttpClient
     {
         private const int DROPBOX_MAX_CHUNK_UPLOAD = 10 * 1024 * 1024; // 10 MB max upload
         private const string API_ARG_HEADER = "DROPBOX-API-arg";
 
         private readonly TimeoutOptionsHelper.Timeouts m_timeouts;
 
-        public DropboxHelper(string accessToken, TimeoutOptionsHelper.Timeouts timeouts)
-            : base(accessToken, "dropbox")
+        public DropboxHelper(AuthIdOptionsHelper.AuthIdOptions authId, TimeoutOptionsHelper.Timeouts timeouts, HttpClient? httpClient = null)
+            : base(authId.AuthId, "dropbox", authId.OAuthUrl, httpClient)
         {
             m_timeouts = timeouts;
             base.AutoAuthHeader = true;
             // Pre 2022 tokens are direct Dropbox tokens (no ':')
             // Post 2022-02-21 tokens are regular authid tokens (with a ':')
-            base.AccessTokenOnly = !accessToken.Contains(":");
+            base.AccessTokenOnly = !authId.AuthId!.Contains(":");
         }
 
         public async Task<ListFolderResult> ListFiles(string path, CancellationToken cancelToken)
         {
-            var pa = new PathArg
-            {
-                path = path
-            };
+            return await Utility.Utility.WithTimeout(m_timeouts.ListTimeout, cancelToken,
+                async ct =>
+                {
+                    using var req = await CreateRequestAsync(WebApi.Dropbox.ListFilesUrl(), HttpMethod.Post, ct).ConfigureAwait(false);
+                    req.Content = JsonContent.Create(new PathArg { path = path });
+                    using var resp = await GetResponseAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
-            try
-            {
-                return await Utility.Utility.WithTimeout(m_timeouts.ListTimeout, cancelToken, ct =>
-                    PostAndGetJSONDataAsync<ListFolderResult>(WebApi.Dropbox.ListFilesUrl(), ct, pa)
-                ).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                HandleDropboxException(ex, false);
-                throw;
-            }
+                    return await resp.Content.ReadFromJsonAsync<ListFolderResult>(ct).ConfigureAwait(false)
+                        ?? throw new InvalidOperationException("Failed to deserialize ListFolderResult");
+                }).ConfigureAwait(false);
         }
 
         public async Task<ListFolderResult> ListFilesContinue(string cursor, CancellationToken cancelToken)
         {
-            var lfca = new ListFolderContinueArg() { cursor = cursor };
-
-            try
-            {
-                return await Utility.Utility.WithTimeout(m_timeouts.ListTimeout, cancelToken, ct =>
-                    PostAndGetJSONDataAsync<ListFolderResult>(WebApi.Dropbox.ListFilesContinueUrl(), ct, lfca)
-                ).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                HandleDropboxException(ex, false);
-                throw;
-            }
+            return await Utility.Utility.WithTimeout(m_timeouts.ListTimeout, cancelToken,
+                async ct =>
+                {
+                    using var req = await CreateRequestAsync(WebApi.Dropbox.ListFilesContinueUrl(), HttpMethod.Post, ct).ConfigureAwait(false);
+                    req.Content = JsonContent.Create(new ListFolderContinueArg() { cursor = cursor });
+                    using var resp = await GetResponseAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    return await resp.Content.ReadFromJsonAsync<ListFolderResult>(ct).ConfigureAwait(false)
+                        ?? throw new InvalidOperationException("Failed to deserialize ListFolderResult");
+                }).ConfigureAwait(false);
         }
 
         public async Task<FolderMetadata> CreateFolderAsync(string path, CancellationToken cancellationToken)
         {
-            var pa = new PathArg() { path = path };
+            return await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancellationToken,
+                async ct =>
+                {
+                    using var req = await CreateRequestAsync(WebApi.Dropbox.CreateFolderUrl(), HttpMethod.Post, ct).ConfigureAwait(false);
+                    req.Content = JsonContent.Create(new PathArg() { path = path });
+                    using var resp = await GetResponseAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
-            try
-            {
-                return await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancellationToken, ct =>
-                    PostAndGetJSONDataAsync<FolderMetadata>(WebApi.Dropbox.CreateFolderUrl(), ct, pa)
-                ).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                HandleDropboxException(ex, false);
-                throw;
-            }
+                    return await resp.Content.ReadFromJsonAsync<FolderMetadata>(ct).ConfigureAwait(false)
+                        ?? throw new InvalidOperationException("Failed to deserialize FolderMetadata");
+                }).ConfigureAwait(false);
         }
+
+        public async Task MoveAsync(string fromPath, string toPath, CancellationToken cancellationToken)
+        {
+            await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancellationToken,
+                async ct =>
+                {
+                    using var req = await CreateRequestAsync(WebApi.Dropbox.MoveUrl(), HttpMethod.Post, ct).ConfigureAwait(false);
+                    req.Content = JsonContent.Create(new { from_path = fromPath, to_path = toPath });
+                    using var resp = await GetResponseAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+
+                    // We don't need the result, just ensure success
+                    return await resp.Content.ReadFromJsonAsync<object>(ct).ConfigureAwait(false);
+                }).ConfigureAwait(false);
+        }
+        
+        public async Task<MetaData?> GetMetadataAsync(string path, CancellationToken cancellationToken)
+        {
+            return await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancellationToken,
+                async ct =>
+                {
+                    using var req = await CreateRequestAsync(WebApi.Dropbox.GetMetadataUrl(), HttpMethod.Post, ct).ConfigureAwait(false);
+                    req.Content = JsonContent.Create(new PathArg { path = path });
+                    using var resp = await GetResponseAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    return await resp.Content.ReadFromJsonAsync<MetaData>(ct).ConfigureAwait(false)
+                        ?? throw new InvalidOperationException("Failed to deserialize MetaData");
+                }).ConfigureAwait(false);
+        }
+
+        private async Task<HttpRequestMessage> CreateChunkRequestAsync<T>(string url, T arg, CancellationToken cancelToken)
+        {
+            var req = await CreateRequestAsync(url, HttpMethod.Post, cancelToken).ConfigureAwait(false);
+            req.Headers.Add(API_ARG_HEADER, System.Text.Json.JsonSerializer.Serialize(arg));
+            req.Options.Set(FileRequestOption, true);
+            return req;
+        }
+
+        private async Task<TRes> UploadChunk<TRes>(Task<HttpRequestMessage> reqTask, Stream stream, long offset, long chunksize, CancellationToken cancelToken)
+        {
+            using var req = await reqTask.ConfigureAwait(false);
+            using var ls = new ReadLimitLengthStream(stream, offset, Math.Min(chunksize, stream.Length - offset));
+            // The chunk stream is used as the request body and is only read by the
+            // HTTP stack, so the read timeout must be observed here.
+            using var ts = ls.ObserveReadTimeout(m_timeouts.ReadWriteTimeout, false, TimeoutMode.Gap);
+
+            req.Content = new StreamContent(ts);
+            req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+
+            using var resp = await GetResponseAsync(req, HttpCompletionOption.ResponseContentRead, cancelToken).ConfigureAwait(false);
+
+            if (typeof(TRes) == typeof(object))
+                return default!;
+
+            return await resp.Content.ReadFromJsonAsync<TRes>(cancelToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("Failed to deserialize UploadSessionStartResult");
+        }
+
 
         public async Task<FileMetaData> UploadFileAsync(String path, Stream stream, CancellationToken cancelToken)
         {
             // start a session
-            var ussa = new UploadSessionStartArg();
-
             var chunksize = (int)Math.Min(DROPBOX_MAX_CHUNK_UPLOAD, stream.Length);
+            var uploadStartArgs = await UploadChunk<UploadSessionStartResult>(
+                CreateChunkRequestAsync(WebApi.Dropbox.UploadSessionStartUrl(), new UploadSessionStartArg(), cancelToken),
+                stream, 0, chunksize, cancelToken);
 
-            var req = CreateRequest(WebApi.Dropbox.UploadSessionStartUrl(), "POST");
-            req.Headers[API_ARG_HEADER] = JsonConvert.SerializeObject(ussa);
-            req.ContentType = "application/octet-stream";
-            req.ContentLength = chunksize;
-            req.Timeout = 200000;
-
-            var areq = new AsyncHttpRequest(req);
-
-            byte[] buffer = new byte[Utility.Utility.DEFAULT_BUFFER_SIZE];
-            int sizeToRead = Math.Min((int)Utility.Utility.DEFAULT_BUFFER_SIZE, chunksize);
-
-            ulong globalBytesRead = 0;
-            using (var rs = areq.GetRequestStream())
-            using (var ts = rs.ObserveWriteTimeout(m_timeouts.ReadWriteTimeout))
-            {
-                int bytesRead = 0;
-                do
-                {
-                    bytesRead = await stream.ReadAsync(buffer, 0, sizeToRead, cancelToken).ConfigureAwait(false);
-                    globalBytesRead += (ulong)bytesRead;
-                    await ts.WriteAsync(buffer, 0, bytesRead, cancelToken).ConfigureAwait(false);
-                }
-                while (bytesRead > 0 && globalBytesRead < (ulong)chunksize);
-            }
-
-            var ussr = await ReadJSONResponseAsync<UploadSessionStartResult>(areq, cancelToken); // pun intended
+            long position = chunksize;
 
             // keep appending until finished
             // 1) read into buffer
-            while (globalBytesRead < (ulong)stream.Length)
+            while (position < stream.Length)
             {
-                var remaining = (ulong)stream.Length - globalBytesRead;
+                var remaining = stream.Length - position;
 
                 // start an append request
                 var usaa = new UploadSessionAppendArg();
-                usaa.cursor.session_id = ussr.session_id;
-                usaa.cursor.offset = globalBytesRead;
+                usaa.cursor.session_id = uploadStartArgs.session_id;
+                usaa.cursor.offset = (ulong)position;
                 usaa.close = remaining < DROPBOX_MAX_CHUNK_UPLOAD;
 
-                chunksize = (int)Math.Min(DROPBOX_MAX_CHUNK_UPLOAD, (long)remaining);
-
-                req = CreateRequest(WebApi.Dropbox.UploadSessionAppendUrl(), "POST");
-                req.Headers[API_ARG_HEADER] = JsonConvert.SerializeObject(usaa);
-                req.ContentType = "application/octet-stream";
-                req.ContentLength = chunksize;
-                req.Timeout = 200000;
-
-                areq = new AsyncHttpRequest(req);
-
-                int bytesReadInRequest = 0;
-                sizeToRead = Math.Min(chunksize, (int)Utility.Utility.DEFAULT_BUFFER_SIZE);
-                using (var rs = areq.GetRequestStream())
-                using (var ts = rs.ObserveWriteTimeout(m_timeouts.ReadWriteTimeout))
-                {
-                    int bytesRead = 0;
-                    do
-                    {
-                        bytesRead = await stream.ReadAsync(buffer, 0, sizeToRead, cancelToken).ConfigureAwait(false);
-                        bytesReadInRequest += bytesRead;
-                        globalBytesRead += (ulong)bytesRead;
-                        await ts.WriteAsync(buffer, 0, bytesRead, cancelToken).ConfigureAwait(false);
-
-                    }
-                    while (bytesRead > 0 && bytesReadInRequest < chunksize);
-                }
-
-                await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, async ct =>
-                {
-                    using (var response = GetResponse(areq))
-                    using (var sr = new StreamReader(response.GetResponseStream()))
-                        await sr.ReadToEndAsync().ConfigureAwait(false);
-                }).ConfigureAwait(false);
+                await UploadChunk<object>(
+                    CreateChunkRequestAsync(WebApi.Dropbox.UploadSessionAppendUrl(), usaa, cancelToken),
+                    stream, position, chunksize, cancelToken);
+                position += chunksize;
             }
 
             // finish session and commit
-            try
-            {
-                var usfa = new UploadSessionFinishArg();
-                usfa.cursor.session_id = ussr.session_id;
-                usfa.cursor.offset = globalBytesRead;
-                usfa.commit.path = path;
+            var usfa = new UploadSessionFinishArg();
+            usfa.cursor.session_id = uploadStartArgs.session_id;
+            usfa.cursor.offset = (ulong)stream.Length;
+            usfa.commit.path = path;
 
-                req = CreateRequest(WebApi.Dropbox.UploadSessionFinishUrl(), "POST");
-                req.Headers[API_ARG_HEADER] = JsonConvert.SerializeObject(usfa);
-                req.ContentType = "application/octet-stream";
-                req.Timeout = 200000;
+            using var commitReq = await CreateChunkRequestAsync(WebApi.Dropbox.UploadSessionFinishUrl(), usfa, cancelToken).ConfigureAwait(false);
+            commitReq.Options.Set(FileRequestOption, true);
+            commitReq.Content = new ByteArrayContent(Array.Empty<byte>());
+            commitReq.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
 
-                return await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, ct =>
-                    ReadJSONResponseAsync<FileMetaData>(req, ct)
-                ).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                HandleDropboxException(ex, true);
-                throw;
-            }
+            return await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken,
+                async ct =>
+                {
+                    using var resp = await GetResponseAsync(commitReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    return await resp.Content.ReadFromJsonAsync<FileMetaData>(ct).ConfigureAwait(false)
+                        ?? throw new InvalidOperationException("Failed to deserialize FileMetaData");
+                }
+            ).ConfigureAwait(false);
         }
 
         public async Task DownloadFileAsync(string path, Stream fs, CancellationToken cancelToken)
         {
-            try
+            var req = await CreateRequestAsync(WebApi.Dropbox.DownloadFilesUrl(), HttpMethod.Post, cancelToken).ConfigureAwait(false);
+            req.Options.Set(FileRequestOption, true);
+            req.Headers.Add(API_ARG_HEADER, System.Text.Json.JsonSerializer.Serialize(new PathArg { path = path }));
+
+            using (var response = await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, ct => GetResponseAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)).ConfigureAwait(false))
             {
-                var pa = new PathArg { path = path };
-
-                var req = CreateRequest(WebApi.Dropbox.DownloadFilesUrl(), "POST");
-                req.Headers[API_ARG_HEADER] = JsonConvert.SerializeObject(pa);
-
-                using (var response = await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, ct => GetResponse(req)))
-                using (var rs = await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, ct => response.GetResponseStream()))
-                using (var ts = rs.ObserveReadTimeout(m_timeouts.ReadWriteTimeout))
+                using (var rs = await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, ct => response.Content.ReadAsStreamAsync(ct)))
+                using (var ts = rs.ObserveReadTimeout(m_timeouts.ReadWriteTimeout, false, TimeoutMode.Call))
                     await Utility.Utility.CopyStreamAsync(ts, fs, cancelToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                HandleDropboxException(ex, true);
-                throw;
             }
         }
 
         public async Task DeleteAsync(string path, CancellationToken cancelToken)
         {
+            await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, async ct =>
+            {
+                using var req = await CreateRequestAsync(WebApi.Dropbox.DeleteUrl(), HttpMethod.Post, ct).ConfigureAwait(false);
+                req.Options.Set(FileRequestOption, true);
+                req.Content = JsonContent.Create(new PathArg { path = path });
+                using var response = await GetResponseAsync(req, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Deletes a folder and everything below it. Dropbox deletes the whole tree
+        /// before it answers, which can take as long as a listing.
+        /// </summary>
+        /// <param name="path">The absolute path of the folder</param>
+        /// <param name="cancelToken">The cancellation token</param>
+        public async Task DeleteFolderAsync(string path, CancellationToken cancelToken)
+        {
+            await Utility.Utility.WithTimeout(m_timeouts.ListTimeout, cancelToken, async ct =>
+            {
+                using var req = await CreateRequestAsync(WebApi.Dropbox.DeleteUrl(), HttpMethod.Post, ct).ConfigureAwait(false);
+                req.Options.Set(FolderDeleteRequestOption, true);
+                req.Content = JsonContent.Create(new PathArg { path = path });
+                using var response = await GetResponseAsync(req, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+        }
+
+        private static readonly HttpRequestOptionsKey<bool> FileRequestOption = new HttpRequestOptionsKey<bool>("FileRequestOption");
+
+        /// <summary>
+        /// Marks a folder delete. Dropbox answers every error of a delete with 409, and only
+        /// a missing path means the folder is gone; any other error, such as a folder with
+        /// too many files to delete in one call, is kept as the Dropbox error it is.
+        /// </summary>
+        private static readonly HttpRequestOptionsKey<bool> FolderDeleteRequestOption = new HttpRequestOptionsKey<bool>("FolderDeleteRequestOption");
+
+        /// <summary>
+        /// Reads the error summary of a Dropbox error response
+        /// </summary>
+        /// <param name="errJson">The parsed error response</param>
+        /// <returns>The error summary, or null if the response has none</returns>
+        private static string? GetErrorSummary(JsonNode? errJson)
+        {
             try
             {
-                await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, async ct =>
-                {
-                    var pa = new PathArg() { path = path };
-                    using (var response = await GetResponseAsync(WebApi.Dropbox.DeleteUrl(), ct, pa).ConfigureAwait(false))
-                    using (var sr = new StreamReader(response.GetResponseStream()))
-                        await sr.ReadToEndAsync(ct).ConfigureAwait(false);
-                }).ConfigureAwait(false);
+                return errJson?["error_summary"]?.GetValue<string>();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is InvalidOperationException or FormatException)
             {
-                HandleDropboxException(ex, true);
-                throw;
+                return null;
             }
         }
 
-        private void HandleDropboxException(Exception ex, bool filerequest)
+        public override async Task AttemptParseAndThrowExceptionAsync(Exception ex, HttpResponseMessage? response, CancellationToken cancellationToken)
         {
-            if (ex is WebException exception)
+            string json = string.Empty;
+
+            if (response != null)
             {
-                string json = string.Empty;
-
                 try
                 {
-                    if (exception.Response != null)
-                        using (var sr = new StreamReader(exception.Response.GetResponseStream()))
-                            json = sr.ReadToEnd();
-                }
-                catch { }
-
-                // Special mapping for exceptions:
-                //    https://www.dropbox.com/developers-v1/core/docs
-
-                if (exception.Response is HttpWebResponse httpResp)
-                {
-                    if (httpResp.StatusCode == HttpStatusCode.NotFound)
-                    {
-                        if (filerequest)
-                            throw new Interface.FileMissingException(json);
-                        else
-                            throw new Interface.FolderMissingException(json);
-                    }
-                    if (httpResp.StatusCode == HttpStatusCode.Conflict)
-                    {
-                        //TODO: Should actually parse and see if something else happens
-                        if (filerequest)
-                            throw new Interface.FileMissingException(json);
-                        else
-                            throw new Interface.FolderMissingException(json);
-                    }
-                    if (httpResp.StatusCode == HttpStatusCode.Unauthorized)
-                        ThrowAuthException(json, exception);
-
-                    if ((int)httpResp.StatusCode == 429 || (int)httpResp.StatusCode == 507)
-                        throw new Interface.UserInformationException(Strings.Dropbox.OverQuotaError(string.IsNullOrWhiteSpace(json) ? exception.Message : json), "DropboxOverQuotaError", ex);
-                }
-
-
-                JObject? errJson = null;
-                try
-                {
-                    errJson = JObject.Parse(json);
+                    json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                 }
                 catch
                 {
+                    // If reading fails, continue with empty string
                 }
 
-                if (errJson != null)
-                    throw new DropboxException() { errorJSON = errJson };
-                else if (exception.Response is HttpWebResponse wresp)
-                    throw new InvalidDataException($"Non-json response (code: {wresp.StatusCode}, message: {wresp.StatusDescription}): {json}", ex);
-                else
-                    throw new InvalidDataException($"Non-json response: {json}", ex);
+                var isFileRequest = response.RequestMessage?.Options.TryGetValue(FileRequestOption, out var fileRequest) == true && fileRequest;
+                var isFolderDeleteRequest = response.RequestMessage?.Options.TryGetValue(FolderDeleteRequestOption, out var folderDeleteRequest) == true && folderDeleteRequest;
+
+                // Map HTTP status codes
+                switch (response.StatusCode)
+                {
+                    case HttpStatusCode.NotFound:
+                    case HttpStatusCode.Conflict:
+                        if (isFolderDeleteRequest)
+                        {
+                            JsonNode? deleteError = null;
+                            try
+                            {
+                                if (!string.IsNullOrWhiteSpace(json))
+                                    deleteError = JsonNode.Parse(json);
+                            }
+                            catch (System.Text.Json.JsonException)
+                            {
+                                // Not a Dropbox error response
+                            }
+
+                            if (response.StatusCode == HttpStatusCode.NotFound || (GetErrorSummary(deleteError)?.StartsWith("path_lookup/not_found", StringComparison.Ordinal) ?? false))
+                                throw new Interface.FolderMissingException(json);
+
+                            // Any other error is reported as the Dropbox error below
+                            break;
+                        }
+
+                        if (isFileRequest)
+                            throw new Interface.FileMissingException(json);
+                        else
+                            throw new Interface.FolderMissingException(json);
+
+                    case HttpStatusCode.Unauthorized:
+                        throw new Interface.UserInformationException(
+                            Strings.Dropbox.AuthorizationFailure(json, OAuthLoginUrl),
+                            "OAuthLoginError",
+                            ex);
+
+                    case (HttpStatusCode)429: // Too Many Requests
+                    case (HttpStatusCode)507: // Insufficient Storage
+                        throw new Interface.UserInformationException(
+                            Strings.Dropbox.OverQuotaError(string.IsNullOrWhiteSpace(json) ? ex.Message : json),
+                            "DropboxOverQuotaError",
+                            ex);
+                }
             }
+
+            JsonNode? errJson = null;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(json))
+                    errJson = JsonNode.Parse(json);
+            }
+            catch
+            {
+                // Parsing failed
+            }
+
+            if (errJson != null)
+            {
+                var summary = GetErrorSummary(errJson);
+                throw string.IsNullOrWhiteSpace(summary)
+                    ? new DropboxException(ex) { errorJSON = errJson }
+                    : new DropboxException($"Dropbox API error: {summary}", ex) { errorJSON = errJson };
+            }
+            else if (response != null)
+                throw new InvalidDataException($"Non-json response (code: {(int)response.StatusCode}, message: {response.ReasonPhrase}): {json}", ex);
+            else
+                throw new InvalidDataException($"Non-json response: {json}", ex);
         }
     }
 
     public class DropboxException : Exception
     {
-        public JObject? errorJSON { get; set; }
+        public DropboxException(Exception innerException)
+            : base("Dropbox API error", innerException)
+        {
+        }
+
+        public DropboxException(string message, Exception innerException)
+            : base(message, innerException)
+        {
+        }
+        public JsonNode? errorJSON { get; set; }
     }
 
     public class PathArg
@@ -391,12 +444,12 @@ namespace Duplicati.Library.Backend
 
     public class MetaData
     {
-        [JsonProperty(".tag")]
+        [JsonPropertyName(".tag")]
         public string? tag { get; set; }
         public string? name { get; set; }
         public string? server_modified { get; set; }
         public ulong size { get; set; }
-        public bool IsFile { get { return tag == "file"; } }
+        public bool IsFile => tag == "file";
 
         // While this is unused, the Dropbox API v2 documentation does not
         // declare this to be optional.

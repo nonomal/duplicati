@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -27,9 +27,12 @@ using COSXML.Model.Tag;
 using COSXML.Utils;
 using Duplicati.Library.Common.IO;
 using Duplicati.Library.Interface;
+using Duplicati.Library.Utility;
 using Duplicati.Library.Utility.Options;
-using Newtonsoft.Json;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("Duplicati.UnitTest")]
 
 namespace Duplicati.Library.Backend.TencentCOS
 {
@@ -122,9 +125,9 @@ namespace Duplicati.Library.Backend.TencentCOS
 
         public COS(string url, Dictionary<string, string?> options)
         {
-            var uri = new Utility.Uri(url?.Trim());
+            var uri = new Utility.RelaxedUri(url?.Trim() ?? "");
             var prefix = uri.HostAndPath?.Trim()?.Trim('/')?.Trim('\\');
-            var auth = AuthOptionsHelper.ParseWithAlias(options, uri, COS_SECRET_ID, COS_SECRET_KEY)
+            var auth = AuthOptionsHelper.ParseWithAlias(options, uri.Username, uri.Password, COS_SECRET_ID, COS_SECRET_KEY)
                 .RequireCredentials();
 
             var bucket = options.GetValueOrDefault(COS_BUCKET);
@@ -145,7 +148,7 @@ namespace Duplicati.Library.Backend.TencentCOS
             _timeouts = TimeoutOptionsHelper.Parse(options);
         }
 
-        private CosXml GetCosXml()
+        internal virtual CosXml GetCosXml()
         {
             var config = new CosXmlConfig.Builder()
               .SetConnectionTimeoutMs(CONNECTION_TIMEOUT_MS)
@@ -174,6 +177,7 @@ namespace Duplicati.Library.Backend.TencentCOS
 
                 var request = new GetBucketRequest(bucket);
                 request.SetSign(TimeUtils.GetCurrentTime(TimeUnit.SECONDS), 600);
+                request.SetDelimiter("/");
 
                 if (!string.IsNullOrEmpty(filename))
                     request.SetMarker(filename);
@@ -197,22 +201,45 @@ namespace Duplicati.Library.Backend.TencentCOS
                 isTruncated = result.listBucket.isTruncated;
                 filename = result.listBucket.nextMarker;
 
-                foreach (var item in info.contentsList)
+                if (info.contentsList != null)
                 {
-                    var last = DateTime.Parse(item.lastModified);
-                    var fileName = item.key;
-                    if (!string.IsNullOrWhiteSpace(prefix))
+                    foreach (var item in info.contentsList)
                     {
-                        fileName = fileName.Substring(prefix.Length);
+                        var key = item.key;
+                        if (string.IsNullOrEmpty(key))
+                            continue;
 
-                        if (fileName.StartsWith("/", StringComparison.Ordinal))
-                            fileName = fileName.Trim('/');
+                        string fileName;
+                        if (!string.IsNullOrWhiteSpace(prefix))
+                        {
+                            if (!key.StartsWith(prefix, StringComparison.Ordinal))
+                                continue;
+                            fileName = key.Substring(prefix.Length);
+                        }
+                        else
+                        {
+                            fileName = key;
+                        }
+
+                        if (fileName.Length == 0 || fileName.IndexOf('/') >= 0)
+                            continue;
+
+                        var last = ParseLastModified(item.lastModified);
+                        yield return new FileEntry(fileName, item.size, last, last);
                     }
-
-                    yield return new FileEntry(fileName, item.size, last, last);
                 }
             }
         }
+
+        /// <summary>
+        /// Parses the LastModified of a bucket listing entry, an ISO 8601 value such as
+        /// "2017-06-23T12:33:27.000Z". The result is in UTC, so it compares correctly against the
+        /// timestamps of other backends.
+        /// </summary>
+        /// <param name="lastModified">The LastModified value.</param>
+        /// <returns>The modification time in UTC.</returns>
+        internal static DateTime ParseLastModified(string lastModified)
+            => DateTime.Parse(lastModified, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
 
         public async Task DeleteAsync(string remotename, CancellationToken cancelToken)
         {
@@ -242,9 +269,10 @@ namespace Duplicati.Library.Backend.TencentCOS
             }
         }
 
-        public async Task TestAsync(CancellationToken cancelToken)
+        public async Task TestAsync(bool alsoWrite, CancellationToken cancelToken)
         {
-            var json = JsonConvert.SerializeObject(_cosOptions);
+            // The credentials are left out, as the log can be shared
+            var destination = $"bucket: {_cosOptions.Bucket}, region: {_cosOptions.Region}, path: {_cosOptions.Path}, storage class: {_cosOptions.StorageClass}";
             try
             {
                 var cosXml = GetCosXml();
@@ -257,18 +285,21 @@ namespace Duplicati.Library.Backend.TencentCOS
                     return cosXml.HeadBucket(request);
                 }).ConfigureAwait(false);
 
-                Logging.Log.WriteInformationMessage(LOGTAG, "Test", "Request complete {0}: {1}, {2}", result.httpCode, json, result.GetResultInfo());
+                Logging.Log.WriteInformationMessage(LOGTAG, "Test", "Request complete {0}: {1}, {2}", result.httpCode, destination, result.GetResultInfo());
             }
             catch (COSXML.CosException.CosClientException clientEx)
             {
-                Logging.Log.WriteErrorMessage(LOGTAG, "Test", clientEx, "Request failed: {0}", json);
+                Logging.Log.WriteErrorMessage(LOGTAG, "Test", clientEx, "Request failed: {0}", destination);
                 throw;
             }
             catch (COSXML.CosException.CosServerException serverEx)
             {
-                Logging.Log.WriteErrorMessage(LOGTAG, "Test", serverEx, "Request failed: {0}, {1}", json, serverEx.GetInfo());
+                Logging.Log.WriteErrorMessage(LOGTAG, "Test", serverEx, "Request failed: {0}, {1}", destination, serverEx.GetInfo());
                 throw;
             }
+
+            if (alsoWrite)
+                await this.TestReadWritePermissionsAsync(cancelToken).ConfigureAwait(false);
         }
 
         public Task CreateFolderAsync(CancellationToken cancelToken)
@@ -401,7 +432,7 @@ namespace Duplicati.Library.Backend.TencentCOS
             new CommandLineArgument(COS_BUCKET, CommandLineArgument.ArgumentType.String, Strings.COSBackend.COSBucketDescriptionShort, Strings.COSBackend.COSBucketDescriptionLong),
             new CommandLineArgument(COS_STORAGE_CLASS, CommandLineArgument.ArgumentType.String, Strings.COSBackend.COSStorageClassDescriptionShort, Strings.COSBackend.COSStorageClassDescriptionLong),
             .. TimeoutOptionsHelper.GetOptions()
-                .Where(x => x.Name != TimeoutOptionsHelper.ReadWriteTimeoutOption)
+                .Where(x => x.Name != TimeoutOptionsHelper.ReadWriteTimeoutOption && x.Name != TimeoutOptionsHelper.UploadCompletionTimeoutOption)
         ];
 
         public Task<string[]> GetDNSNamesAsync(CancellationToken cancelToken) => Task.FromResult(Array.Empty<string>());

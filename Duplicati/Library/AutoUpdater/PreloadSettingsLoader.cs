@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,13 +19,13 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
-
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using Duplicati.Library.Common.IO;
+using Duplicati.Library.Interface;
 
 namespace Duplicati.Library.AutoUpdater;
 
@@ -48,14 +48,19 @@ public static class PreloadSettingsLoader
     private const string AnyExecutableMarker = "*";
 
     /// <summary>
-    /// Cached value for toggling debug code
+    /// Cached value for toggling debug code. A value such as 0 or false turns it off;
+    /// any other value that is set turns it on.
     /// </summary>
-    private static readonly bool PreloadDebug = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(PreloadSettingsDebugEnvVar));
+    private static readonly bool PreloadDebug = IsDebugEnabled(Environment.GetEnvironmentVariable(PreloadSettingsDebugEnvVar));
 
     /// <summary>
-    /// The folder name for the preload settings
+    /// Reads the value of the debug environment variable
     /// </summary>
-    private const string FOLDER_NAME = "Duplicati";
+    /// <param name="value">The value of the environment variable</param>
+    /// <returns><c>true</c> if the debug output is turned on</returns>
+    internal static bool IsDebugEnabled(string? value)
+        => Utility.Utility.ParseBool(value, () => !string.IsNullOrWhiteSpace(value));
+
     /// <summary>
     /// The file name for the preload settings
     /// </summary>
@@ -92,29 +97,64 @@ public static class PreloadSettingsLoader
     /// </summary>
     private static readonly string[] PreloadPaths = new string[]
     {
-        // The default path for preload settings
-        OperatingSystem.IsMacOS()
-            ? ""
-            : Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                FOLDER_NAME,
-                FILE_NAME
-        ),
-
-        // MacOS reports CommonApplicationData as /usr/share, which is not writable
-        // so we use /usr/local/share instead
-        OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()
-            ? Path.Combine("/usr/local/share", FOLDER_NAME, FILE_NAME)
-            : "",
-
         // User-context path for preload settings,
-        // the same default path as where other data is stored
+        // the same default path as where other data is stored.
+        // This is the data folder, which is verified and locked down to the current user,
+        // so a preload file placed here cannot be tampered with by an untrusted user.
         Path.Combine(DataFolderManager.GetDataFolder(DataFolderManager.AccessMode.ProbeOnly), FILE_NAME),
     }
     .Concat(PortablePreloadPaths)
     .Where(x => !string.IsNullOrEmpty(x))
     .Distinct()
     .ToArray();
+
+    /// <summary>
+    /// The shared locations that were searched for preload settings before 2.3.0.107.
+    /// They are no longer read, because a user other than the one running Duplicati can write there.
+    /// </summary>
+    private static readonly string[] LegacyPreloadPaths = new string[]
+    {
+        // macOS reports CommonApplicationData as /usr/share
+        OperatingSystem.IsMacOS()
+            ? ""
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Duplicati", FILE_NAME),
+
+        OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()
+            ? Path.Combine("/usr/local/share", "Duplicati", FILE_NAME)
+            : "",
+    }
+    .Where(x => Path.IsPathRooted(x))
+    .Distinct()
+    .ToArray();
+
+    /// <summary>
+    /// Gets the preload settings files that exist in a location that is no longer read
+    /// </summary>
+    /// <returns>The full paths of the files</returns>
+    public static IReadOnlyList<string> GetIgnoredLegacyPreloadFiles()
+        => FindIgnoredLegacyFiles(LegacyPreloadPaths, GetSearchPaths(DataFolderManager.PORTABLE_MODE, PreloadSettingsFile, PreloadPaths, PortablePreloadPaths).paths, File.Exists);
+
+    /// <summary>
+    /// Finds the legacy preload settings files that exist and are not searched
+    /// </summary>
+    /// <param name="legacyPaths">The legacy locations</param>
+    /// <param name="searchedPaths">The paths that are searched</param>
+    /// <param name="exists">Checks if a file exists</param>
+    /// <returns>The legacy files that are not read</returns>
+    internal static IReadOnlyList<string> FindIgnoredLegacyFiles(IEnumerable<string> legacyPaths, IEnumerable<string> searchedPaths, Func<string, bool> exists)
+    {
+        // The data folder can be the legacy folder, such as for a Windows service
+        var searched = new HashSet<string>(
+            searchedPaths.Where(Path.IsPathRooted).Select(Path.GetFullPath),
+            OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+
+        return legacyPaths
+            .Where(Path.IsPathRooted)
+            .Select(Path.GetFullPath)
+            .Where(path => !searched.Contains(path) && exists(path))
+            .Distinct()
+            .ToArray();
+    }
 
     /// <summary>
     /// Configures the preload settings for the given executable
@@ -132,11 +172,137 @@ public static class PreloadSettingsLoader
     /// <param name="dbsettings">The database settings</param>
     public static void ConfigurePreloadSettings(ref string[] arguments, PackageHelper.NamedExecutable executable, out Dictionary<string, string?> dbsettings)
     {
+        ConfigureApplicationName();
+
         var (env, args, db) = GetExecutableMergedSettings(executable, DataFolderManager.PORTABLE_MODE);
 
         dbsettings = db;
         ApplyEnvironmentVariables(env);
+        ApplyPreloadArguments(ref arguments, args);
+    }
+
+    /// <summary>
+    /// Applies the arguments from the preload settings. The options that choose the data folder,
+    /// and whether an insecure one is accepted, are read from the process command line and
+    /// environment before the arguments reach the program, so they are also applied as the
+    /// environment variables they can be given as. Like the other preload settings, they do not
+    /// overwrite a variable that is already set, and the command line still wins.
+    /// </summary>
+    /// <param name="arguments">The source commandline arguments</param>
+    /// <param name="args">The arguments from the preload settings</param>
+    internal static void ApplyPreloadArguments(ref string[] arguments, List<string> args)
+    {
+        arguments ??= [];
+        // An option that is already given is not taken from the preload settings
+        var given = new HashSet<string>(arguments.Select(GetArgumentName), StringComparer.OrdinalIgnoreCase);
+        var applied = args.Where(x => !given.Contains(GetArgumentName(x))).ToList();
+
         ApplyCommandLineArguments(ref arguments, args);
+        ApplyEnvironmentVariables(GetEarlyOptionVariables(applied));
+    }
+
+    /// <summary>
+    /// Finds the options in the arguments that are read before the arguments reach the program
+    /// </summary>
+    /// <param name="args">The arguments</param>
+    /// <returns>The environment variables for the options that are given, with their values</returns>
+    internal static Dictionary<string, string> GetEarlyOptionVariables(IReadOnlyList<string> args)
+    {
+        var options = new (string Option, string Variable)[] {
+            (DataFolderManager.PORTABLE_MODE_OPTION, DataFolderManager.GetOptionVariableName(DataFolderManager.PORTABLE_MODE_OPTION)),
+            (DataFolderManager.SERVER_DATAFOLDER_OPTION, DataFolderManager.GetOptionVariableName(DataFolderManager.SERVER_DATAFOLDER_OPTION)),
+            (Util.AllowInsecureDatafolderOption, Util.AllowInsecureDatafolderEnvVar),
+        };
+
+        var result = new Dictionary<string, string>();
+        foreach (var (option, variable) in options)
+        {
+            var value = FindOptionValue(args, option);
+            if (value != null)
+                result[variable] = value;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Finds the value of an option in the arguments, read as the data folder options are read
+    /// from the command line: the last one counts, and a flag without a value is true
+    /// </summary>
+    /// <param name="args">The arguments</param>
+    /// <param name="option">The option, without the leading dashes</param>
+    /// <returns>The value, or null if the option is not given</returns>
+    private static string? FindOptionValue(IReadOnlyList<string> args, string option)
+    {
+        var opt = $"--{option}";
+        for (var i = args.Count - 1; i >= 0; i--)
+        {
+            var token = args[i];
+            if (token.StartsWith(opt + "=", StringComparison.OrdinalIgnoreCase))
+                return token[(opt.Length + 1)..].Trim('"');
+            if (string.Equals(token, opt, StringComparison.OrdinalIgnoreCase))
+                return i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal) ? args[i + 1] : "true";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Gives the translated strings the name of the application, so a build with another name shows that name.
+    /// Every executable calls <see cref="ConfigurePreloadSettings(ref string[], PackageHelper.NamedExecutable)"/> first, so this is the one place it is set.
+    /// </summary>
+    internal static void ConfigureApplicationName()
+        => Localization.LocalizationService.AppName = AutoUpdateSettings.AppName;
+
+    /// <summary>
+    /// A path that is searched for preload settings
+    /// </summary>
+    /// <param name="Path">The full path to the preload settings file</param>
+    /// <param name="Exists"><c>true</c> if the file exists and is read when an executable starts</param>
+    public sealed record PreloadSettingsPath(string Path, bool Exists);
+
+    /// <summary>
+    /// Gets the paths that are searched for preload settings, in the order they are applied,
+    /// so later paths take precedence over earlier ones
+    /// </summary>
+    /// <returns>The searched paths</returns>
+    public static IReadOnlyList<PreloadSettingsPath> GetPreloadSettingsPaths()
+        => DescribeSearchPaths(GetSearchPaths(DataFolderManager.PORTABLE_MODE, PreloadSettingsFile, PreloadPaths, PortablePreloadPaths).paths);
+
+    /// <summary>
+    /// Describes the given search paths, telling which of them are read
+    /// </summary>
+    /// <param name="paths">The paths to describe</param>
+    /// <returns>The described paths</returns>
+    internal static IReadOnlyList<PreloadSettingsPath> DescribeSearchPaths(IEnumerable<string> paths)
+        => paths
+            .Select(path => new PreloadSettingsPath(path, Path.IsPathRooted(path) && File.Exists(path)))
+            .ToArray();
+
+    /// <summary>
+    /// Selects the paths to search for preload settings
+    /// </summary>
+    /// <param name="portableMode">The portable mode flag</param>
+    /// <param name="preloadSettingsFile">The value of the preload settings environment variable</param>
+    /// <param name="preloadPaths">The paths searched outside portable mode</param>
+    /// <param name="portablePreloadPaths">The paths searched in portable mode</param>
+    /// <returns>The paths to search, and <c>true</c> if the environment variable replaces all other paths</returns>
+    internal static (string[] paths, bool isExplicitOverride) GetSearchPaths(bool portableMode, string preloadSettingsFile, string[] preloadPaths, string[] portablePreloadPaths)
+    {
+        var paths = preloadPaths;
+        if (portableMode)
+        {
+            if (PreloadDebug)
+                Console.WriteLine("Portable mode detected, using portable preload paths only");
+            paths = portablePreloadPaths;
+        }
+
+        if (!string.IsNullOrWhiteSpace(preloadSettingsFile) && preloadSettingsFile.StartsWith("!"))
+        {
+            if (PreloadDebug)
+                Console.WriteLine($"Preload settings file specified with environment variable and exclamation mark, ignoring others");
+            return (new[] { preloadSettingsFile.Substring(1) }, true);
+        }
+
+        return (paths, false);
     }
 
     /// <summary>
@@ -152,7 +318,6 @@ public static class PreloadSettingsLoader
     /// Gets the merged settings for the given executable
     /// </summary>
     /// <param name="executable">The executable to get settings for</param>
-    /// <param name="sourceargs">The source commandline arguments</param>
     /// <param name="portableMode">The portable mode flag</param>
     /// <returns>The merged settings</returns>
     private static (Dictionary<string, string> env, List<string> args, Dictionary<string, string?> db) GetExecutableMergedSettings(PackageHelper.NamedExecutable executable, bool portableMode)
@@ -178,20 +343,11 @@ public static class PreloadSettingsLoader
                     target[kvp.Key] = kvp.Value;
         }
 
-        var paths = PreloadPaths;
-        if (portableMode)
-        {
-            if (PreloadDebug)
-                Console.WriteLine("Portable mode detected, using portable preload paths only");
-            paths = PortablePreloadPaths;
-        }
+        var (paths, isExplicitOverride) = GetSearchPaths(portableMode, PreloadSettingsFile, PreloadPaths, PortablePreloadPaths);
 
-        if (!string.IsNullOrWhiteSpace(PreloadSettingsFile) && PreloadSettingsFile.StartsWith("!"))
-        {
-            if (PreloadDebug)
-                Console.WriteLine($"Preload settings file specified with environment variable and exclamation mark, ignoring others");
-            paths = new[] { PreloadSettingsFile.Substring(1) };
-        }
+        // Portable preload paths are user-controlled (install directory or env var),
+        // so the security check is skipped for files in those locations.
+        var portablePathSet = new HashSet<string>(PortablePreloadPaths, StringComparer.OrdinalIgnoreCase);
 
         foreach (var path in paths)
         {
@@ -208,6 +364,15 @@ public static class PreloadSettingsLoader
                     Console.WriteLine($"Preload settings file does not exist, ignoring: {path}");
                 continue;
             }
+
+            // Verify that preload files in shared locations have restricted permissions.
+            // The security check is skipped for:
+            //   - Portable mode (all paths are user-controlled)
+            //   - The "!" prefix explicit env var override
+            //   - Files located alongside the binaries (install directory) or specified via env var,
+            //     since those are user-controlled locations even when not in portable mode.
+            if (!portableMode && !isExplicitOverride && !portablePathSet.Contains(path))
+                VerifyPreloadFileSecurity(path);
 
             var settings = LoadSettings(path);
 
@@ -250,22 +415,30 @@ public static class PreloadSettingsLoader
 
         args_generic.AddRange(args_specific);
 
-        // Remove duplicates from the arguments, preserve order
-        var mapped = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var args = new List<string>();
-
-        foreach (var value in args_generic)
-        {
-            var argname = GetArgumentName(value);
-            if (mapped.TryGetValue(argname, out var index))
-                args.RemoveAt(index);
-
-            mapped[argname] = args.Count;
-            args.Add(value);
-        }
+        // Remove duplicates from the arguments, keeping the last value for each name in last-occurrence order
+        var args = DeduplicateArguments(args_generic);
 
         var env = env_generic.ToDictionary(x => x.Key, x => x.Value ?? "");
         return (env, args, db_generic);
+    }
+
+    /// <summary>
+    /// Deduplicates arguments by name (case-insensitive), keeping the last occurrence of each argument
+    /// in the order of those last occurrences.
+    /// </summary>
+    internal static List<string> DeduplicateArguments(IReadOnlyList<string> source)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var args = new List<string>(source.Count);
+        for (var i = source.Count - 1; i >= 0; i--)
+        {
+            var value = source[i];
+            if (seen.Add(GetArgumentName(value)))
+                args.Add(value);
+        }
+
+        args.Reverse();
+        return args;
     }
 
     /// <summary>
@@ -360,11 +533,62 @@ public static class PreloadSettingsLoader
     }
 
     /// <summary>
+    /// Verifies that the parent directory of a preload settings file in a shared location
+    /// has restricted permissions unless the user has
+    /// opted in with <c>--allow-insecure-datafolder</c>.
+    /// </summary>
+    /// <param name="path">The path to the preload settings file.</param>
+    private static void VerifyPreloadFileSecurity(string path)
+    {
+        try
+        {
+            // The parent directory is the trust boundary: if an attacker can write to the
+            // directory, they can create or replace the file regardless of the file's own ACL.
+            var dir = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                return;
+
+            if (SystemIO.IO_OS.DirectoryHasPermissionUserRWOnly(new PathString(dir), false, out var dirDetail))
+                return;
+
+            if (!Util.AllowInsecureDataFolder() && !OperatingSystem.IsWindows() && new DirectoryInfo(dir).LinkTarget != null)
+                throw new UserInformationException(
+                    $"The directory '{dir}' holding the preload settings file '{path}' is a symbolic link, which is not accepted, because the link can be changed to point to another directory. " +
+                    $"Replace the link with the directory it points to, " +
+                    $"or run with --{Util.AllowInsecureDatafolderOption} to bypass this check if you understand the risks.",
+                    "InsecurePreloadFilePermissions");
+
+            if (!Util.AllowInsecureDataFolder())
+                throw new UserInformationException(
+                    $"The directory '{dir}' holding the preload settings file '{path}' is not securely protected ({dirDetail}). " +
+                    $"A preload file can inject environment variables, command-line arguments, and database settings into the application, " +
+                    $"so allowing untrusted write access to this directory is a security risk. " +
+                    $"Restrict the permissions on the directory to the current user, SYSTEM and Administrators only, " +
+                    $"or run with --{Util.AllowInsecureDatafolderOption} to bypass this check if you understand the risks.",
+                    "InsecurePreloadFilePermissions");
+
+            if (PreloadDebug)
+                Console.WriteLine($"Preload settings directory '{dir}' is not securely protected ({dirDetail}), but --allow-insecure-datafolder is set, continuing.");
+        }
+        catch (UserInformationException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // If we cannot read the permissions, log a warning but do not block startup,
+            // as the directory may be on a filesystem that does not support ACLs (e.g. FAT32).
+            if (PreloadDebug)
+                Console.WriteLine($"Failed to verify preload directory permissions for '{path}': {ex.Message}");
+        }
+    }
+
+    /// <summary>
     /// Maps the executable name to the preload settings key
     /// </summary>
     /// <param name="exe">The executable to map</param>
     /// <returns>The mapped name</returns>
-    private static string MapExecutableName(PackageHelper.NamedExecutable exe)
+    internal static string MapExecutableName(PackageHelper.NamedExecutable exe)
         => exe switch
         {
             PackageHelper.NamedExecutable.TrayIcon => "tray",
@@ -380,6 +604,12 @@ public static class PreloadSettingsLoader
             PackageHelper.NamedExecutable.ServerUtil => "serverutil",
             PackageHelper.NamedExecutable.Service => "service",
             PackageHelper.NamedExecutable.Agent => "agent",
+            PackageHelper.NamedExecutable.SecretTool => "secrettool",
+            PackageHelper.NamedExecutable.SourceTool => "sourcetool",
+            PackageHelper.NamedExecutable.DatabaseTool => "databasetool",
+            PackageHelper.NamedExecutable.ConfigureTool => "configuretool",
+            PackageHelper.NamedExecutable.SyncTool => "synctool",
+            PackageHelper.NamedExecutable.AutoTuneTool => "autotunetool",
             _ => AnyExecutableMarker,
         };
 

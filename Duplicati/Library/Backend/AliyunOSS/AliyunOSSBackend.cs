@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -26,6 +26,7 @@ using Duplicati.Library.Utility;
 using Duplicati.Library.Utility.Options;
 using System.Net;
 using System.Runtime.CompilerServices;
+using Duplicati.StreamUtil;
 
 namespace Duplicati.Library.Backend.AliyunOSS
 {
@@ -56,10 +57,10 @@ namespace Duplicati.Library.Backend.AliyunOSS
         {
             _timeouts = TimeoutOptionsHelper.Parse(options);
 
-            var uri = new Utility.Uri(url?.Trim());
+            var uri = new Utility.RelaxedUri(url?.Trim() ?? "");
             var prefix = uri.HostAndPath?.TrimPath();
 
-            var auth = AuthOptionsHelper.ParseWithAlias(options, uri, OSS_ACCESS_KEY_ID, OSS_ACCESS_KEY_SECRET)
+            var auth = AuthOptionsHelper.ParseWithAlias(options, uri.Username, uri.Password, OSS_ACCESS_KEY_ID, OSS_ACCESS_KEY_SECRET)
                 .RequireCredentials();
 
             _ossOptions = new AliyunOSSOptions()
@@ -92,7 +93,11 @@ namespace Duplicati.Library.Backend.AliyunOSS
         {
             var bucketName = _ossOptions.BucketName;
 
-            var prefix = $"{_ossOptions.Path.TrimPath()}";
+            // "backup" is a prefix of "backup2". The separator makes the list
+            // the folder, and the delimiter keeps a nested key out of it.
+            // An empty path lists the bucket root, so it has no prefix.
+            var folder = _ossOptions.Path.TrimPath() ?? string.Empty;
+            var prefix = folder.Length == 0 ? string.Empty : Util.AppendDirSeparator(folder, "/");
 
             var client = GetClient(false);
 
@@ -104,8 +109,10 @@ namespace Duplicati.Library.Backend.AliyunOSS
                 {
                     MaxKeys = 1000,
                     Marker = nextMarker,
-                    Prefix = prefix,
+                    Delimiter = "/",
                 };
+                if (prefix.Length > 0)
+                    listObjectsRequest.Prefix = prefix;
 
                 ObjectListing result;
                 try
@@ -130,8 +137,26 @@ namespace Duplicati.Library.Backend.AliyunOSS
 
                 foreach (var summary in result.ObjectSummaries)
                 {
-                    var fileName = Path.GetFileName(summary.Key);
-                    var time = summary.LastModified; // DateTimeOffset.Parse(summary.LastModified).ToLocalTime().DateTime;
+                    var key = summary.Key;
+                    if (string.IsNullOrEmpty(key))
+                        continue;
+
+                    // The key is the full object name. A nested key is not a file
+                    // in this folder, even when the server returns it anyway.
+                    string fileName;
+                    if (prefix.Length > 0)
+                    {
+                        if (!key.StartsWith(prefix, StringComparison.Ordinal))
+                            continue;
+                        fileName = key.Substring(prefix.Length);
+                    }
+                    else
+                        fileName = key;
+
+                    if (fileName.Length == 0 || fileName.IndexOf('/') >= 0)
+                        continue;
+
+                    var time = summary.LastModified;
                     yield return new FileEntry(fileName, summary.Size, time, time);
                 }
 
@@ -160,13 +185,15 @@ namespace Duplicati.Library.Backend.AliyunOSS
                 var bucketName = _ossOptions.BucketName;
                 var objectName = $"{_ossOptions.Path.TrimPath()}/{remotename}".TrimPath();
 
+                // The call blocks, so it is given no result: that runs it on the thread pool, where
+                // the timeout can give up waiting for it. Returning a task would run it here.
                 await Utility.Utility.WithTimeout(_timeouts.ShortTimeout, cancelToken, ct =>
                 {
                     var res = client.DeleteObject(bucketName, objectName);
-                    if (res?.HttpStatusCode != HttpStatusCode.OK)
-                        Logging.Log.WriteInformationMessage(LOGTAG, "Delete", "Delete object failed. it may have been deleted");
-                    return Task.CompletedTask;
-                });
+                    // OSS answers a delete with 204, also for an object that is not there
+                    if (res?.HttpStatusCode is not (HttpStatusCode.OK or HttpStatusCode.NoContent))
+                        Logging.Log.WriteInformationMessage(LOGTAG, "Delete", "Delete object answered {0}, it may have been deleted", res?.HttpStatusCode);
+                }).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -175,11 +202,8 @@ namespace Duplicati.Library.Backend.AliyunOSS
             }
         }
 
-        public Task TestAsync(CancellationToken cancelToken)
-        {
-            GetClient();
-            return Task.CompletedTask;
-        }
+        public Task TestAsync(bool alsoWrite, CancellationToken cancelToken)
+            => this.TestBackendAsync(alsoWrite, cancelToken);
 
         public Task CreateFolderAsync(CancellationToken cancelToken)
             // No need to create folders
@@ -203,7 +227,7 @@ namespace Duplicati.Library.Backend.AliyunOSS
                     ContentLength = stream.Length
                 };
 
-                using var timeoutStream = stream.ObserveReadTimeout(_timeouts.ReadWriteTimeout, false);
+                using var timeoutStream = stream.ObserveReadTimeout(_timeouts.ReadWriteTimeout, false, TimeoutMode.Gap);
                 var objectResult = await Task.Factory.FromAsync(
                     (cb, state) => client.BeginPutObject(bucketName, objectName, timeoutStream, metadata, cb, state),
                     client.EndPutObject,
@@ -227,9 +251,10 @@ namespace Duplicati.Library.Backend.AliyunOSS
 
             try
             {
+                // The callback is what completes the task, so it has to be passed on
                 var obj = await Utility.Utility.WithTimeout(_timeouts.ShortTimeout, cancelToken, async ct
                     => await Task.Factory.FromAsync(
-                        (cb, state) => client.BeginGetObject(bucketName, objectName, null, null),
+                        (cb, state) => client.BeginGetObject(bucketName, objectName, cb, state),
                         client.EndGetObject,
                         null).ConfigureAwait(false)
                     ).ConfigureAwait(false);
@@ -238,8 +263,12 @@ namespace Duplicati.Library.Backend.AliyunOSS
                     throw new Exception("Get failed");
 
                 using (var requestStream = obj.Content)
-                using (var timeoutStream = requestStream.ObserveWriteTimeout(_timeouts.ReadWriteTimeout, false))
-                    await Utility.Utility.CopyStreamAsync(requestStream, timeoutStream, cancelToken).ConfigureAwait(false);
+                using (var timeoutStream = requestStream.ObserveReadTimeout(_timeouts.ReadWriteTimeout, false, TimeoutMode.Call))
+                    await Utility.Utility.CopyStreamAsync(timeoutStream, stream, cancelToken).ConfigureAwait(false);
+            }
+            catch (OssException ex) when (string.Equals(ex.ErrorCode, "NoSuchKey", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new FileMissingException(ex);
             }
             catch (Exception ex)
             {
@@ -292,12 +321,19 @@ namespace Duplicati.Library.Backend.AliyunOSS
             }
         }
 
+        /// <inheritdoc/>
         public string DisplayName => Strings.OSSBackend.DisplayName;
 
+        /// <inheritdoc/>
         public string Description => Strings.OSSBackend.Description;
 
+        /// <inheritdoc/>
         public string ProtocolKey => "aliyunoss";
 
+        /// <inheritdoc/>
+        public bool SupportsStreaming => true;
+
+        /// <inheritdoc/>
         public IList<ICommandLineArgument> SupportedCommands
         {
             get

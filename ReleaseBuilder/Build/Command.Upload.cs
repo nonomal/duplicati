@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -90,7 +90,8 @@ public static partial class Command
         public static string CreatePackageJson(IEnumerable<CreatePackage.BuiltPackage> packages, RuntimeConfig rtcfg)
         {
             var entries = packages.Select(f => (f.Target.PackageTargetString, Entry: new PackageEntry(
-                url: $"https://updates.duplicati.com/{rtcfg.ReleaseInfo.Channel.ToString().ToLowerInvariant()}/{System.Web.HttpUtility.UrlEncode(Path.GetFileName(f.CreatedFile))}",
+                url: ReplaceVersionPlaceholders(rtcfg.Configuration.ExtraSettings.PackageUrls.First(), rtcfg.ReleaseInfo)
+                    .Replace("${FILENAME}", System.Web.HttpUtility.UrlEncode(Path.GetFileName(f.CreatedFile))),
                 filename: Path.GetFileName(f.CreatedFile),
                 md5: CalculateHash(f.CreatedFile, "md5"),
                 sha256: CalculateHash(f.CreatedFile, "sha256"),
@@ -99,6 +100,44 @@ public static partial class Command
             .ToDictionary(x => x.PackageTargetString, x => x.Entry);
 
             return System.Text.Json.JsonSerializer.Serialize(entries, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        }
+
+        /// <summary>
+        /// The number of attempts for each S3 request
+        /// </summary>
+        private const int S3MaxAttempts = 5;
+
+        /// <summary>
+        /// The delays between S3 attempts, indexed by the failed attempt number
+        /// </summary>
+        private static readonly TimeSpan[] S3RetryDelays = [
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(15),
+            TimeSpan.FromSeconds(30),
+            TimeSpan.FromSeconds(60)
+        ];
+
+        /// <summary>
+        /// Gets the delay to wait after the given failed S3 attempt
+        /// </summary>
+        /// <param name="attempt">The failed attempt number, starting at 1</param>
+        /// <returns>The delay</returns>
+        private static TimeSpan GetS3RetryDelay(int attempt)
+            => S3RetryDelays[Math.Min(attempt, S3RetryDelays.Length) - 1];
+
+        /// <summary>
+        /// Logs a failed S3 attempt
+        /// </summary>
+        /// <param name="operation">A description of the failed operation</param>
+        /// <param name="ex">The exception</param>
+        /// <param name="attempt">The failed attempt number, starting at 1</param>
+        private static void LogS3Failure(string operation, Exception ex, int attempt)
+        {
+            var next = attempt < S3MaxAttempts
+                ? $"retrying in {GetS3RetryDelay(attempt).TotalSeconds}s"
+                : "giving up";
+            var inner = ex.InnerException == null ? "" : $" ({ex.GetBaseException().Message})";
+            Console.WriteLine($"Attempt {attempt}/{S3MaxAttempts} to {operation} failed, {next}: {ex.GetType().Name}: {ex.Message}{inner}");
         }
 
         /// <summary>
@@ -136,7 +175,7 @@ public static partial class Command
                         file.Path,
                         rtcfg.Configuration.ConfigFiles.AwsUploadBucket,
                         $"{rtcfg.ReleaseInfo.Channel.ToString().ToLowerInvariant()}/{file.Name}"
-                    ), 3, TimeSpan.FromSeconds(1), CancellationToken.None);
+                    ), (ex, attempt) => LogS3Failure($"upload {file.Name}", ex, attempt), S3MaxAttempts, GetS3RetryDelay, CancellationToken.None);
 
                 var filesize = new FileInfo(file.Path).Length;
                 size += filesize;
@@ -156,7 +195,7 @@ public static partial class Command
                         source,
                         rtcfg.Configuration.ConfigFiles.AwsUploadBucket,
                         target
-                    ), 3, TimeSpan.FromSeconds(1), CancellationToken.None);
+                    ), (ex, attempt) => LogS3Failure($"copy {source} to {target}", ex, attempt), S3MaxAttempts, GetS3RetryDelay, CancellationToken.None);
             }
         }
 

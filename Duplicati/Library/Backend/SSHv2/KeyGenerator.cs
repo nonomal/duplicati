@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -117,9 +117,9 @@ namespace Duplicati.Library.Backend
             }
         }
 
-        private static IDictionary<string, string> OutputKey(byte[] private_key, byte[] public_key, string pem_template, string key_name, string username)
+        private static IDictionary<string, string?> OutputKey(byte[] private_key, byte[] public_key, string pem_template, string key_name, string? username)
         {
-            var res = new Dictionary<string, string>();
+            var res = new Dictionary<string, string?>();
 
             var b64_raw = Convert.ToBase64String(private_key);
             var sb = new StringBuilder();
@@ -132,7 +132,7 @@ namespace Duplicati.Library.Backend
 
             var b64 = sb.ToString().Trim();
             var pem = string.Format(pem_template, b64);
-            var uri = SSHv2.KEYFILE_URI + Duplicati.Library.Utility.Uri.UrlEncode(pem);
+            var uri = SSHv2.KEYFILE_URI + Duplicati.Library.Utility.UrlEncoding.UrlEncode(pem);
             var pub = key_name + " " + Convert.ToBase64String(public_key) + " " + username;
 
             res["privkey"] = b64_raw;
@@ -143,7 +143,7 @@ namespace Duplicati.Library.Backend
         }
 
         #region IWebModule implementation
-        public IDictionary<string, string> Execute(IDictionary<string, string> options)
+        public Task<IDictionary<string, string?>> Execute(IDictionary<string, string?> options, CancellationToken cancellationToken)
         {
             if (!options.TryGetValue(KEY_TYPE_NAME, out var keytype))
                 keytype = DEFAULT_KEYTYPE;
@@ -174,7 +174,7 @@ namespace Duplicati.Library.Backend
                     key.Modulus ?? []
                 };
 
-                return OutputKey(EncodeDER(privateEntries), EncodePEM(publicEntries), KEY_TEMPLATE_RSA, PUB_KEY_FORMAT_RSA, username);
+                return Task.FromResult(OutputKey(EncodeDER(privateEntries), EncodePEM(publicEntries), KEY_TEMPLATE_RSA, PUB_KEY_FORMAT_RSA, username));
             }
             else if (KEYTYPE_DSA.Equals(keytype, StringComparison.OrdinalIgnoreCase))
             {
@@ -195,7 +195,7 @@ namespace Duplicati.Library.Backend
                     key.Y ?? []
                 };
 
-                return OutputKey(EncodeDER(privateEntries), EncodePEM(publicEntries), KEY_TEMPLATE_DSA, PUB_KEY_FORMAT_DSA, username);
+                return Task.FromResult(OutputKey(EncodeDER(privateEntries), EncodePEM(publicEntries), KEY_TEMPLATE_DSA, PUB_KEY_FORMAT_DSA, username));
             }
             else
             {
@@ -209,8 +209,12 @@ namespace Duplicati.Library.Backend
         public IList<ICommandLineArgument> SupportedCommands => [
             new CommandLineArgument(KEY_KEYLEN, CommandLineArgument.ArgumentType.Integer, Strings.KeyGenerator.KeyLenShort, Strings.KeyGenerator.KeyLenLong, DEFAULT_KEYLEN.ToString(), null, new string[] {"1024", "2048"}),
             new CommandLineArgument(KEY_TYPE_NAME, CommandLineArgument.ArgumentType.Enumeration, Strings.KeyGenerator.KeyTypeShort, Strings.KeyGenerator.KeyTypeLong, DEFAULT_KEYTYPE, null, new string[] {KEYTYPE_DSA, KEYTYPE_RSA}),
-            new CommandLineArgument(KEY_USERNAME, CommandLineArgument.ArgumentType.Integer, Strings.KeyGenerator.KeyUsernameShort, Strings.KeyGenerator.KeyUsernameLong, DEFAULT_USERNAME),
+            new CommandLineArgument(KEY_USERNAME, CommandLineArgument.ArgumentType.String, Strings.KeyGenerator.KeyUsernameShort, Strings.KeyGenerator.KeyUsernameLong, DEFAULT_USERNAME),
         ];
+
+        public IDictionary<string, IDictionary<string, string?>> GetLookups()
+            => new Dictionary<string, IDictionary<string, string?>>();
+
         #endregion
     }
 }

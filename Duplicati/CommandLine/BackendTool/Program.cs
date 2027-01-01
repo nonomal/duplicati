@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -25,6 +25,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -44,7 +45,10 @@ namespace Duplicati.CommandLine.BackendTool
                 Library.AutoUpdater.PreloadSettingsLoader.ConfigurePreloadSettings(ref _args, Library.AutoUpdater.PackageHelper.NamedExecutable.BackendTool);
 
                 List<string> args = new List<string>(_args);
-                Dictionary<string, string> options = Library.Utility.CommandLineParser.ExtractOptions(args);
+                Dictionary<string, string?> options = Library.Utility.CommandLineParser.ExtractOptions(args);
+
+                // An AuthID is only sent to the built-in OAuth servers and the ones listed in the option
+                Library.Utility.OAuthServerAllowList.RestrictFromOptions(options);
 
                 if (!options.ContainsKey("auth_password") && !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("AUTH_PASSWORD")))
                     options["auth_password"] = System.Environment.GetEnvironmentVariable("AUTH_PASSWORD");
@@ -52,12 +56,12 @@ namespace Duplicati.CommandLine.BackendTool
                 if (!options.ContainsKey("auth_username") && !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("AUTH_USERNAME")))
                     options["auth_username"] = System.Environment.GetEnvironmentVariable("AUTH_USERNAME");
 
-                if (options.ContainsKey("tempdir") && !string.IsNullOrEmpty(options["tempdir"]))
-                    Library.Utility.TempFolder.SystemTempPath = options["tempdir"];
+                if (options.TryGetValue("tempdir", out var tempdir) && !string.IsNullOrEmpty(tempdir))
+                    Library.Utility.TempFolder.SystemTempPath = tempdir;
 
                 debugoutput = Duplicati.Library.Utility.Utility.ParseBoolOption(options, "debug-output");
 
-                string command = null;
+                string? command = null;
                 if (args.Count >= 2)
                 {
                     if (args[0].Equals("list", StringComparison.OrdinalIgnoreCase))
@@ -68,6 +72,10 @@ namespace Duplicati.CommandLine.BackendTool
                         command = "put";
                     else if (args[0].Equals("delete", StringComparison.OrdinalIgnoreCase))
                         command = "delete";
+                    else if (args[0].Equals("get-lock", StringComparison.OrdinalIgnoreCase) || args[0].Equals("getlock", StringComparison.OrdinalIgnoreCase))
+                        command = "get-lock";
+                    else if (args[0].Equals("set-lock", StringComparison.OrdinalIgnoreCase) || args[0].Equals("setlock", StringComparison.OrdinalIgnoreCase))
+                        command = "set-lock";
                     else if (args[0].Equals("create-folder", StringComparison.OrdinalIgnoreCase))
                         command = "create";
                     else if (args[0].Equals("createfolder", StringComparison.OrdinalIgnoreCase))
@@ -83,11 +91,14 @@ namespace Duplicati.CommandLine.BackendTool
                         Console.WriteLine();
                     }
 
-                    Console.WriteLine("Usage: <command> <protocol>://<username>:<password>@<path> [filename]");
+                    Console.WriteLine("Usage: <command> <protocol>://<username>:<password>@<path> [filename] [lock-duration]");
                     Console.WriteLine("Example: LIST ftp://user:pass@server/folder");
                     Console.WriteLine();
                     Console.WriteLine("Supported backends: " + string.Join(",", Duplicati.Library.DynamicLoader.BackendLoader.Keys));
-                    Console.WriteLine("Supported commands: GET PUT LIST DELETE CREATEFOLDER");
+                    Console.WriteLine("Supported commands: GET PUT LIST DELETE CREATEFOLDER GET-LOCK SET-LOCK");
+                    Console.WriteLine();
+                    Console.WriteLine("GET-LOCK requires a filename argument and prints the object lock expiration in ISO 8601 UTC (or 'null' if unset/unknown)");
+                    Console.WriteLine("SET-LOCK requires a filename and a lock duration timespan (e.g. 30D or 12h)");
 
                     return 200;
                 }
@@ -96,10 +107,10 @@ namespace Duplicati.CommandLine.BackendTool
                                where n is Library.Interface.IConnectionModule
                                select n).ToArray();
 
-                var uri = new Library.Utility.Uri(args[1]);
+                var uri = new Library.Utility.RelaxedUri(args[1]);
                 var qp = uri.QueryParameters;
 
-                var backendOpts = new Dictionary<string, string>();
+                var backendOpts = new Dictionary<string, string?>();
                 foreach (var k in qp.Keys.Cast<string>())
                     backendOpts[k] = qp[k];
 
@@ -169,6 +180,51 @@ namespace Duplicati.CommandLine.BackendTool
                             throw new UserInformationException(string.Format("too many arguments: {0}", string.Join(",", args)), "BackendToolTooManyArguments");
 
                         backend.PutAsync(Path.GetFileName(args[2]), args[2], CancellationToken.None).Await();
+
+                        return 0;
+                    }
+                    else if (command == "get-lock")
+                    {
+                        if (args.Count < 3)
+                            throw new UserInformationException("GET-LOCK requires a filename argument", "BackendToolGetLockRequiresAnArgument");
+                        if (args.Count > 3)
+                            throw new UserInformationException(string.Format("too many arguments: {0}", string.Join(",", args)), "BackendToolTooManyArguments");
+
+                        if (backend.GetCapabilityAsync<ILockingBackend>(CancellationToken.None).Await() is not { } lockingBackend)
+                            throw new ObjectLockNotSupportedException();
+
+                        var lockUntilUtc = lockingBackend.GetObjectLockUntilAsync(Path.GetFileName(args[2]), CancellationToken.None).Await();
+                        Console.WriteLine(lockUntilUtc.HasValue
+                            ? lockUntilUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture)
+                            : "null");
+
+                        return 0;
+                    }
+                    else if (command == "set-lock")
+                    {
+                        if (args.Count < 4)
+                            throw new UserInformationException("SET-LOCK requires a filename and a lock duration argument", "BackendToolSetLockRequiresArguments");
+                        if (args.Count > 4)
+                            throw new UserInformationException(string.Format("too many arguments: {0}", string.Join(",", args)), "BackendToolTooManyArguments");
+
+                        if (backend.GetCapabilityAsync<ILockingBackend>(CancellationToken.None).Await() is not { } lockingBackend)
+                            throw new ObjectLockNotSupportedException();
+
+                        TimeSpan lockDuration;
+                        try
+                        {
+                            lockDuration = Timeparser.ParseTimeSpan(args[3]);
+                        }
+                        catch (Exception ex)
+                        {
+                            throw new UserInformationException($"Invalid lock duration: {ex.Message}", "BackendToolInvalidLockTimespan");
+                        }
+
+                        if (lockDuration < TimeSpan.Zero)
+                            throw new UserInformationException("Lock duration must not be negative", "BackendToolNegativeLockTimespan");
+
+                        var lockUntilUtc = DateTime.UtcNow.Add(lockDuration);
+                        lockingBackend.SetObjectLockUntilAsync(Path.GetFileName(args[2]), lockUntilUtc, CancellationToken.None).Await();
 
                         return 0;
                     }

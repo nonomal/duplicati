@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -21,34 +21,42 @@
 using Duplicati.Library.Logging;
 using Duplicati.Server.Database;
 using Duplicati.WebserverCore.Abstractions;
+using Duplicati.WebserverCore.Abstractions.Notifications;
 using Duplicati.WebserverCore.Exceptions;
 using Duplicati.WebserverCore.Middlewares;
 
 namespace Duplicati.WebserverCore.Services;
 
-public class LoginProvider(ITokenFamilyStore repo, IJWTTokenProvider tokenProvider, JWTConfig jwtConfig, Connection connection) : ILoginProvider
+public class LoginProvider(ITokenFamilyStore repo, IJWTTokenProvider tokenProvider, JWTConfig jwtConfig, Connection connection, ILoginAttemptThrottle loginThrottle, ISigninTokenUseTracker signinTokenUseTracker, IWebsocketAccessor websocketAccessor) : ILoginProvider
 {
     private static readonly string LOGTAG = Log.LogTagFromType<LoginProvider>();
 
-    public async Task<(string AccessToken, string? RefreshToken)> PerformLoginWithSigninToken(string signinTokenString, bool issueRefreshToken, CancellationToken ct)
+    public async Task<(string AccessToken, string RefreshToken, string? Nonce)> PerformLoginWithSigninTokenAsync(string signinTokenString, bool shortLived, CancellationToken ct)
     {
         var signinToken = tokenProvider.ReadSigninToken(signinTokenString);
         var userId = signinToken.UserId;
-        if (!issueRefreshToken)
-            return (tokenProvider.CreateAccessToken(userId, tokenProvider.TemporaryFamilyId), null);
 
-        var tokenFamily = await repo.CreateTokenFamily(userId, ct);
+        // A signin token can end up where others can read it, so it only works once
+        if (!signinTokenUseTracker.TryMarkUsed(signinToken.TokenId, signinToken.Expiration))
+        {
+            Log.WriteWarningMessage(LOGTAG, "SigninTokenReuse", null, "A signin token was used more than once");
+            throw new UnauthorizedException("Signin token has already been used");
+        }
+
+        var tokenFamily = await repo.CreateTokenFamilyAsync(userId, ct);
+        var (refreshToken, nonce) = tokenProvider.CreateRefreshToken(userId, tokenFamily.Id, tokenFamily.Counter, shortLived);
 
         return (
             tokenProvider.CreateAccessToken(userId, tokenFamily.Id),
-            tokenProvider.CreateRefreshToken(userId, tokenFamily.Id, tokenFamily.Counter)
+            refreshToken,
+            nonce
         );
     }
 
-    public async Task<(string AccessToken, string RefreshToken)> PerformLoginWithRefreshToken(string refreshTokenString, CancellationToken ct)
+    public async Task<(string AccessToken, string RefreshToken, string? Nonce)> PerformLoginWithRefreshTokenAsync(string refreshTokenString, string? nonce, CancellationToken ct)
     {
-        var refreshToken = tokenProvider.ReadRefreshToken(refreshTokenString);
-        var tokenFamily = await repo.GetTokenFamily(refreshToken.UserId, refreshToken.TokenFamilyId, ct)
+        var refreshToken = tokenProvider.ReadRefreshToken(refreshTokenString, nonce);
+        var tokenFamily = await repo.GetTokenFamilyAsync(refreshToken.UserId, refreshToken.TokenFamilyId, ct)
             ?? throw new UnauthorizedException("Invalid refresh token");
 
         // Allow slight drift to adjust for cases where the browser refreshes
@@ -60,46 +68,56 @@ public class LoginProvider(ITokenFamilyStore repo, IJWTTokenProvider tokenProvid
         if (counterDiff < 0 || counterDiff > maxDrift)
         {
             Log.WriteWarningMessage(LOGTAG, "TokenFamilyReuse", null, $"Invalid refresh token counter: {tokenFamily.Counter} != {refreshToken.Counter}");
-            await repo.InvalidateTokenFamily(tokenFamily.UserId, tokenFamily.Id, ct);
+            await repo.InvalidateTokenFamilyAsync(tokenFamily.UserId, tokenFamily.Id, ct);
+            await websocketAccessor.CloseConnectionsForTokenFamilyAsync(tokenFamily.UserId, tokenFamily.Id);
             throw new UnauthorizedException("Token family re-use detected");
         }
 
-        tokenFamily = await repo.IncrementTokenFamily(tokenFamily, ct);
+        tokenFamily = await repo.IncrementTokenFamilyAsync(tokenFamily, ct);
+        var isShortLived = (refreshToken.Expiration - refreshToken.ValidFrom).TotalMinutes <= jwtConfig.RefreshTokenShortLivedDurationInMinutes + 1;
+        (var newRefreshToken, var newNonce) = tokenProvider.CreateRefreshToken(refreshToken.UserId, tokenFamily.Id, tokenFamily.Counter, isShortLived);
 
         return (
             tokenProvider.CreateAccessToken(refreshToken.UserId, tokenFamily.Id),
-            tokenProvider.CreateRefreshToken(refreshToken.UserId, tokenFamily.Id, tokenFamily.Counter)
+            newRefreshToken,
+            newNonce
         );
     }
 
-    public async Task<(string AccessToken, string? RefreshToken)> PerformLoginWithPassword(string password, bool issueRefreshToken, CancellationToken ct)
+    public async Task<(string AccessToken, string RefreshToken, string? Nonce)> PerformLoginWithPasswordAsync(string password, bool shortLived, CancellationToken ct)
     {
-        if (!connection.ApplicationSettings.VerifyWebserverPassword(password))
+        if (!await loginThrottle.VerifyAsync(() => connection.ApplicationSettings.VerifyWebserverPassword(password), ct))
             throw new UnauthorizedException("Invalid password");
 
         var userId = "webserver";
-        if (!issueRefreshToken)
-            return (tokenProvider.CreateAccessToken(userId, tokenProvider.TemporaryFamilyId), null);
-
-        var tokenFamily = await repo.CreateTokenFamily(userId, ct);
+        var tokenFamily = await repo.CreateTokenFamilyAsync(userId, ct);
+        var (refreshToken, nonce) = tokenProvider.CreateRefreshToken(userId, tokenFamily.Id, tokenFamily.Counter, shortLived);
 
         return (
             tokenProvider.CreateAccessToken(userId, tokenFamily.Id),
-            tokenProvider.CreateRefreshToken(userId, tokenFamily.Id, tokenFamily.Counter)
+            refreshToken,
+            nonce
         );
     }
 
-    public async Task PerformLogoutWithRefreshToken(string refreshTokenString, CancellationToken ct)
+    public async Task PerformLogoutWithRefreshTokenAsync(string refreshTokenString, string? nonce, CancellationToken ct)
     {
-        var token = tokenProvider.ReadRefreshToken(refreshTokenString);
-        await repo.InvalidateTokenFamily(token.UserId, token.TokenFamilyId, ct);
+        var token = tokenProvider.ReadRefreshToken(refreshTokenString, nonce);
+        await repo.InvalidateTokenFamilyAsync(token.UserId, token.TokenFamilyId, ct);
+        await websocketAccessor.CloseConnectionsForTokenFamilyAsync(token.UserId, token.TokenFamilyId);
     }
 
-    public async Task PerformCompleteLogout(string userId, CancellationToken ct)
+    public async Task PerformCompleteLogoutAsync(string userId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(userId))
-            await repo.InvalidateAllTokens(ct);
+        {
+            await repo.InvalidateAllTokensAsync(ct);
+            await websocketAccessor.CloseConnectionsForAllTokenFamiliesAsync();
+        }
         else
-            await repo.InvalidateAllTokenFamilies(userId, ct);
+        {
+            await repo.InvalidateAllTokenFamiliesAsync(userId, ct);
+            await websocketAccessor.CloseConnectionsForUserAsync(userId);
+        }
     }
 }

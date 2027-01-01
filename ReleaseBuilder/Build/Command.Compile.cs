@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -64,14 +64,27 @@ public static partial class Command
         /// <param name="buildDir">The folder where builds should be placed</param>
         /// <param name="sourceProjects">The projects to build</param>
         /// <param name="windowsOnlyProjects">Projects that are only for the Windows targets</param>
+        /// <param name="ephemeralProjects">Projects that are only built for collecting outputs</param>
         /// <param name="buildTargets">The targets to build</param>
         /// <param name="releaseInfo">The release info to use for the build</param>
         /// <param name="keepBuilds">A flag that allows re-using existing builds</param>
+        /// <param name="rtcfg">The runtime configuration</param>
         /// <param name="useHostedBuilds">A flag that allows using hosted builds</param>
         /// <param name="disableCleanSource">A flag that allows skipping the clean source step</param>
-        /// <param name="rtcfg">The runtime configuration</param>
         /// <returns>A task that completes when the build is done</returns>
-        public static async Task BuildProjects(string baseDir, string buildDir, Dictionary<InterfaceType, IEnumerable<string>> sourceProjects, IEnumerable<string> windowsOnlyProjects, IEnumerable<PackageTarget> buildTargets, ReleaseInfo releaseInfo, bool keepBuilds, RuntimeConfig rtcfg, bool useHostedBuilds, bool disableCleanSource, bool allowAssemblyMismatch)
+        public static async Task BuildProjects(
+            string baseDir,
+            string buildDir,
+            Dictionary<InterfaceType, IEnumerable<string>> sourceProjects,
+            IEnumerable<string> windowsOnlyProjects,
+            IEnumerable<string> ephemeralProjects,
+            IEnumerable<PackageTarget> buildTargets,
+            ReleaseInfo releaseInfo,
+            bool keepBuilds,
+            RuntimeConfig rtcfg,
+            bool useHostedBuilds,
+            bool disableCleanSource,
+             bool allowAssemblyMismatch)
         {
             // For tracing, create a log folder and store all logs there
             var logFolder = Path.Combine(buildDir, "logs");
@@ -94,7 +107,7 @@ public static partial class Command
                 // Make sure there is no cache from previous builds
                 if (!disableCleanSource)
                     await RemoveAllBuildTempFolders(baseDir).ConfigureAwait(false);
-                verifyRootJson = await Verify.AnalyzeProject(Path.Combine(baseDir, "Duplicati.sln")).ConfigureAwait(false);
+                verifyRootJson = await Verify.AnalyzeProject(Path.Combine(baseDir, "Duplicati.slnx")).ConfigureAwait(false);
             }
 
             foreach ((var target, var outputFolder) in buildOutputFolders)
@@ -132,8 +145,10 @@ public static partial class Command
                     if (!sourceProjects.TryGetValue(target.Interface, out var buildProjects))
                         throw new InvalidOperationException($"No projects found for {target.Interface}");
 
+                    var updateHelperProject = buildProjects.FirstOrDefault(IsUpdateHelperProject);
                     var actualBuildProjects = buildProjects
                         .Where(x => target.OS == OSType.Windows || !windowsOnlyProjects.Contains(x))
+                        .Where(x => !IsUpdateHelperProject(x))
                         .ToList();
 
                     var incorrectAssemblyVersions = new Dictionary<string, HashSet<Version>>();
@@ -193,15 +208,17 @@ public static partial class Command
                             }
                             return c >= 0;
                         });
-                        // EnvHelper.CopyDirectory(buildfolder, tmpfolder, true);
                         Directory.Delete(buildfolder, true);
                     }
+
+                    if (updateHelperProject != null)
+                        await PublishUpdateHelper(updateHelperProject, tmpfolder, buildDir, logFolder, archstring, target, releaseInfo, buildTime);
 
                     // Perform any post-build steps, cleaning and signing as needed
                     await PostCompile.PrepareTargetDirectory(baseDir, tmpfolder, target, rtcfg, keepBuilds);
                     await Verify.VerifyTargetDirectory(tmpfolder, target);
-                    await Verify.VerifyExecutables(tmpfolder, actualBuildProjects, target);
-                    await Verify.VerifyDuplicatedVersionsAreMaxVersions(tmpfolder, verifyRootJson);
+                    await Verify.VerifyExecutables(tmpfolder, actualBuildProjects.Except(ephemeralProjects), target);
+                    await Verify.VerifyDuplicatedVersionsAreMaxVersions(tmpfolder, verifyRootJson, allowAssemblyMismatch);
 
                     if (incorrectAssemblyVersions.Count > 0)
                     {
@@ -209,7 +226,8 @@ public static partial class Command
                         foreach (var file in incorrectAssemblyVersions.Keys.Order())
                             Console.WriteLine($"  {file}: {string.Join(", ", incorrectAssemblyVersions[file].OrderByDescending(x => x))}");
 
-                        throw new InvalidOperationException($"Incorrect assembly versions found in {target.BuildTargetString}");
+                        if (!allowAssemblyMismatch)
+                            throw new InvalidOperationException($"Incorrect assembly versions found in {target.BuildTargetString}");
                     }
 
                     // Move the final build to the output folder
@@ -218,6 +236,62 @@ public static partial class Command
 
                 Console.WriteLine("Completed!");
             }
+        }
+
+        /// <summary>
+        /// Publishes the update helper as a self-contained, trimmed, single-file executable and copies it into the build folder.
+        /// The helper replaces the installed files, so it cannot share the runtime with the installation.
+        /// </summary>
+        /// <param name="project">The helper project file</param>
+        /// <param name="buildFolder">The folder the build is assembled in</param>
+        /// <param name="buildDir">The root build folder, for the scratch output</param>
+        /// <param name="logFolder">The log folder</param>
+        /// <param name="archstring">The .NET RID</param>
+        /// <param name="target">The build target</param>
+        /// <param name="releaseInfo">The release info</param>
+        /// <param name="buildTime">The build time string used for log names</param>
+        private static async Task PublishUpdateHelper(string project, string buildFolder, string buildDir, string logFolder, string archstring, PackageTarget target, ReleaseInfo releaseInfo, string buildTime)
+        {
+            var scratch = Path.Combine(buildDir, target.BuildTargetString + "-helper");
+            if (Directory.Exists(scratch))
+                Directory.Delete(scratch, true);
+
+            string logNameFn(int pid, bool isStdOut)
+                => $"{Path.GetFileNameWithoutExtension(project)}-{target.BuildTargetString}.{buildTime}.{(isStdOut ? "stdout" : "stderr")}.log";
+
+            var command = new string[] {
+                "dotnet", "publish", project,
+                "--configuration", "Release",
+                "--output", scratch,
+                "--runtime", archstring,
+                "--self-contained", "true",
+                "-p:PublishSingleFile=true",
+                "-p:PublishTrimmed=true",
+                "-p:IncludeNativeLibrariesForSelfExtract=true",
+                "-p:EnableCompressionInSingleFile=true",
+                $"-p:AssemblyVersion={releaseInfo.Version}",
+                $"-p:Version={releaseInfo.Version}-{releaseInfo.Channel}-{releaseInfo.Timestamp:yyyyMMdd}",
+            };
+
+            Console.WriteLine($"Publishing update helper for {target.BuildTargetString} ...");
+            await ProcessHelper.ExecuteWithLog(
+                command,
+                workingDirectory: buildFolder,
+                logFolder: logFolder,
+                logFilename: logNameFn).ConfigureAwait(false);
+
+            var exeName = Path.GetFileNameWithoutExtension(project) + (target.OS == OSType.Windows ? ".exe" : "");
+            var published = Path.Combine(scratch, exeName);
+            if (!File.Exists(published))
+                throw new FileNotFoundException($"The published update helper was not found: {published}");
+
+            var size = new FileInfo(published).Length;
+            if (size > UpdateHelperMaxSize)
+                throw new InvalidOperationException($"The update helper for {target.BuildTargetString} is {size / (1024 * 1024)} MB, which exceeds the limit of {UpdateHelperMaxSize / (1024 * 1024)} MB; a dependency has probably crept in");
+
+            Console.WriteLine($"Update helper for {target.BuildTargetString} is {size / 1024} KB");
+            File.Copy(published, Path.Combine(buildFolder, exeName), true);
+            Directory.Delete(scratch, true);
         }
 
         /// <summary>

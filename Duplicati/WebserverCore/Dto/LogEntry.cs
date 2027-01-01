@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -51,7 +51,7 @@ public sealed record LogEntry
     /// <summary>
     /// The message ID
     /// </summary>
-    public required string MessageID { get; init; }
+    public required string? MessageID { get; init; }
 
     /// <summary>
     /// The message ID
@@ -76,7 +76,7 @@ public sealed record LogEntry
     /// <summary>
     /// The task ID, if any
     /// </summary>
-    public required string TaskID { get; init; }
+    public required string? TaskID { get; init; }
 
     /// <summary>
     /// Convert the internal record to a DTO record

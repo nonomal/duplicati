@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -18,8 +18,6 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
-
-#nullable enable
 
 using System;
 using System.Threading.Tasks;
@@ -56,9 +54,16 @@ public interface IQueuedTask
     /// <summary>
     /// Updates the throttle speeds for the task.
     /// </summary>
-    /// <param name="uploadSpeed">The upload speed to set.</param>
-    /// <param name="downloadSpeed">The download speed to set.</param>
-    void UpdateThrottleSpeeds(string? uploadSpeed, string? downloadSpeed);
+    /// <param name="uploadSpeed">The server's upload limit, which the running tasks share.</param>
+    /// <param name="downloadSpeed">The server's download limit, which the running tasks share.</param>
+    Task UpdateThrottleSpeedsAsync(string? uploadSpeed, string? downloadSpeed);
+
+    /// <summary>
+    /// The number of running tasks that share the server's speed limits, so each gets an equal part.
+    /// Only a task whose controller runs in another process uses it; the others take their transfers
+    /// from the same limits. A task that does not use the limits ignores it.
+    /// </summary>
+    int ThrottleShares { get; set; }
     /// <summary>
     /// The time when the task was starting to execute.
     /// </summary>
@@ -70,18 +75,18 @@ public interface IQueuedTask
     /// <summary>
     /// Stops the task.
     /// </summary>
-    void Stop();
+    Task StopAsync();
     /// <summary>
     /// Aborts the task.
     /// </summary>
-    void Abort();
+    Task AbortAsync();
     /// <summary>
     /// Pauses the task.
     /// </summary>
     /// <param name="alsoTransfers">If true, also pauses transfers.</param>
-    void Pause(bool alsoTransfers);
+    Task PauseAsync(bool alsoTransfers);
     /// <summary>
     /// Resumes the task.
     /// </summary>
-    void Resume();
+    Task ResumeAsync();
 }

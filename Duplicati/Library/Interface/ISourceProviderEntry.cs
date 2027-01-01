@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -25,7 +25,6 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-#nullable enable
 
 namespace Duplicati.Library.Interface;
 
@@ -75,13 +74,11 @@ public interface ISourceProviderEntry
     /// </summary>
     FileAttributes Attributes { get; }
     /// <summary>
-    /// The minor metadata of the file, should be less than 1KB
+    /// True if the entry is a special file, false otherwise: a block device, and for entries from
+    /// the Linux and macOS snapshots also a character device, a FIFO or a socket. A backup leaves
+    /// such an entry out, unless it is a meta entry.
     /// </summary>
-    Dictionary<string, string> MinorMetadata { get; }
-    /// <summary>
-    /// True if the file is a block device, false otherwise
-    /// </summary>
-    bool IsBlockDevice { get; }
+    bool IsSpecialFile { get; }
     /// <summary>
     /// True if the file is a character device, false otherwise
     /// </summary>
@@ -103,11 +100,9 @@ public interface ISourceProviderEntry
     Task<Stream> OpenRead(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Opens the metadata for reading
+    /// The minor metadata of the file, should be less than 1KB
     /// </summary>
-    /// <param name="cancellationToken">A token that can be used to cancel the operation</param>
-    /// <returns>A stream that can be read</returns>
-    Task<Stream?> OpenMetadataRead(CancellationToken cancellationToken);
+    Task<Dictionary<string, string?>> GetMinorMetadata(CancellationToken cancellationToken);
 
     /// <summary>
     /// Checks if the specified file exists

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -26,6 +26,7 @@ using System.IO;
 using System.Net.Http;
 using Duplicati.Library.Utility;
 using System.Threading;
+using Timeout = System.Threading.Timeout;
 
 namespace Duplicati.Library.UsageReporter
 {
@@ -89,6 +90,7 @@ namespace Duplicati.Library.UsageReporter
                                         timeoutToken.CancelAfter(TimeSpan.FromSeconds(UPLOAD_OPERATION_TIMEOUT_SECONDS));
 
                                         using var client = HttpClientHelper.CreateClient();
+                                        // Explicitly keeping the default 100s timeout
                                         using var response = await client.UploadStream(request, timeoutToken.Token);
                                         rc = (int)response.StatusCode;
                                     }

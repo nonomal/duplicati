@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2025, The Duplicati Team
+﻿// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,22 +19,24 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Security.Authentication;
-using System.Text;
+using System.Security.Cryptography.X509Certificates;
 using Duplicati.Library.Common.IO;
 using Duplicati.Library.Interface;
 using Duplicati.Library.Logging;
 using Duplicati.Library.Utility;
 using Duplicati.Library.Utility.Options;
 using FluentFTP;
+using FluentFTP.BouncyCastle;
 using FluentFTP.Client.BaseClient;
 using FluentFTP.Exceptions;
 using CoreUtility = Duplicati.Library.Utility.Utility;
-using Uri = System.Uri;
+using Duplicati.StreamUtil;
+
+[assembly: InternalsVisibleTo("Duplicati.UnitTest")]
 
 namespace Duplicati.Library.Backend
 {
@@ -49,7 +51,7 @@ namespace Duplicati.Library.Backend
     /// but overides the default configuration values to match the old names(prefixed with a) and the backedn
     /// name being "aftp" rather than ftp.
     /// </summary>
-    public class FTP : IStreamingBackend
+    public class FTP : IStreamingBackend, IRenameEnabledBackend
     {
         private static readonly string LogTag = Log.LogTagFromType(typeof(FTP));
         /// <summary>
@@ -67,7 +69,30 @@ namespace Duplicati.Library.Backend
         /// <summary>
         /// The default SSL protocols
         /// </summary>
-        private static readonly SslProtocols DEFAULT_SSL_PROTOCOLS = SslProtocols.None; // NOTE: None means "use system default"        
+        private static readonly SslProtocols DEFAULT_SSL_PROTOCOLS = SslProtocols.None; // NOTE: None means "use system default"
+        /// <summary>
+        /// The default TLS implementation
+        /// </summary>
+        private const FtpTlsImplementation DEFAULT_TLS_IMPLEMENTATION = FtpTlsImplementation.Auto;
+
+        /// <summary>
+        /// The TLS implementation used for FTPS
+        /// </summary>
+        public enum FtpTlsImplementation
+        {
+            /// <summary>
+            /// The system TLS, switching to Bouncy Castle when the server requires the data connections to resume the TLS session of the control connection
+            /// </summary>
+            Auto,
+            /// <summary>
+            /// The TLS of the system, through .NET
+            /// </summary>
+            System,
+            /// <summary>
+            /// Bouncy Castle, which resumes the TLS session of the control connection on each data connection, with TLS 1.2
+            /// </summary>
+            BouncyCastle
+        }
 
         /// <summary>
         /// Configuration key for the flag to ignore the PureFTPd limit issue, suppressing the exceptions.
@@ -87,6 +112,10 @@ namespace Duplicati.Library.Backend
         /// The configuration key for the FTP SSL protocols
         /// </summary>
         protected virtual string CONFIG_KEY_FTP_SSL_PROTOCOLS => "ftp-ssl-protocols";
+        /// <summary>
+        /// The configuration key for the TLS implementation
+        /// </summary>
+        protected virtual string CONFIG_KEY_FTP_TLS_IMPLEMENTATION => "ftp-tls-implementation";
         /// <summary>
         /// The configuration key for the FTP upload delay
         /// </summary>
@@ -136,15 +165,6 @@ namespace Duplicati.Library.Backend
         private static string CONFIG_KEY_FTP_LEGACY_USESSL => "use-ssl";
 
         /// <summary>
-        /// The test file name used to test access permissions
-        /// </summary>
-        private const string TEST_FILE_NAME = "duplicati-access-privileges-test.tmp";
-        /// <summary>
-        /// The test file content used to test access permissions
-        /// </summary>
-        private const string TEST_FILE_CONTENT = "This file is used by Duplicati to test access permissions and can be safely deleted.";
-
-        /// <summary>
         /// The default data connection type as a string
         /// </summary>
         protected static readonly string DEFAULT_DATA_CONNECTION_TYPE_STRING = DEFAULT_DATA_CONNECTION_TYPE.ToString();
@@ -156,6 +176,10 @@ namespace Duplicati.Library.Backend
         /// The default SSL protocols as a string
         /// </summary>
         protected static readonly string DEFAULT_SSL_PROTOCOLS_STRING = DEFAULT_SSL_PROTOCOLS.ToString();
+        /// <summary>
+        /// The default TLS implementation as a string
+        /// </summary>
+        protected static readonly string DEFAULT_TLS_IMPLEMENTATION_STRING = DEFAULT_TLS_IMPLEMENTATION.ToString();
         /// <summary>
         /// The default upload delay as a string
         /// </summary>
@@ -182,6 +206,14 @@ namespace Duplicati.Library.Backend
         /// </summary>
         private readonly FtpConfig _ftpConfig;
         /// <summary>
+        /// The TLS implementation chosen with the option
+        /// </summary>
+        private readonly FtpTlsImplementation _tlsImplementation;
+        /// <summary>
+        /// The flag to indicate if the SSL protocols chosen with the option allow TLS 1.2, which Bouncy Castle uses
+        /// </summary>
+        private readonly bool _sslProtocolsAllowTls12;
+        /// <summary>
         /// The wait time after each upload before checking the file size
         /// </summary>
         private readonly TimeSpan _uploadWaitTime;
@@ -206,6 +238,11 @@ namespace Duplicati.Library.Backend
         /// </summary>
         private readonly SslOptionsHelper.SslCertificateOptions _sslOptions;
         /// <summary>
+        /// The cached SSL certificate validator built from <see cref="_sslOptions"/>.
+        /// Reused across certificate validation events to avoid per-handshake allocation.
+        /// </summary>
+        private readonly SslCertificateValidator _sslValidator;
+        /// <summary>
         /// The timeout options to use
         /// </summary>
         private readonly TimeoutOptionsHelper.Timeouts _timeouts;
@@ -227,7 +264,7 @@ namespace Duplicati.Library.Backend
         /// <summary>
         /// The server initial working directory
         /// </summary>
-        private string? _initialCwd;
+        internal string? _initialCwd;
 
         /// <inheritdoc />
         public virtual IList<ICommandLineArgument> SupportedCommands =>
@@ -239,6 +276,7 @@ namespace Duplicati.Library.Backend
                 new CommandLineArgument(CONFIG_KEY_FTP_DATA_CONNECTION_TYPE, CommandLineArgument.ArgumentType.Enumeration, Strings.DescriptionFtpDataConnectionTypeShort, Strings.DescriptionFtpDataConnectionTypeLong, DEFAULT_DATA_CONNECTION_TYPE_STRING, null, Enum.GetNames(typeof(FtpDataConnectionType))),
                 new CommandLineArgument(CONFIG_KEY_FTP_ENCRYPTION_MODE, CommandLineArgument.ArgumentType.Enumeration, Strings.DescriptionFtpEncryptionModeShort, Strings.DescriptionFtpEncryptionModeLong, DEFAULT_ENCRYPTION_MODE_STRING, null, Enum.GetNames(typeof(FtpEncryptionMode))),
                 new CommandLineArgument(CONFIG_KEY_FTP_SSL_PROTOCOLS, CommandLineArgument.ArgumentType.Flags, Strings.DescriptionSslProtocolsShort, Strings.DescriptionSslProtocolsLong, DEFAULT_SSL_PROTOCOLS_STRING, null, Enum.GetNames(typeof(SslProtocols))),
+                new CommandLineArgument(CONFIG_KEY_FTP_TLS_IMPLEMENTATION, CommandLineArgument.ArgumentType.Enumeration, Strings.DescriptionTlsImplementationShort, Strings.DescriptionTlsImplementationLong, DEFAULT_TLS_IMPLEMENTATION_STRING, null, Enum.GetNames(typeof(FtpTlsImplementation))),
                 new CommandLineArgument(CONFIG_KEY_FTP_UPLOAD_DELAY, CommandLineArgument.ArgumentType.Timespan, Strings.DescriptionUploadDelayShort, Strings.DescriptionUploadDelayLong, DEFAULT_UPLOAD_DELAY_STRING),
                 new CommandLineArgument(CONFIG_KEY_FTP_LOGTOCONSOLE, CommandLineArgument.ArgumentType.Boolean, Strings.DescriptionLogToConsoleShort, Strings.DescriptionLogToConsoleLong),
                 new CommandLineArgument(CONFIG_KEY_FTP_LOGPRIVATEINFOTOCONSOLE, CommandLineArgument.ArgumentType.Boolean, Strings.DescriptionLogPrivateInfoToConsoleShort, Strings.DescriptionLogPrivateInfoToConsoleLong, "false"),
@@ -258,6 +296,7 @@ namespace Duplicati.Library.Backend
         {
             // TODO: Remove this constructor once static properties are introduced on IBackend
             _sslOptions = null!;
+            _sslValidator = null!;
             _timeouts = null!;
             _ftpConfig = null!;
             _url = null!;
@@ -269,15 +308,60 @@ namespace Duplicati.Library.Backend
         /// </summary>
         /// <param name="url">Configured url.</param>
         /// <param name="options">Configured options. cannot be null.</param>
-        [SuppressMessage("ReSharper", "VirtualMemberCallInConstructor")] // The behavior of accessing the virtual properties is as expected
+        /// <summary>
+        /// The parts of an ftp url that the backend connects with.
+        /// </summary>
+        /// <param name="Url">The sanitized url: the ftp scheme, no credentials, no query, and a path that ends with a separator.</param>
+        /// <param name="Username">The user from the url, or null when it has none.</param>
+        /// <param name="Password">The password from the url, or null when it has none.</param>
+        internal readonly record struct FtpUrl(Uri Url, string? Username, string? Password);
+
+        /// <summary>
+        /// Splits an ftp url into the parts the backend needs. The scheme of the sanitized
+        /// url is always ftp, so the ftps and aftp spellings end up the same way.
+        /// </summary>
+        /// <param name="url">The url to split.</param>
+        /// <returns>The parts the backend needs.</returns>
+        internal static FtpUrl ParseFtpUrl(string url)
+        {
+            // The previous parser started the query at the first '?' and the backend dropped
+            // it. System.Uri has no query for the ftp scheme and keeps the '?' in the path
+            // instead, which would point the backup at a folder named after the options, so
+            // the query comes off the string before it is parsed. For aftp and ftps, which
+            // System.Uri does not know, this only removes what would have been the query.
+            var queryStart = url.IndexOf('?');
+            var u = new Uri(queryStart < 0 ? url : url.Substring(0, queryStart));
+            u.RequireHost(url);
+            u.RequireNoFragment(url);
+
+            // The user info is not decoded, so it is decoded here.
+            var userinfo = u.UserInfo.Split(new[] { ':' }, 2);
+            var username = userinfo.Length > 0 && userinfo[0].Length > 0 ? Uri.UnescapeDataString(userinfo[0]) : null;
+            var password = userinfo.Length > 1 ? Uri.UnescapeDataString(userinfo[1]) : null;
+
+            // The port is carried over as it is. It is -1 for aftp and ftps, which have no
+            // registered default, and becomes 21 on the way out because the sanitized url is
+            // always ftp. The separator goes on the path rather than on the assembled url,
+            // which is where it ended up before.
+            var builder = new UriBuilder
+            {
+                Scheme = "ftp",
+                Host = u.Host,
+                Port = u.Port,
+                Path = Util.AppendDirSeparator(u.AbsolutePath, "/")
+            };
+
+            return new FtpUrl(builder.Uri, username, password);
+        }
+
         public FTP(string url, Dictionary<string, string?> options)
         {
             _sslOptions = SslOptionsHelper.Parse(options);
+            _sslValidator = new SslCertificateValidator(_sslOptions.AcceptAllCertificates, _sslOptions.AcceptSpecificCertificateHashes, _sslOptions.IgnoreRevocationFailure);
 
-            var u = new Utility.Uri(url);
-            u.RequireHost();
+            var u = ParseFtpUrl(url);
 
-            var auth = AuthOptionsHelper.Parse(options, u);
+            var auth = AuthOptionsHelper.Parse(options, u.Username, u.Password);
             if (auth.HasUsername)
             {
                 _userInfo = new NetworkCredential()
@@ -290,9 +374,7 @@ namespace Duplicati.Library.Backend
                     _userInfo.Password = auth.Password;
             }
 
-            var parsedurl = u.SetScheme("ftp").SetQuery(null).SetCredentials(null, null).ToString();
-            parsedurl = Util.AppendDirSeparator(parsedurl, "/");
-            _url = new Uri(parsedurl);
+            _url = u.Url;
 
             _listVerify = !CoreUtility.ParseBoolOption(options, CONFIG_KEY_DISABLE_UPLOAD_VERIFY);
             _relativePaths = ProtocolKey == "ftp"
@@ -333,6 +415,8 @@ namespace Duplicati.Library.Backend
             _logPrivateInfoToConsole = CoreUtility.ParseBoolOption(options, CONFIG_KEY_FTP_LOGPRIVATEINFOTOCONSOLE);
             _diagnosticsLog = CoreUtility.ParseBoolOption(options, CONFIG_KEY_FTP_LOGDIAGNOSTICS);
             _timeouts = TimeoutOptionsHelper.Parse(options);
+            _tlsImplementation = CoreUtility.ParseEnumOption(options, CONFIG_KEY_FTP_TLS_IMPLEMENTATION, DEFAULT_TLS_IMPLEMENTATION);
+            _sslProtocolsAllowTls12 = sslProtocols == SslProtocols.None || sslProtocols.HasFlag(SslProtocols.Tls12);
 
             _ftpConfig = new FtpConfig
             {
@@ -341,8 +425,14 @@ namespace Duplicati.Library.Backend
                 SslProtocols = sslProtocols,
                 LogToConsole = _logToConsole,
                 ValidateAnyCertificate = _sslOptions.AcceptAllCertificates,
-                Noop = true
+                ValidateCertificateRevocation = !_sslOptions.AcceptAllCertificates && !_sslOptions.IgnoreRevocationFailure,
+                Noop = true,
+                // A % is a part of the name here, but the client refuses a path that looks like it is escaped
+                SanitizeUrlEncoding = false
             };
+
+            if (_tlsImplementation == FtpTlsImplementation.BouncyCastle)
+                UseBouncyCastle();
 
             _IgnorePureFTPdLimitIssue = CoreUtility.ParseBoolOption(options, CONFIG_KEY_FTP_IGNORE_PUREFTP);
 
@@ -353,14 +443,30 @@ namespace Duplicati.Library.Backend
         public async IAsyncEnumerable<IFileEntry> ListAsync([EnumeratorCancellation] CancellationToken cancelToken)
         {
             FtpListItem[] items;
+            AsyncFtpClient? client = null;
+            var remotePath = string.Empty;
             try
             {
-                var client = await CreateClient(cancelToken).ConfigureAwait(false);
-                var remotePath = PreparePathForClient(null);
+                client = await CreateClient(cancelToken).ConfigureAwait(false);
+                remotePath = PreparePathForClient(null);
 
-                items = await Utility.Utility.WithTimeout(_timeouts.ListTimeout, cancelToken, ct =>
-                    client.GetListing(remotePath, FtpListOption.Modify | FtpListOption.Size, ct)
-                ).ConfigureAwait(false);
+                try
+                {
+                    items = await Utility.Utility.WithTimeout(_timeouts.ListTimeout, cancelToken, ct =>
+                        client.GetListing(remotePath, FtpListOption.Modify | FtpListOption.Size, ct)
+                    ).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    if (!await CanSwitchToBouncyCastleAsync(cancelToken).ConfigureAwait(false))
+                        throw;
+
+                    SwitchToBouncyCastle();
+                    client = await CreateClient(cancelToken).ConfigureAwait(false);
+                    items = await Utility.Utility.WithTimeout(_timeouts.ListTimeout, cancelToken, ct =>
+                        client.GetListing(remotePath, FtpListOption.Modify | FtpListOption.Size, ct)
+                    ).ConfigureAwait(false);
+                }
 
                 if (client.ServerType == FtpServer.PureFTPd)
                 {
@@ -377,9 +483,9 @@ namespace Duplicati.Library.Backend
             }
             catch (Exception e)
             {
-                if (TranslateException(null, ref e))
-                    throw e;
-
+                TranslateException(null, e);
+                if (client != null && await IsFolderMissingAsync(client, remotePath, e, cancelToken).ConfigureAwait(false))
+                    throw new FolderMissingException(Strings.MissingFolderError(_url.AbsolutePath, e.Message), e);
                 throw;
             }
 
@@ -444,10 +550,29 @@ namespace Duplicati.Library.Backend
                 try { streamLen = input.Length; }
                 catch (NotSupportedException) { }
 
-                using var timeoutStream = input.ObserveReadTimeout(_timeouts.ReadWriteTimeout, false);
-                var status = await client.UploadStream(timeoutStream, clientRemoteName, createRemoteDir: false, token: cancelToken, progress: null).ConfigureAwait(false);
-                if (status != FtpStatus.Success)
-                    throw new UserInformationException(Strings.ErrorWriteFile(remotename, $"Status is {status}"), "FtpPutFailure");
+                async Task UploadAsync(AsyncFtpClient uploadClient)
+                {
+                    using var timeoutStream = input.ObserveReadTimeout(_timeouts.ReadWriteTimeout, false, TimeoutMode.Gap);
+                    var status = await uploadClient.UploadStream(timeoutStream, clientRemoteName, createRemoteDir: false, token: cancelToken, progress: null).ConfigureAwait(false);
+                    if (status != FtpStatus.Success)
+                        throw new UserInformationException(Strings.ErrorWriteFile(remotename, $"Status is {status}, the server replied: {uploadClient.LastReply.Code} {uploadClient.LastReply.Message}"), "FtpPutFailure");
+                }
+
+                var startPosition = input.CanSeek ? input.Position : -1;
+                try
+                {
+                    await UploadAsync(client).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    if (startPosition < 0 || !await CanSwitchToBouncyCastleAsync(cancelToken).ConfigureAwait(false))
+                        throw;
+
+                    SwitchToBouncyCastle();
+                    input.Position = startPosition;
+                    client = await CreateClient(cancelToken).ConfigureAwait(false);
+                    await UploadAsync(client).ConfigureAwait(false);
+                }
 
                 // Wait for the upload, if required
                 if (_uploadWaitTime.Ticks > 0)
@@ -463,9 +588,7 @@ namespace Duplicati.Library.Backend
             }
             catch (Exception e)
             {
-                if (TranslateException(remotename, ref e))
-                    throw e;
-
+                TranslateException(remotename, e);
                 throw;
             }
         }
@@ -484,15 +607,34 @@ namespace Duplicati.Library.Backend
             {
                 var client = await CreateClient(cancelToken).ConfigureAwait(false);
                 var clientRemoteName = PreparePathForClient(remotename);
-                await using var inputStream = await Utility.Utility.WithTimeout(_timeouts.ShortTimeout, cancelToken, ct => client.OpenRead(clientRemoteName, token: ct)).ConfigureAwait(false);
-                await using var timeoutStream = inputStream.ObserveReadTimeout(_timeouts.ReadWriteTimeout);
-                await CoreUtility.CopyStreamAsync(inputStream, output, false, cancelToken).ConfigureAwait(false);
+
+                async Task DownloadAsync(AsyncFtpClient downloadClient)
+                {
+                    // DownloadStream reads the server's reply after the transfer, which OpenRead
+                    // leaves on the control connection, so a failed transfer is noticed
+                    await using var timeoutStream = output.ObserveWriteTimeout(_timeouts.ReadWriteTimeout, false, TimeoutMode.Gap);
+                    if (!await downloadClient.DownloadStream(timeoutStream, clientRemoteName, token: cancelToken).ConfigureAwait(false))
+                        throw new UserInformationException(Strings.ErrorReadFile(remotename, downloadClient.LastReply.ErrorMessage), "FtpGetFailure");
+                }
+
+                // The server refuses the data connection before any data is sent, so nothing was written yet
+                try
+                {
+                    await DownloadAsync(client).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    if (!await CanSwitchToBouncyCastleAsync(cancelToken).ConfigureAwait(false))
+                        throw;
+
+                    SwitchToBouncyCastle();
+                    client = await CreateClient(cancelToken).ConfigureAwait(false);
+                    await DownloadAsync(client).ConfigureAwait(false);
+                }
             }
             catch (Exception e)
             {
-                if (TranslateException(remotename, ref e))
-                    throw e;
-
+                TranslateException(remotename, e);
                 throw;
             }
         }
@@ -517,9 +659,7 @@ namespace Duplicati.Library.Backend
             }
             catch (Exception e)
             {
-                if (TranslateException(remotename, ref e))
-                    throw e;
-
+                TranslateException(remotename, e);
                 throw;
             }
 
@@ -531,10 +671,12 @@ namespace Duplicati.Library.Backend
         /// <inheritdoc />
         public Task<string[]> GetDNSNamesAsync(CancellationToken cancelToken) => Task.FromResult(new[] { _url.Host });
 
-        /// <inheritdoc />
-        public async Task TestAsync(CancellationToken cancellationToken)
-        {
+        /// <inheritdoc/>
+        public bool SupportsStreaming => true;
 
+        /// <inheritdoc />
+        public async Task TestAsync(bool alsoWrite, CancellationToken cancellationToken)
+        {
             // Start with a simple list and pureFTP detection
             try
             {
@@ -550,9 +692,7 @@ namespace Duplicati.Library.Backend
             }
             catch (Exception e)
             {
-                if (TranslateException(null, ref e))
-                    throw e;
-
+                TranslateException(null, e);
                 throw;
             }
 
@@ -571,74 +711,13 @@ namespace Duplicati.Library.Backend
             }
             catch (Exception e)
             {
-                if (TranslateException(null, ref e))
-                    throw e;
-
+                TranslateException(null, e);
                 throw;
             }
 
-            // Remove the file if it exists
-            try
-            {
-                if (await ListAsync(cancellationToken).AnyAsync(entry => entry.Name == TEST_FILE_NAME, cancellationToken: cancellationToken).ConfigureAwait(false))
-                    await DeleteAsync(TEST_FILE_NAME, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception e)
-            {
-                if (TranslateException(TEST_FILE_NAME, ref e))
-                    throw e;
-
-                throw new UserInformationException(Strings.ErrorDeleteFile(TEST_FILE_NAME, e.Message), "TestPreparationError");
-            }
-
-            // Test write permissions
-            using (var testStream = new MemoryStream(Encoding.UTF8.GetBytes(TEST_FILE_CONTENT)))
-            {
-                try
-                {
-                    await PutAsync(TEST_FILE_NAME, testStream, cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception e)
-                {
-                    // Do not pass the filename here because a not-found should be treated as folder-not-found
-                    if (TranslateException(null, ref e))
-                        throw e;
-
-                    throw new UserInformationException(Strings.ErrorWriteFile(TEST_FILE_NAME, e.Message), "TestWriteError");
-                }
-            }
-
-            // Test read permissions
-            using (var testStream = new MemoryStream())
-            {
-                try
-                {
-                    await GetAsync(TEST_FILE_NAME, testStream, cancellationToken).ConfigureAwait(false);
-                    var readValue = Encoding.UTF8.GetString(testStream.ToArray());
-                    if (readValue != TEST_FILE_CONTENT)
-                        throw new Exception("Test file corrupted.");
-                }
-                catch (Exception e)
-                {
-                    if (TranslateException(TEST_FILE_NAME, ref e))
-                        throw e;
-
-                    throw new UserInformationException(Strings.ErrorReadFile(TEST_FILE_NAME, e.Message), "TestReadError");
-                }
-            }
-
-            // Cleanup
-            try
-            {
-                await DeleteAsync(TEST_FILE_NAME, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception e)
-            {
-                if (TranslateException(TEST_FILE_NAME, ref e))
-                    throw e;
-
-                throw new UserInformationException(Strings.ErrorDeleteFile(TEST_FILE_NAME, e.Message), "TestCleanupError");
-            }
+            // Test the read/write permissions in folder
+            if (alsoWrite)
+                await this.TestReadWritePermissionsAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -675,8 +754,7 @@ namespace Duplicati.Library.Backend
             }
             catch (Exception ex)
             {
-                if (TranslateException(null, ref ex))
-                    throw ex;
+                TranslateException(null, ex);
                 throw;
             }
         }
@@ -732,31 +810,131 @@ namespace Duplicati.Library.Backend
         }
 
         /// <summary>
+        /// Checks if the server refused a data connection because it did not resume the TLS session of the
+        /// control connection. vsftpd with require_ssl_reuse answers 522, and FileZilla Server 425 "TLS session
+        /// of data connection not resumed". .NET does not resume a TLS 1.3 session there, and with several
+        /// connections to the same server it may resume the session of another one, so Bouncy Castle, which
+        /// resumes the session of its own control connection, is used when the TLS implementation is left on auto.
+        /// The same is done when a TLS 1.3 upload is aborted with 426, see <see cref="IsRefusalBouncyCastleAvoids"/>.
+        /// </summary>
+        /// <param name="cancellationToken">The cancellation token</param>
+        /// <returns><c>true</c> if the operation can be tried again with Bouncy Castle</returns>
+        private async Task<bool> CanSwitchToBouncyCastleAsync(CancellationToken cancellationToken)
+        {
+            var client = _client;
+            if (_tlsImplementation != FtpTlsImplementation.Auto || _ftpConfig.CustomStream != null || !_sslProtocolsAllowTls12 || client == null || !client.IsEncrypted)
+                return false;
+
+            var reply = client.LastReply;
+            // The server may accept the transfer and then drop the data connection,
+            // leaving the refusal unread on the control connection
+            if (reply.Code == "125" || reply.Code == "150")
+            {
+                try
+                {
+                    reply = await Utility.Utility.WithTimeout(_timeouts.ShortTimeout, cancellationToken, ct => client.GetReply(ct)).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    return false;
+                }
+            }
+
+            return IsRefusalBouncyCastleAvoids(reply.Code, reply.Message, client.SslProtocol);
+        }
+
+        /// <summary>
+        /// Checks if a reply is a refusal that the Bouncy Castle TLS implementation avoids. Besides the refused
+        /// session resumption, vsftpd answers 426 "Failure reading network stream" when a TLS 1.3 data connection
+        /// made with the system TLS is reset after the upload, although the client sent its close_notify.
+        /// </summary>
+        /// <param name="code">The reply code</param>
+        /// <param name="message">The reply message</param>
+        /// <param name="sslProtocol">The TLS version of the control connection</param>
+        /// <returns><c>true</c> if the operation can be tried again with Bouncy Castle</returns>
+        internal static bool IsRefusalBouncyCastleAvoids(string code, string message, SslProtocols sslProtocol)
+            => code == "522"
+                || (code == "425" && message.Contains("resum", StringComparison.OrdinalIgnoreCase))
+                || (code == "426" && sslProtocol == SslProtocols.Tls13);
+
+        /// <summary>
+        /// Closes the client and makes the next client use Bouncy Castle for TLS
+        /// </summary>
+        private void SwitchToBouncyCastle()
+        {
+            Log.WriteInformationMessage(LogTag, "FtpBouncyCastleFallback", Strings.SwitchToBouncyCastle(_client?.LastReply.Message ?? string.Empty, CONFIG_KEY_FTP_TLS_IMPLEMENTATION));
+            UseBouncyCastle();
+            _client?.Dispose();
+            _client = null;
+        }
+
+        /// <summary>
+        /// Makes new clients use Bouncy Castle for TLS
+        /// </summary>
+        private void UseBouncyCastle()
+        {
+            _ftpConfig.CustomStream = typeof(BouncyCastleFtpStream);
+            // A session the server offers is still resumed. Servers that only use session tickets, as those written
+            // in Go do, have none to offer to Bouncy Castle, and a server that insists on one refuses the connection.
+            _ftpConfig.CustomStreamConfig = new BouncyCastleFtpConfig { RequireSessionResumption = false };
+        }
+
+        /// <summary>
+        /// Gets the policy errors for a certificate validation event.
+        /// A custom TLS stream, such as Bouncy Castle, reports its errors as a message, which FluentFTP
+        /// turns into a name mismatch whatever the error was, so the errors are found from the chain
+        /// and the host name instead.
+        /// </summary>
+        /// <param name="e">The event arguments.</param>
+        /// <returns>The policy errors.</returns>
+        private SslPolicyErrors GetPolicyErrors(FtpSslValidationEventArgs e)
+        {
+            if (string.IsNullOrEmpty(e.PolicyErrorMessage))
+                return e.PolicyErrors;
+
+            // Without a chain error, the host name is the only other thing the stream checks
+            if (e.Chain == null || e.Chain.ChainStatus.All(x => x.Status == X509ChainStatusFlags.NoError))
+                return SslPolicyErrors.RemoteCertificateNameMismatch;
+
+            var errors = SslPolicyErrors.RemoteCertificateChainErrors;
+            if (e.Certificate is X509Certificate2 certificate && !ServerCertificateValidation.MatchesHost(certificate, _url.Host))
+                errors |= SslPolicyErrors.RemoteCertificateNameMismatch;
+
+            return errors;
+        }
+
+        /// <summary>
         /// Handle the certificate validation event.
         /// </summary>
         /// <param name="control">The FTP client.</param>
         /// <param name="e">The event arguments.</param>
-        private void HandleValidateCertificate(BaseFtpClient control, FtpSslValidationEventArgs e)
+        internal void HandleValidateCertificate(BaseFtpClient control, FtpSslValidationEventArgs e)
         {
-            if (e.PolicyErrors == SslPolicyErrors.None || _sslOptions.AcceptAllCertificates)
+            // Without a certificate option, accept what the TLS stack accepted, which includes the revocation check.
+            // A rejected certificate still goes to the validator, which reports it.
+            var policyErrors = GetPolicyErrors(e);
+            if (policyErrors == SslPolicyErrors.None && !_sslOptions.AcceptAllCertificates && _sslOptions.AcceptSpecificCertificateHashes.Length == 0 && !_sslOptions.IgnoreRevocationFailure)
             {
                 e.Accept = true;
                 return;
             }
 
-            e.Accept = false;
+            // Delegate to the cached shared validator which handles accept-all, specific hashes
+            // and the ignore-revocation-failure option consistently across backends.
             try
             {
-                var certHash = (_sslOptions.AcceptSpecificCertificateHashes != null && _sslOptions.AcceptSpecificCertificateHashes.Length > 0) ? e.Certificate?.GetCertHashString() : null;
-                if (certHash != null && _sslOptions.AcceptSpecificCertificateHashes != null && _sslOptions.AcceptSpecificCertificateHashes.Any(hash => !string.IsNullOrEmpty(hash) && certHash.Equals(hash, StringComparison.OrdinalIgnoreCase)))
-                    e.Accept = true;
+                e.Accept = _sslValidator.ValidateServerCertificate(control, e.Certificate, e.Chain, policyErrors);
+            }
+            catch (SslCertificateValidator.InvalidCertificateException)
+            {
+                e.Accept = false;
+                throw;
             }
             catch
             {
+                e.Accept = false;
+                throw;
             }
-
-            if (e.Accept == false && e.Certificate != null)
-                throw new SslCertificateValidator.InvalidCertificateException(e.Certificate?.GetCertHashString() ?? "<unknown>", e.PolicyErrors);
         }
 
         /// <summary>
@@ -766,15 +944,16 @@ namespace Duplicati.Library.Backend
         /// <param name="cwdFlag">A flag to override the CWD strategy.</param>
         /// <param name="client">The FTP client, if not using the class instance.</param>
         /// <returns>The prepared path.</returns>
-        private string PreparePathForClient(string? path, bool? cwdFlag = null, AsyncFtpClient? client = null)
+        internal string PreparePathForClient(string? path, bool? cwdFlag = null, AsyncFtpClient? client = null)
         {
             client = client ?? _client;
             if (cwdFlag ?? _useCwdNames)
                 return string.IsNullOrWhiteSpace(path)
                     ? string.Empty
-                    : Uri.UnescapeDataString(path);
+                    : path;
 
-            var remotePath = _url.AbsolutePath.TrimEnd('/');
+            // Only the url is escaped. A % in a file name, or in the folder from the server, is a part of the name
+            var remotePath = Uri.UnescapeDataString(_url.AbsolutePath).TrimEnd('/');
             if (_relativePaths)
             {
                 if (client == null)
@@ -785,12 +964,12 @@ namespace Duplicati.Library.Backend
             }
 
             if (string.IsNullOrEmpty(path))
-                return Uri.UnescapeDataString(remotePath);
+                return remotePath;
 
             if (path.StartsWith("/", StringComparison.Ordinal))
-                return Uri.UnescapeDataString(path);
+                return path;
 
-            return Uri.UnescapeDataString(remotePath + "/" + path);
+            return remotePath + "/" + path;
         }
 
         /// <summary>
@@ -798,8 +977,7 @@ namespace Duplicati.Library.Backend
         /// </summary>
         /// <param name="filename">The filename provided.</param>
         /// <param name="ex">The exception to translate.</param>
-        /// <returns>True if the exception was translated, otherwise false.</returns>
-        private bool TranslateException(string? filename, ref Exception ex)
+        private void TranslateException(string? filename, Exception ex)
         {
             if (ex.InnerException != null && (ex.InnerException is FtpCommandException || ex.InnerException is SslCertificateValidator.InvalidCertificateException))
                 ex = ex.InnerException;
@@ -810,13 +988,61 @@ namespace Duplicati.Library.Backend
                     ? new FolderMissingException(Strings.MissingFolderError(_url.AbsolutePath, ftpEx.Message), ftpEx)
                     : new FileMissingException(Strings.FileMissingError(filename, ftpEx.Message), ftpEx);
 
-                return true;
+                throw ex;
             }
 
             if (ex is SslCertificateValidator.InvalidCertificateException)
-                return true;
+                throw ex;
+        }
 
-            return false;
+        /// <summary>
+        /// Checks whether a listing failed because the folder does not exist. Some servers do not answer
+        /// 550 or 450 for a missing folder, for example pyftpdlib answers 501 to MLSD, so the folder is
+        /// looked up with CWD when the server refused the listing with another code.
+        /// </summary>
+        /// <param name="client">The client that tried the listing.</param>
+        /// <param name="remotePath">The listed path, empty when the client lists its working directory.</param>
+        /// <param name="ex">The exception the listing failed with.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns><c>true</c> if the folder does not exist.</returns>
+        private async Task<bool> IsFolderMissingAsync(AsyncFtpClient client, string remotePath, Exception ex, CancellationToken cancellationToken)
+        {
+            if (ex.InnerException is FtpCommandException)
+                ex = ex.InnerException;
+
+            // An empty path is the working directory, which the client has already changed into
+            if (ex is not FtpCommandException || string.IsNullOrWhiteSpace(remotePath) || !client.IsConnected)
+                return false;
+
+            try
+            {
+                return !await Utility.Utility.WithTimeout(_timeouts.ShortTimeout, cancellationToken, ct =>
+                    client.DirectoryExists(remotePath, ct)
+                ).ConfigureAwait(false);
+            }
+            catch (Exception probeEx) when (probeEx is not OperationCanceledException)
+            {
+                return false;
+            }
+        }
+
+        public async Task RenameAsync(string oldname, string newname, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var client = await CreateClient(cancellationToken).ConfigureAwait(false);
+                await Utility.Utility.WithTimeout(_timeouts.ShortTimeout, cancellationToken, async ct =>
+                {
+                    var oldPath = PreparePathForClient(oldname, false, client);
+                    var newPath = PreparePathForClient(newname, false, client);
+                    await client.Rename(oldPath, newPath, ct).ConfigureAwait(false);
+                }).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                TranslateException(oldname, e);
+                throw;
+            }
         }
 
         private sealed class DiagnosticsLogger : IFtpLogger

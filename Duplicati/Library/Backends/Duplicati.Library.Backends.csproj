@@ -1,20 +1,23 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
     <Description>Central reference to all backends</Description>
     <RootNamespace>Duplicati.Library.Backend</RootNamespace>
-    <Copyright>Copyright © 2025 Team Duplicati, MIT license</Copyright>
+    <Copyright>Copyright © 2026 Team Duplicati, MIT license</Copyright>
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Backend\DrimeCloud\Duplicati.Library.Backend.DrimeCloud.csproj" />
     <ProjectReference Include="..\Backend\Filejump\Duplicati.Library.Backend.Filejump.csproj" />
     <ProjectReference Include="..\Backend\Filen\Duplicati.Library.Backend.Filen.csproj" />
+    <ProjectReference Include="..\Backend\Internxt\Duplicati.Library.Backend.Internxt.csproj" />
     <ProjectReference Include="..\Backend\AzureBlob\Duplicati.Library.Backend.AzureBlob.csproj" />
     <ProjectReference Include="..\Backend\Backblaze\Duplicati.Library.Backend.Backblaze.csproj" />
     <ProjectReference Include="..\Backend\Box\Duplicati.Library.Backend.Box.csproj" />
     <ProjectReference Include="..\Backend\SMB\Duplicati.Library.Backend.SMB.csproj" />
-    <ProjectReference Include="..\Backend\CloudFiles\Duplicati.Library.Backend.CloudFiles.csproj" />
+    <ProjectReference Include="..\Backend\Duplicati\Duplicati.Library.Backend.Duplicati.csproj" />
     <ProjectReference Include="..\Backend\Dropbox\Duplicati.Library.Backend.Dropbox.csproj" />
     <ProjectReference Include="..\Backend\File\Duplicati.Library.Backend.File.csproj" />
     <ProjectReference Include="..\Backend\FTP\Duplicati.Library.Backend.FTP.csproj" />
@@ -28,13 +31,17 @@
     <ProjectReference Include="..\Backend\Rclone\Duplicati.Library.Backend.Rclone.csproj" />
     <ProjectReference Include="..\Backend\S3\Duplicati.Library.Backend.S3.csproj" />
     <ProjectReference Include="..\Backend\SharePoint\Duplicati.Library.Backend.SharePoint.csproj" />
-    <ProjectReference Include="..\Backend\Sia\Duplicati.Library.Backend.Sia.csproj" />
     <ProjectReference Include="..\Backend\SSHv2\Duplicati.Library.Backend.SSHv2.csproj" />
     <ProjectReference Include="..\Backend\Storj\Duplicati.Library.Backend.Storj.csproj" />
+    <ProjectReference Include="..\Backend\Raid\Duplicati.Library.Backend.Raid.csproj" />
+    <ProjectReference Include="..\Backend\CommandLine\Duplicati.Library.Backend.CommandLine.csproj" />
     <ProjectReference Include="..\Backend\TahoeLAFS\Duplicati.Library.Backend.TahoeLAFS.csproj" />
     <ProjectReference Include="..\Backend\TencentCOS\Duplicati.Library.Backend.TencentCOS.csproj" />
     <ProjectReference Include="..\Backend\WEBDAV\Duplicati.Library.Backend.WEBDAV.csproj" />
     <ProjectReference Include="..\Backend\AliyunOSS\Duplicati.Library.Backend.AliyunOSS.csproj" />
+    <ProjectReference Include="..\SourceProvider\DiskImage\Duplicati.Library.SourceProvider.DiskImage.csproj" />
+    <ProjectReference Include="..\SourceProvider\Builtin\Duplicati.Library.SourceProvider.Builtin.csproj" />
+    <ProjectReference Include="../../../proprietary/LoaderHelper/Duplicati.Proprietary.LoaderHelper.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,40 +1,41 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a 
-// copy of this software and associated documentation files (the "Software"), 
-// to deal in the Software without restriction, including without limitation 
-// the rights to use, copy, modify, merge, publish, distribute, sublicense, 
-// and/or sell copies of the Software, and to permit persons to whom the 
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
 // Software is furnished to do so, subject to the following conditions:
-// 
-// The above copyright notice and this permission notice shall be included in 
+//
+// The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS 
-// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, 
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE 
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Duplicati.Library.Interface;
-using Duplicati.Library.RestAPI;
 using Duplicati.Server;
 using Duplicati.Server.Database;
 using Duplicati.Server.Serialization;
 using Duplicati.Server.Serialization.Interface;
 using Duplicati.WebserverCore.Abstractions;
+using Duplicati.WebserverCore.Dto;
 using Duplicati.WebserverCore.Exceptions;
+using Duplicati.WebserverCore.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Duplicati.WebserverCore.Endpoints.V1.Backup;
 
 public class BackupGet : IEndpointV1
 {
-    private record GetBackupResultDto(Dto.ScheduleDto? Schedule, Dto.BackupDto Backup, Dictionary<string, string> DisplayNames);
+    public record GetBackupResultDto(Dto.ScheduleDto? Schedule, Dto.BackupDto Backup, Dictionary<string, string> DisplayNames);
 
     public static void Map(RouteGroupBuilder group)
     {
@@ -42,20 +43,24 @@ public class BackupGet : IEndpointV1
             => ExecuteGet(connection, GetBackup(connection, id)))
             .RequireAuthorization();
 
-        group.MapGet("/backup/{id}/files", ([FromServices] Connection connection, [FromServices] IQueueRunnerService queueRunnerService, [FromRoute] string id, [FromQuery] string? filter, [FromQuery] string? time, [FromQuery(Name = "all-versions")] bool? allVersions, [FromQuery(Name = "prefix-only")] bool? prefixOnly, [FromQuery(Name = "folder-contents")] bool? folderContents)
-            => ExecuteGetFiles(queueRunnerService, GetBackup(connection, id), filter, time, allVersions ?? false, prefixOnly ?? false, folderContents ?? false, new Dictionary<string, string>()))
+        group.MapGet("/backup/{id}/files", ([FromServices] Connection connection, [FromServices] IQueueRunnerService queueRunnerService, [FromRoute] string id, [FromQuery] string? filter, [FromQuery] string? time, [FromQuery(Name = "all-versions")] bool? allVersions, [FromQuery(Name = "prefix-only")] bool? prefixOnly, [FromQuery(Name = "folder-contents")] bool? folderContents, [FromQuery(Name = "missing-only")] bool? missingOnly)
+            => ExecuteGetFilesAsync(queueRunnerService, GetBackup(connection, id), filter, time, allVersions ?? false, prefixOnly ?? false, folderContents ?? false, missingOnly ?? false, new Dictionary<string, string>()))
             .RequireAuthorization();
 
-        group.MapGet("/backup/{id}/log", ([FromServices] Connection connection, [FromRoute] string id, [FromQuery] long? offset, [FromQuery] long? pagesize)
-            => ExecuteGetLog(connection, GetBackup(connection, id), offset, pagesize ?? 100))
+        group.MapGet("/backup/{id}/log", ([FromServices] Connection connection, [FromServices] IDatabaseLockTracker databaseLockTracker, [FromRoute] string id, [FromQuery] long? offset, [FromQuery] long? pagesize)
+            => ExecuteGetLog(connection, databaseLockTracker, GetBackup(connection, id), offset, pagesize ?? 100))
             .RequireAuthorization();
 
-        group.MapGet("/backup/{id}/remotelog", ([FromServices] Connection connection, [FromRoute] string id, [FromQuery] long? offset, [FromQuery] long? pagesize)
-            => ExecuteGetRemotelog(connection, GetBackup(connection, id), offset, pagesize ?? 100))
+        group.MapGet("/backup/{id}/combined-log", ([FromServices] Connection connection, [FromServices] IDatabaseLockTracker databaseLockTracker, [FromRoute] string id, [FromQuery] long? offset, [FromQuery] long? pagesize)
+            => ExecuteGetCombinedLog(connection, databaseLockTracker, GetBackup(connection, id), offset, pagesize ?? 100))
+            .RequireAuthorization();
+
+        group.MapGet("/backup/{id}/remotelog",([FromServices] Connection connection, [FromServices] IDatabaseLockTracker databaseLockTracker, [FromRoute] string id, [FromQuery] long? offset, [FromQuery] long? pagesize)
+            => ExecuteGetRemotelog(connection, databaseLockTracker, GetBackup(connection, id), offset, pagesize ?? 100))
             .RequireAuthorization();
 
         group.MapGet("/backup/{id}/filesets", ([FromServices] Connection connection, [FromServices] IQueueRunnerService queueRunnerService, [FromRoute] string id, [FromQuery(Name = "include-metadata")] bool? includeMetadata, [FromQuery(Name = "from-remote-only")] bool? fromRemoteOnly)
-            => ExecuteGetFilesets(queueRunnerService, GetBackup(connection, id), includeMetadata ?? false, fromRemoteOnly ?? false))
+            => ExecuteGetFilesetsAsync(queueRunnerService, GetBackup(connection, id), includeMetadata ?? false, fromRemoteOnly ?? false))
             .RequireAuthorization();
 
         group.MapGet("/backup/{id}/export-argsonly", ([FromServices] Connection connection, [FromRoute] string id, [FromQuery(Name = "export-passwords")] bool? exportPasswords, [FromQuery] string? passphrase)
@@ -66,21 +71,10 @@ public class BackupGet : IEndpointV1
             => ExecuteGetExportCmdline(connection, GetBackup(connection, id), exportPasswords ?? false))
             .RequireAuthorization();
 
-        group.MapGet("/backup/{id}/export", ([FromServices] Connection connection, [FromServices] IHttpContextAccessor httpContextAccessor, [FromServices] IJWTTokenProvider jWTTokenProvider, [FromRoute] string id, [FromQuery(Name = "export-passwords")] bool? exportPasswords, [FromQuery] string? passphrase, [FromQuery] string token, CancellationToken ct) =>
-        {
-            // Custom authorization check
-            var singleOperationToken = jWTTokenProvider.ReadSingleOperationToken(token);
-            if (singleOperationToken.Operation != "export")
-                throw new UnauthorizedException("Invalid operation");
-
-            var (data, filename) = ExecuteGetExport(connection, GetBackup(connection, id), exportPasswords ?? false, passphrase);
-            var resp = httpContextAccessor.HttpContext!.Response;
-
-            resp.ContentLength = data.Length;
-            resp.ContentType = "application/octet-stream";
-            resp.Headers.Append("Content-Disposition", $"attachment; filename={filename}");
-            resp.Body.WriteAsync(data, ct);
-        });
+        // The passphrase is in the request body, so it is not part of the address
+        group.MapPost("/backup/{id}/export", async ([FromServices] Connection connection, [FromServices] IHttpContextAccessor httpContextAccessor, [FromRoute] string id, [FromBody] Dto.ExportBackupInputDto input, CancellationToken ct)
+            => await WriteExportAsync(connection, httpContextAccessor.HttpContext!.Response, id, input.ExportPasswords ?? false, input.Passphrase, ct).ConfigureAwait(false))
+            .RequireAuthorization();
 
         group.MapGet("/backup/{id}/isdbusedelsewhere", ([FromServices] Connection connection, [FromRoute] string id)
             => ExecuteGetIsdbUsedElsewhere(GetBackup(connection, id)))
@@ -94,13 +88,25 @@ public class BackupGet : IEndpointV1
     private static IBackup GetBackup(Connection connection, string id)
         => connection.GetBackup(id) ?? throw new NotFoundException("Backup not found");
 
+    /// <summary>
+    /// Writes the exported backup configuration to the response as a file
+    /// </summary>
+    private static async Task WriteExportAsync(Connection connection, HttpResponse response, string id, bool exportPasswords, string? passphrase, CancellationToken ct)
+    {
+        var (data, filename) = ExecuteGetExport(connection, GetBackup(connection, id), exportPasswords, passphrase);
+
+        response.ContentLength = data.Length;
+        response.ContentType = "application/octet-stream";
+        response.Headers.Append("Content-Disposition", $"attachment; filename={filename}");
+        await response.Body.WriteAsync(data, ct).ConfigureAwait(false);
+    }
+
     private static GetBackupResultDto ExecuteGet(Connection connection, IBackup bk)
     {
         var scheduleId = connection.GetScheduleIDsFromTags(new string[] { "ID=" + bk.ID });
         var schedule = scheduleId.Any() ? connection.GetSchedule(scheduleId.First()) : null;
+        bk.MaskSensitiveInformation();
         var sourcenames = SpecialFolders.GetSourceNames(bk);
-
-        //TODO: Filter out the password in both settings and the target url
 
         return new GetBackupResultDto(
             schedule == null ? null : new Dto.ScheduleDto()
@@ -115,7 +121,8 @@ public class BackupGet : IEndpointV1
             },
             new Dto.BackupDto()
             {
-                ID = bk.ID,
+                ID = bk.ID!, // A stored backup has an ID
+                ExternalID = bk.ExternalID,
                 Name = bk.Name,
                 Sources = bk.Sources,
                 Settings = bk.Settings?.Select(x => new Dto.SettingDto()
@@ -135,15 +142,30 @@ public class BackupGet : IEndpointV1
                 Description = bk.Description,
                 Tags = bk.Tags,
                 TargetURL = bk.TargetURL,
+                ConnectionStringID = bk.ConnectionStringID,
+                OperationType = bk.OperationType,
+                Enabled = bk.Enabled,
+                RunAfterBackupID = bk.RunAfterBackupID,
+                RunAfterCondition = bk.RunAfterCondition,
                 DBPath = bk.DBPath,
+                DBPathExists = File.Exists(bk.DBPath),
                 IsTemporary = bk.IsTemporary,
                 IsUnencryptedOrPassphraseStored = false,
+                AdditionalTargetURLs = bk.AdditionalTargetURLs?.Select(x => new Dto.TargetUrlDto
+                {
+                    UrlKey = x.TargetUrlKey,
+                    TargetUrl = x.TargetUrl,
+                    Mode = x.Mode,
+                    Interval = x.Interval,
+                    ConnectionStringID = x.ConnectionStringID,
+                    Options = x.Options,
+                }).ToArray() ?? Array.Empty<Dto.TargetUrlDto>(),
             },
             sourcenames
         );
     }
 
-    private static Dictionary<string, object> SearchFiles(IQueueRunnerService queueRunnerService, IBackup backup, string? filter, string? timestring, bool allVersions, bool prefixOnly, bool folderContents, Dictionary<string, string> extraValues)
+    private static async Task<Dictionary<string, object>> SearchFilesAsync(IQueueRunnerService queueRunnerService, IBackup backup, string? filter, string? timestring, bool allVersions, bool prefixOnly, bool folderContents, bool missingOnly, Dictionary<string, string> extraValues)
     {
         if (string.IsNullOrWhiteSpace(timestring) && !allVersions)
             throw new BadRequestException("Invalid or missing time");
@@ -152,7 +174,7 @@ public class BackupGet : IEndpointV1
         if (!allVersions)
             time = Library.Utility.Timeparser.ParseTimeInterval(timestring, DateTime.Now);
 
-        var r = queueRunnerService.RunImmediately(Runner.CreateListTask(backup, filter == null ? null : [filter], prefixOnly, allVersions, folderContents, time)) as IListResults;
+        var r = await queueRunnerService.RunImmediatelyAsync(Runner.CreateListTask(backup, filter == null ? null : [filter], prefixOnly, allVersions, folderContents, time, missingOnly)).ConfigureAwait(false) as IListResults;
         if (r == null)
             throw new ServerErrorException("No result from list operation");
 
@@ -171,39 +193,130 @@ public class BackupGet : IEndpointV1
         return result;
     }
 
-    private static Dictionary<string, object> ExecuteGetFiles(IQueueRunnerService queueRunnerService, IBackup bk, string? filter, string? timestring, bool allVersions, bool prefixOnly, bool folderContents, Dictionary<string, string> extraValues)
-        => SearchFiles(queueRunnerService, bk, filter, timestring, allVersions, prefixOnly, folderContents, extraValues);
+    private static async Task<Dictionary<string, object>> ExecuteGetFilesAsync(IQueueRunnerService queueRunnerService, IBackup bk, string? filter, string? timestring, bool allVersions, bool prefixOnly, bool folderContents, bool missingOnly, Dictionary<string, string> extraValues)
+        => await SearchFilesAsync(queueRunnerService, bk, filter, timestring, allVersions, prefixOnly, folderContents, missingOnly, extraValues).ConfigureAwait(false);
 
-    private static List<Dictionary<string, object>> ExecuteGetLog(Connection connection, IBackup bk, long? offset, long pagesize)
+    private static async Task<List<Dictionary<string, object>>> ExecuteGetLog(Connection connection, IDatabaseLockTracker databaseLockTracker, IBackup bk, long? offset, long pagesize)
     {
-        if (!File.Exists(bk.DBPath))
+        // Both the backup and the sync database have a LogData table with the result of each run.
+        // Use the effective database path (honoring a "--dbpath" advanced option) so that the log is
+        // read from the same database the backup actually uses (see issue #1698).
+        var dbpath = Runner.GetEffectiveDBPath(bk);
+        if (!File.Exists(dbpath))
             return new List<Dictionary<string, object>>();
 
-        using (var con = Library.SQLiteHelper.SQLiteLoader.LoadConnection(bk.DBPath, 0))
-        using (var cmd = con.CreateCommand())
-            return LogData.DumpTable(cmd, "LogData", "ID", offset, pagesize);
-    }
+        var dbLock = databaseLockTracker.TryAcquire(dbpath)
+            ?? throw new DatabaseLockedException(dbpath);
 
-    private static List<Dictionary<string, object>> ExecuteGetRemotelog(Connection connection, IBackup bk, long? offset, long pagesize)
-    {
-        if (!File.Exists(bk.DBPath))
-            return new List<Dictionary<string, object>>();
-
-        using (var con = Library.SQLiteHelper.SQLiteLoader.LoadConnection(bk.DBPath, 0))
-        using (var cmd = con.CreateCommand())
+        try
         {
-            var dt = LogData.DumpTable(cmd, "RemoteOperation", "ID", offset, pagesize);
+            using (var con = Library.SQLiteHelper.SQLiteLoader.LoadConnection(dbpath))
+            using (var cmd = con.CreateCommand())
+            {
+                // Guard against a database that does not have the table, such as one that
+                // was only partially created, or a sync database from before the table was added
+                if (!LogData.TableExists(cmd, "LogData"))
+                    return new List<Dictionary<string, object>>();
 
-            // Unwrap raw data to a string
-            foreach (var n in dt)
-                try { n["Data"] = System.Text.Encoding.UTF8.GetString((byte[])n["Data"]); }
-                catch { }
-
-            return dt;
+                return LogData.DumpTable(cmd, "LogData", "ID", offset, pagesize);
+            }
+        }
+        finally
+        {
+            await dbLock.DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    private static IEnumerable<IListResultFileset> ExecuteGetFilesets(IQueueRunnerService queueRunnerService, IBackup bk, bool includeMetadata, bool fromRemoteOnly)
+    /// <summary>
+    /// Reads a page of the log of a backup together with the entries of the server log for that backup.
+    /// When the database of the backup does not exist yet, or is in use by a running task, only the
+    /// entries of the server log are returned, and the result says why.
+    /// </summary>
+    private static async Task<CombinedLogOutputDto> ExecuteGetCombinedLog(Connection connection, IDatabaseLockTracker databaseLockTracker, IBackup bk, long? offset, long pagesize)
+    {
+        var size = (int)Math.Max(10, Math.Min(500, pagesize));
+        var backupId = long.Parse(bk.ID!); // A stored backup has an ID
+
+        // The server database is shared, so each read takes the lock of the connection
+        List<CombinedLogEntryDto> ReadServer(long? before, long? at, int? limit)
+        {
+            List<CombinedLogEntryDto> result = [];
+            connection.ExecuteWithCommand(cmd => result = CombinedLog.ReadServerLog(cmd, backupId, before, at, limit));
+            return result;
+        }
+        var server = new CombinedLog.Source((before, limit) => ReadServer(before, null, limit), at => ReadServer(null, at, null));
+
+        CombinedLogOutputDto ServerOnly(string reason)
+        {
+            var (entries, next) = CombinedLog.ReadPage([server], offset, size);
+            return new CombinedLogOutputDto(entries, false, reason, next);
+        }
+
+        var dbpath = Runner.GetEffectiveDBPath(bk);
+        if (!File.Exists(dbpath))
+            return ServerOnly("missing");
+
+        var dbLock = databaseLockTracker.TryAcquire(dbpath);
+        if (dbLock == null)
+            return ServerOnly("locked");
+
+        try
+        {
+            using (var con = Library.SQLiteHelper.SQLiteLoader.LoadConnection(dbpath))
+            using (var cmd = con.CreateCommand())
+            {
+                var sources = new List<CombinedLog.Source> { server };
+                // A database that was only partially created has no log yet
+                if (LogData.TableExists(cmd, "LogData"))
+                    sources.Add(new CombinedLog.Source(
+                        (before, limit) => CombinedLog.ReadBackupLog(cmd, before, null, limit),
+                        at => CombinedLog.ReadBackupLog(cmd, null, at, null)));
+
+                var (entries, next) = CombinedLog.ReadPage(sources, offset, size);
+                return new CombinedLogOutputDto(entries, true, null, next);
+            }
+        }
+        finally
+        {
+            await dbLock.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<List<Dictionary<string, object>>> ExecuteGetRemotelog(Connection connection, IDatabaseLockTracker databaseLockTracker, IBackup bk, long? offset, long pagesize)
+    {
+        var dbpath = Runner.GetEffectiveDBPath(bk);
+        if (!File.Exists(dbpath))
+            return new List<Dictionary<string, object>>();
+
+        var dbLock = databaseLockTracker.TryAcquire(dbpath)
+            ?? throw new DatabaseLockedException(dbpath);
+
+        try
+        {
+            using (var con = Library.SQLiteHelper.SQLiteLoader.LoadConnection(dbpath))
+            using (var cmd = con.CreateCommand())
+            {
+                if (!LogData.TableExists(cmd, "RemoteOperation"))
+                    return new List<Dictionary<string, object>>();
+
+                var dt = LogData.DumpTable(cmd, "RemoteOperation", "ID", offset, pagesize);
+
+                // Unwrap raw data to a string. Both the backup and the sync database are
+                // served here; the sync database stores the data as text, which is left as-is
+                foreach (var n in dt)
+                    try { n["Data"] = System.Text.Encoding.UTF8.GetString((byte[])n["Data"]); }
+                    catch { }
+
+                return dt;
+            }
+        }
+        finally
+        {
+            await dbLock.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<IEnumerable<IListResultFileset>> ExecuteGetFilesetsAsync(IQueueRunnerService queueRunnerService, IBackup bk, bool includeMetadata, bool fromRemoteOnly)
     {
         var extra = new Dictionary<string, string?>
         {
@@ -219,7 +332,7 @@ public class BackupGet : IEndpointV1
 
         try
         {
-            var r = queueRunnerService.RunImmediately(Runner.CreateTask(DuplicatiOperation.List, bk, extra)) as IListResults;
+            var r = await queueRunnerService.RunImmediatelyAsync(Runner.CreateTask(DuplicatiOperation.List, bk, extra)).ConfigureAwait(false) as IListResults;
             if (r == null)
                 throw new ServerErrorException("No result from list operation");
 
@@ -236,8 +349,7 @@ public class BackupGet : IEndpointV1
 
     public static void RemovePasswords(IBackup backup)
     {
-        backup.SanitizeSettings();
-        backup.SanitizeTargetUrl();
+        backup.RemoveSensitiveInformation();
     }
 
     private static Dto.ExportCommandlineDto ExecuteGetExportCmdline(Connection connection, IBackup backup, bool exportPasswords)
@@ -245,7 +357,7 @@ public class BackupGet : IEndpointV1
         if (!exportPasswords)
             RemovePasswords(backup);
 
-        return new Dto.ExportCommandlineDto(Runner.GetCommandLine(connection, Runner.CreateTask(DuplicatiOperation.Backup, backup)));
+        return new Dto.ExportCommandlineDto(Runner.GetCommandLine(connection, Runner.CreateTask(DuplicatiOperation.BackupOrSync, backup), exportPasswords));
     }
 
     private static Dto.ExportArgsOnlyDto ExecuteGetExportArgsOnly(Connection connection, IBackup backup, bool exportPasswords)
@@ -253,7 +365,7 @@ public class BackupGet : IEndpointV1
         if (!exportPasswords)
             RemovePasswords(backup);
 
-        var parts = Runner.GetCommandLineParts(connection, Runner.CreateTask(DuplicatiOperation.Backup, backup));
+        var parts = Runner.GetCommandLineParts(connection, Runner.CreateTask(DuplicatiOperation.BackupOrSync, backup), exportPasswords);
         return new Dto.ExportArgsOnlyDto(
             parts.First(),
             parts.Skip(1).Where(x => !x.StartsWith("--", StringComparison.Ordinal)),
@@ -261,12 +373,27 @@ public class BackupGet : IEndpointV1
         );
     }
 
+    /// <summary>
+    /// Gets the global advanced options of the server for an exported file. They are exported apart
+    /// from the backup's own settings, so the import can decide what to do with them.
+    /// </summary>
+    /// <param name="connection">The database connection holding the global options</param>
+    /// <param name="exportPasswords">Whether options that hold a password are exported</param>
+    /// <returns>The global advanced options</returns>
+    private static Setting[] GetGlobalSettingsForExport(Connection connection, bool exportPasswords)
+        => connection.Settings
+            .Where(x => !string.IsNullOrWhiteSpace(x.Name) && x.Name.StartsWith("--", StringComparison.Ordinal))
+            .Where(x => exportPasswords || !Connection.PasswordFieldNames.Contains(x.Name))
+            // An address to report to is exported, but not the user name and password in it
+            .Select(x => new Setting { Name = x.Name, Value = exportPasswords ? x.Value : QuerystringMasking.RemoveFromUrlOption(x.Name, x.Value, Connection.PasswordFieldNames) ?? "", Filter = x.Filter })
+            .ToArray();
+
     private static (byte[] Data, string Filename) ExecuteGetExport(Connection connection, IBackup backup, bool exportPasswords, string? passphrase)
     {
         if (!exportPasswords)
             RemovePasswords(backup);
 
-        byte[] data = EncodeDataForExport(connection, backup, passphrase);
+        byte[] data = EncodeDataForExport(connection, backup, passphrase, GetGlobalSettingsForExport(connection, exportPasswords));
 
         string filename = Uri.EscapeDataString(backup.Name + "-duplicati-config.json");
         if (!string.IsNullOrWhiteSpace(passphrase))
@@ -275,9 +402,10 @@ public class BackupGet : IEndpointV1
         return (data, filename);
     }
 
-    private static byte[] EncodeDataForExport(Connection connection, IBackup bk, string? passphrase)
+    private static byte[] EncodeDataForExport(Connection connection, IBackup bk, string? passphrase, Setting[] globalSettings)
     {
         var ipx = connection.PrepareBackupForExport(bk);
+        ipx.GlobalSettings = globalSettings;
 
         using var ms = new MemoryStream();
         JsonSerializer.Serialize(ms, ipx, new JsonSerializerOptions()
@@ -302,13 +430,11 @@ public class BackupGet : IEndpointV1
     }
 
     private static Dto.IsDbUsedElsewhereDto ExecuteGetIsdbUsedElsewhere(IBackup bk)
-        => new Dto.IsDbUsedElsewhereDto(Library.Main.CLIDatabaseLocator.IsDatabasePathInUse(bk.DBPath));
+        => new Dto.IsDbUsedElsewhereDto(Library.Main.CLIDatabaseLocator.IsDatabasePathInUse(bk.DBPath!)); // A stored backup has a database path
 
-    private static Dto.IsBackupActiveDto ExecuteGetIsActive(IQueueRunnerService queueRunnerService, IBackup bk)
+    internal static Dto.IsBackupActiveDto ExecuteGetIsActive(IQueueRunnerService queueRunnerService, IBackup bk)
     {
-        var t = queueRunnerService.GetCurrentTask();
-        var bt = t?.BackupID;
-        if (bt != null && bk.ID == bt)
+        if (queueRunnerService.GetActiveTaskForBackup(bk.ID) != null)
             return new Dto.IsBackupActiveDto("OK", true);
 
         if (queueRunnerService.GetCurrentTasks().Any(x => x?.BackupID == null || x.BackupID == bk.ID))

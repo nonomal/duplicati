@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -35,7 +35,7 @@ namespace Duplicati.Library.Snapshots
     /// </summary>
     [SupportedOSPlatform("linux")]
     [SupportedOSPlatform("macOS")]
-    public sealed class NoSnapshotLinux : SnapshotBase
+    public class NoSnapshotLinux : SnapshotBase
     {
         /// <summary>
         /// PInvoke methods
@@ -98,20 +98,52 @@ namespace Duplicati.Library.Snapshots
             foreach (var folder in m_sources)
             {
                 if (DirectoryExists(folder) || folder.EndsWith(Path.DirectorySeparatorChar))
-                    yield return new SnapshotSourceFileEntry(this, Util.AppendDirSeparator(folder), true, true);
+                    yield return new SnapshotSourceFileEntry(this, Util.AppendDirSeparator(folder), true, true, false, null);
                 else
-                    yield return new SnapshotSourceFileEntry(this, folder, false, true);
+                    yield return new SnapshotSourceFileEntry(this, folder, false, true, false, null);
             }
         }
+
+        /// <inheritdoc/>
+        protected override IEnumerable<string> ListFolders(string localFolderPath)
+            => RawPathIO.GetDirectories(localFolderPath);
+
+        /// <inheritdoc/>
+        protected override IEnumerable<string> ListFiles(string localFolderPath)
+            => RawPathIO.GetFiles(localFolderPath);
+
+        /// <inheritdoc/>
+        public override DateTime GetLastWriteTimeUtc(string localPath)
+            => RawPathIO.IsRaw(localPath) ? RawPathIO.GetLastWriteTimeUtc(localPath) : base.GetLastWriteTimeUtc(localPath);
+
+        /// <inheritdoc/>
+        public override DateTime GetCreationTimeUtc(string localPath)
+            => RawPathIO.IsRaw(localPath) ? RawPathIO.GetCreationTimeUtc(localPath) : base.GetCreationTimeUtc(localPath);
+
+        /// <inheritdoc/>
+        public override long GetFileSize(string localPath)
+            => RawPathIO.IsRaw(localPath) ? RawPathIO.Length(localPath) : base.GetFileSize(localPath);
+
+        /// <inheritdoc/>
+        public override FileAttributes GetAttributes(string localPath)
+            => RawPathIO.IsRaw(localPath) ? RawPathIO.GetAttributes(ConvertToSnapshotPath(localPath)) : base.GetAttributes(localPath);
+
+        /// <inheritdoc/>
+        public override bool FileExists(string localFilePath)
+            => RawPathIO.IsRaw(localFilePath) ? RawPathIO.FileExists(ConvertToSnapshotPath(localFilePath)) : base.FileExists(localFilePath);
+
+        /// <inheritdoc/>
+        public override bool DirectoryExists(string localFolderPath)
+            => RawPathIO.IsRaw(localFolderPath) ? RawPathIO.DirectoryExists(ConvertToSnapshotPath(localFolderPath)) : base.DirectoryExists(localFolderPath);
 
         /// <summary>
         /// Returns the symlink target if the entry is a symlink, and null otherwise
         /// </summary>
         /// <param name="localPath">The file or folder to examine</param>
         /// <returns>The symlink target</returns>
-        public override string GetSymlinkTarget(string localPath)
+        public override string? GetSymlinkTarget(string localPath)
         {
-            return SystemIO.IO_OS.GetSymlinkTarget(localPath);
+            return SystemIO.IO_OS.GetSymlinkTarget(new PathString(localPath));
         }
 
         /// <summary>
@@ -120,19 +152,55 @@ namespace Duplicati.Library.Snapshots
         /// <returns>The metadata for the given file or folder</returns>
         /// <param name="localPath">The file or folder to examine</param>
         /// <param name="isSymlink">A flag indicating if the target is a symlink</param>
-        public override Dictionary<string, string> GetMetadata(string localPath, bool isSymlink)
+        public override Dictionary<string, string?> GetMetadata(string localPath, bool isSymlink)
         {
-            return SystemIO.IO_OS.GetMetadata(localPath, isSymlink, FollowSymlinks);
+            return SystemIO.IO_OS.GetMetadata(new PathString(localPath), isSymlink, FollowSymlinks)!;
         }
 
         /// <summary>
-        /// Gets a value indicating if the path points to a block device
+        /// Gets a value indicating if the path points to a special file: anything that is not a
+        /// regular file, a folder or a symlink, so block and character devices, FIFOs and sockets
         /// </summary>
-        /// <returns><c>true</c> if this instance is a block device; otherwise, <c>false</c>.</returns>
+        /// <returns><c>true</c> if the path is a special file; otherwise, <c>false</c>.</returns>
         /// <param name="localPath">The file or folder to examine</param>
-        public override bool IsBlockDevice(string localPath)
+        /// <inheritdoc />
+        public override IReadOnlyCollection<string>? GetExtendedAttributeKeys(string localPath, bool isSymlink)
+            => SystemIOLinux.GetExtendedAttributeKeys(new PathString(localPath), isSymlink, FollowSymlinks);
+
+        /// <inheritdoc />
+        public override SnapshotEntryStat? GetEntryStat(string localPath, bool isFolder)
         {
-            var n = PosixFile.GetFileType(SystemIOLinux.NormalizePath(localPath));
+            // A folder that is a symlink gives different answers with and without the trailing
+            // separator, and folders are few, so they are read value by value as before
+            if (isFolder || RawPathIO.IsRaw(localPath))
+                return null;
+
+            try
+            {
+                var path = ConvertToSnapshotPath(localPath);
+
+                // The values are cached from one read of the file
+                var info = new FileInfo(path);
+                if (!info.Exists)
+                    return null;
+
+                var type = PosixFile.TryGetFileType(new PathString(path));
+                if (type == null)
+                    return null;
+
+                var isSpecialFile = type != PosixFile.FileType.File && type != PosixFile.FileType.Directory && type != PosixFile.FileType.Symlink;
+                return new SnapshotEntryStat(info.Attributes, info.Length, info.LastWriteTimeUtc, isSpecialFile);
+            }
+            catch (Exception)
+            {
+                // Reading the values one by one reports the problem where it is handled
+                return null;
+            }
+        }
+
+        public override bool IsSpecialFile(string localPath)
+        {
+            var n = PosixFile.GetFileType(new PathString(SystemIOLinux.NormalizePath(localPath)));
             switch (n)
             {
                 case PosixFile.FileType.Directory:
@@ -149,12 +217,12 @@ namespace Duplicati.Library.Snapshots
         /// </summary>
         /// <returns>The hardlink ID</returns>
         /// <param name="localPath">The file or folder to examine</param>
-        public override string HardlinkTargetID(string localPath)
+        public override string? HardlinkTargetID(string localPath)
         {
             var normalizePath = SystemIOLinux.NormalizePath(localPath);
-            return PosixFile.GetHardlinkCount(normalizePath) <= 1
+            return PosixFile.GetHardlinkCount(new PathString(normalizePath)) <= 1
                 ? null
-                : PosixFile.GetInodeTargetID(normalizePath);
+                : PosixFile.GetInodeTargetID(new PathString(normalizePath));
         }
 
         /// <inheritdoc />
@@ -180,6 +248,10 @@ namespace Duplicati.Library.Snapshots
         /// <returns></returns>
         public override Stream OpenRead(string localPath)
         {
+            // A name that is not valid UTF-8 is opened with its bytes. That takes no advisory lock.
+            if (RawPathIO.IsRaw(localPath))
+                return RawPathIO.OpenRead(localPath);
+
             if (m_ignoreAdvisoryLocks)
             {
                 var filePtr = PInvoke.fopen(localPath, "r");

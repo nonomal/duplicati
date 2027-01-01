@@ -1,7 +1,8 @@
-backupApp.service('AppService', function ($http, $cookies, $q, $cookies, DialogService, appConfig) {
+backupApp.service('AppService', function ($http, $cookies, $q, DialogService, appConfig) {
     this.apiurl = '../api/v1';
     this.access_token = null;
     this.access_token_promise = null;
+    this.redirecting_to_login = false;
 
     const self = this;
 
@@ -10,6 +11,50 @@ backupApp.service('AppService', function ($http, $cookies, $q, $cookies, DialogS
         DialogService.accept('Not logged in', function () {
             window.location = appConfig.login_url;
         });
+    }
+
+    function isRefreshStatusCode(status) {
+        return status === 400 || status === 401 || status === 415;
+    }
+
+    function isRefreshUrl(url) {
+        if (!url)
+            return false;
+
+        if (url.indexOf('/auth/refresh/logout') >= 0)
+            return false;
+
+        if (url.indexOf('/api/v1/auth/refresh') >= 0 || url.indexOf('/auth/refresh') >= 0)
+            return true;
+
+        return false;
+    }
+
+    this.isRefreshFailureResponse = function(response) {
+        return response != null
+            && isRefreshStatusCode(response.status)
+            && isRefreshUrl(response.config && response.config.url);
+    };
+
+    function clearAuthState() {
+        self.clearAccessToken();
+        localStorage.removeItem('v1:persist:duplicati:refreshNonce');
+    }
+
+    function redirectToLogin() {
+        if (self.redirecting_to_login)
+            return;
+
+        self.redirecting_to_login = true;
+        window.location.href = '/login.html';
+    }
+
+    function handleRefreshFailure(response) {
+        if (response != null)
+            response.refreshAuthFailure = true;
+
+        clearAuthState();
+        redirectToLogin();
     }
 
 
@@ -66,9 +111,15 @@ backupApp.service('AppService', function ($http, $cookies, $q, $cookies, DialogS
                                 }
                             ); 
                         }, 
-                        () => { 
-                            // Fail, but report the original failed response, not the refresh response
-                            deferred.reject(response);
+                        refreshResponse => {
+                            // If the refresh endpoint itself failed in a terminal auth state,
+                            // do not hide it behind the original response.
+                            if (self.isRefreshFailureResponse(refreshResponse)) {
+                                deferred.reject(refreshResponse);
+                            } else {
+                                // Fail, but report the original failed response, not the refresh response
+                                deferred.reject(response);
+                            }
                         }
                     );
 
@@ -99,18 +150,30 @@ backupApp.service('AppService', function ($http, $cookies, $q, $cookies, DialogS
         } else {
             var deferred = $q.defer();
             self.access_token_promise = deferred.promise;
-            $http.post(self.apiurl + '/auth/refresh')
+
+            const storedNonce = localStorage.getItem('v1:persist:duplicati:refreshNonce');
+            const body = storedNonce ? { Nonce: storedNonce } : {};
+            const refreshUrl = self.apiurl + '/auth/refresh';
+            const refreshConfig = setupConfig('POST', {}, body, refreshUrl);
+
+            $http.post(refreshUrl, body, refreshConfig)
                 .then(function (response) {
                     self.access_token = response.data.AccessToken;
                     self.access_token_promise = null;
+                    if (response.data.RefreshNonce)
+                        localStorage.setItem('v1:persist:duplicati:refreshNonce', response.data.RefreshNonce);
                     deferred.resolve(self.access_token);
                 }, function (response) {
                     // Failed to get a new token, clear the old one
                     self.access_token = null;
                     self.access_token_promise = null;
                     
+                    // Explicit terminal auth failures for /auth/refresh should not be retried.
+                    if (self.isRefreshFailureResponse(response)) {
+                        handleRefreshFailure(response);
+                    }
                     // Auth error, refresh token invalid
-                    if (response.status == 401)
+                    else if (response.status == 401)
                         loginRequired();
 
                     deferred.reject(response);
@@ -149,6 +212,12 @@ backupApp.service('AppService', function ($http, $cookies, $q, $cookies, DialogS
         return this.getAccessToken().then(() => installResponseHook(() => $http.post(rurl, data, setupConfig('POST', options, data, rurl))));
     };
 
+    // Posts to version 2 of the API, which has some calls that version 1 does not have
+    this.postV2 = function (url, data) {
+        var rurl = this.apiurl.replace(/v1$/, 'v2') + url;
+        return this.getAccessToken().then(() => installResponseHook(() => $http.post(rurl, data, setupConfig('POST', {}, data, rurl))));
+    };
+
     this.put = function (url, data, options) {
         var rurl = this.apiurl + url;
         options = options || {};
@@ -161,16 +230,31 @@ backupApp.service('AppService', function ($http, $cookies, $q, $cookies, DialogS
         return this.getAccessToken().then(() => installResponseHook(() => $http.delete(rurl, setupConfig('DELETE', options, null, rurl))));
     };
 
-    this.get_export_url = function (backupid, passphrase, exportPasswords) {
-        var deferred = $q.defer();
-        this.post("/auth/issuetoken/export").then(
-            resp => {
-                var rurl = this.apiurl + '/backup/' + backupid + '/export';
-                rurl += '?export-passwords=' + encodeURIComponent(exportPasswords);
-                rurl += '&token=' + encodeURIComponent(resp.data.Token);
-                if ((passphrase || '').trim().length > 0)
-                    rurl += '&passphrase=' + encodeURIComponent(passphrase);        
+    // Gets the exported backup configuration as a file, and resolves with the file contents and name.
+    // The passphrase is sent in the request body, so it is not part of an address.
+    this.export_backup = function (backupid, passphrase, exportPasswords) {
+        var encrypted = (passphrase || '').trim().length > 0;
+        return this.post('/backup/' + encodeURIComponent(backupid) + '/export', {
+            ExportPasswords: exportPasswords === true,
+            Passphrase: encrypted ? passphrase : null
+        }, { responseType: 'blob' }).then(resp => {
+            var filename = 'duplicati-config.json' + (encrypted ? '.aes' : '');
+            var match = /filename=([^;]+)/.exec(resp.headers('Content-Disposition') || '');
+            if (match != null) {
+                try { filename = decodeURIComponent(match[1].trim()); } catch (e) { }
+            }
 
+            return { data: resp.data, filename: filename };
+        });
+    }
+
+    
+    this.get_bugreport_url = function (reportid) {
+        var deferred = $q.defer();
+        this.post("/auth/issuetoken/bugreport?id=" + encodeURIComponent(reportid)).then(
+            resp => {
+                var rurl = this.apiurl + '/bugreport/' + reportid;
+                rurl += '?token=' + encodeURIComponent(resp.data.Token);
                 deferred.resolve(rurl);
             },
             resp => deferred.reject(resp)
@@ -179,12 +263,11 @@ backupApp.service('AppService', function ($http, $cookies, $q, $cookies, DialogS
         return deferred.promise;
     }
 
-    
-    this.get_bugreport_url = function (reportid) {
+    this.get_restore_download_url = function (id) {
         var deferred = $q.defer();
-        this.post("/auth/issuetoken/bugreport").then(
+        this.post("/auth/issuetoken/restore-download?id=" + encodeURIComponent(id)).then(
             resp => {
-                var rurl = this.apiurl + '/bugreport/' + reportid;
+                var rurl = this.apiurl + '/restore-download/' + id;
                 rurl += '?token=' + encodeURIComponent(resp.data.Token);
                 deferred.resolve(rurl);
             },

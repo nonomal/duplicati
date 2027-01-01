@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -27,15 +27,17 @@ using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 using Duplicati.Library.Utility;
+using Duplicati.Library.Utility.Options;
 
 namespace Duplicati.Library;
 
 public class OAuthHelperHttpClient : JsonWebHelperHttpClient
 {
-    private string _Token;
+    private string? _Token;
     private string _Authid;
     private DateTime _mTokenExpires = DateTime.UtcNow;
-    private string OAuthLoginUrl { get; }
+    protected string OAuthLoginUrl { get; }
+    private readonly string _OAuthUrl;
 
     /// <summary>
     /// Timeout for authentication requests
@@ -46,19 +48,6 @@ public class OAuthHelperHttpClient : JsonWebHelperHttpClient
     /// Maximum number of retries for authorization
     /// </summary>
     private const int MAX_AUTHORIZATION_RETRIES = 5;
-
-    /// <summary>
-    /// URL to use for OAuth login
-    /// </summary>
-    /// <param name="modulename">The name of the module</param>
-    /// <returns>The URL to use for OAuth login</returns>
-    private static string OAUTH_LOGIN_URL(string modulename)
-    {
-        var u = new Utility.Uri(OAuthContextSettings.ServerURL);
-        var addr = u.SetPath("")
-            .SetQuery((u.Query ?? "") + (string.IsNullOrWhiteSpace(u.Query) ? "" : "&") + "type={0}");
-        return string.Format(addr.ToString(), modulename);
-    }
 
     /// <summary>
     /// Set to true to automatically add the Authorization header to requests
@@ -81,22 +70,30 @@ public class OAuthHelperHttpClient : JsonWebHelperHttpClient
     /// </summary>
     public bool AutoV2 { get; set; } = true;
 
-    public OAuthHelperHttpClient(string authid, string servicename, HttpClient httpClient = null, string useragent = null)
-        : base(httpClient ?? HttpClientHelper.CreateClient())
+    private static HttpClient CreateHttpClientWithInfiniteTimeout()
     {
-        _Authid = authid;
-        OAuthLoginUrl = OAUTH_LOGIN_URL(servicename);
+        var client = HttpClientHelper.CreateClient();
+        client.Timeout = Timeout.InfiniteTimeSpan;
+        return client;
+    }
+
+    public OAuthHelperHttpClient(string? authid, string servicename, string oauthurl, HttpClient? httpClient = null, string? useragent = null)
+        : base(httpClient ?? CreateHttpClientWithInfiniteTimeout())
+    {
+        _OAuthUrl = oauthurl;
+        OAuthLoginUrl = AuthIdOptionsHelper.GetOAuthLoginUrl(servicename, oauthurl);
 
         if (string.IsNullOrEmpty(authid))
             throw new Interface.UserInformationException(
                 Strings.OAuthHelper.MissingAuthID(OAuthLoginUrl), "MissingAuthID");
+        _Authid = authid;
     }
 
     private async Task<HttpRequestMessage> CreateRequestAsync(string url, HttpMethod method, bool noAuthorization, CancellationToken cancellationToken)
     {
         var request = new HttpRequestMessage(method, url);
         request.Headers.Add("User-Agent", UserAgent);
-        if (!noAuthorization && AutoAuthHeader && !string.Equals(OAuthContextSettings.ServerURL, url)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+        if (!noAuthorization && AutoAuthHeader && !string.Equals(_OAuthUrl, url)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
             await GetAccessTokenAsync(cancellationToken).ConfigureAwait(false));
         return request;
     }
@@ -104,38 +101,51 @@ public class OAuthHelperHttpClient : JsonWebHelperHttpClient
     public override Task<HttpRequestMessage> CreateRequestAsync(string url, HttpMethod method, CancellationToken cancellationToken)
         => CreateRequestAsync(url, method, false, cancellationToken);
 
-    private async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
+    public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
         if (AccessTokenOnly)
             return _Authid;
 
         if (_Token == null || _mTokenExpires < DateTime.UtcNow)
         {
+            // The AuthID is a credential, so it only goes to a server the process was started with
+            OAuthServerAllowList.RequireAllowed(_OAuthUrl);
+
             var retries = 0;
 
             while (true)
             {
-                HttpResponseMessage response = null;
+                HttpResponseMessage? response = null;
                 try
                 {
-                    using var request = await CreateRequestAsync(OAuthContextSettings.ServerURL, HttpMethod.Get, false, cancellationToken).ConfigureAwait(false);
+                    if (cancellationToken.IsCancellationRequested)
+                        throw new OperationCanceledException("Operation was cancelled", cancellationToken);
+
+                    // The AuthID goes in the form data as well as in the header, as some firewalls strip the
+                    // header (#2072). Both OAuth servers read it from either; it is never put in the URL, which
+                    // is kept in logs and caches.
+                    using var request = await CreateRequestAsync(_OAuthUrl, HttpMethod.Post, false, cancellationToken).ConfigureAwait(false);
+                    request.Content = new FormUrlEncodedContent([new System.Collections.Generic.KeyValuePair<string, string>("authid", _Authid)]);
 
                     return await Utility.Utility.WithTimeout(AUTHENTICATION_TIMEOUT, cancellationToken, async ct =>
                     {
-                        request.Headers.TryAddWithoutValidation("X-AuthID", _Authid);
+                        request.Headers.Add("X-AuthID", _Authid);
                         response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
                         response.EnsureSuccessStatusCode();
 
                         var res = await ReadJsonResponseAsync<OAuthServiceResponse>(response, ct).ConfigureAwait(false);
 
-                        _mTokenExpires = DateTime.UtcNow.AddSeconds(res.expires - 30);
+                        _mTokenExpires = DateTime.UtcNow.AddSeconds((res.expires ?? 0) - 30);
                         if (AutoV2 && !string.IsNullOrWhiteSpace(res.v2_authid))
                             _Authid = res.v2_authid;
-                        return _Token = res.access_token;
+                        return (_Token = res.access_token)!;
                     }).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
+                    if (cancellationToken.IsCancellationRequested)
+                        throw new OperationCanceledException("Operation was cancelled", ex, cancellationToken);
+
                     var clientError = false;
 
                     try
@@ -152,9 +162,10 @@ public class OAuthHelperHttpClient : JsonWebHelperHttpClient
                         // ignored
                     }
 
+                    string? msg = null;
                     if (response != null && response.Headers.Contains("X-Reason"))
                     {
-                        var msg = response.Headers.GetValues("X-Reason").FirstOrDefault();
+                        msg = response.Headers.GetValues("X-Reason").FirstOrDefault();
 
                         if (string.IsNullOrWhiteSpace(msg))
                             msg = response.StatusCode.ToString();
@@ -177,10 +188,12 @@ public class OAuthHelperHttpClient : JsonWebHelperHttpClient
                     if (retries >= (clientError ? 1 : MAX_AUTHORIZATION_RETRIES))
                     {
                         await AttemptParseAndThrowExceptionAsync(ex, response, cancellationToken).ConfigureAwait(false);
+                        if (!string.IsNullOrWhiteSpace(msg))
+                            throw new Interface.UserInformationException(Strings.OAuthHelper.AuthorizationFailure(msg, OAuthLoginUrl), "OAuthLoginError", ex);
                         throw;
                     }
 
-                    Thread.Sleep(TimeSpan.FromSeconds(Math.Pow(2, retries)));
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, retries)), cancellationToken).ConfigureAwait(false);
                     retries++;
                 }
                 finally

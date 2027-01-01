@@ -2,9 +2,10 @@ backupApp.directive('notificationArea', function() {
   return {
     restrict: 'E',
     templateUrl: 'templates/notificationarea.html',
-    controller: function($scope, $location, $timeout, gettextCatalog, NotificationService, ServerStatus, AppService, AppUtils, DialogService) {
+    controller: function($scope, $location, $timeout, gettextCatalog, NotificationService, ServerStatus, AppService, AppUtils, DialogService, UpdateInstallService) {
         $scope.Notifications = NotificationService.watch($scope);
         $scope.state = ServerStatus.watch($scope);
+        $scope.updateInstall = UpdateInstallService;
         $scope.doDismiss = function(id) {
             AppService.delete('/notification/' + id).then(
                 function() { }, // Don't care, the message will be removed
@@ -16,16 +17,13 @@ backupApp.directive('notificationArea', function() {
         };
 
         $scope.doDismissAll = function() {
-            angular.forEach($scope.Notifications, function(value, key){
-                id = value['ID'];
-                AppService.delete('/notification/' + id).then(
-                    function() { }, // Don't care, the message will be removed
-                    function(resp) {
-                        // Most likely there was a sync problem, so attempt to reload
-                        NotificationService.refresh_notifications();
-                    }
-                );
-            });
+            AppService.delete('/notifications').then(
+                function() { }, // Don't care, the messages will be removed
+                function(resp) {
+                    // Most likely there was a sync problem, so attempt to reload
+                    NotificationService.refresh_notifications();
+                }
+            );
         };
 
         $scope.doShowLog = function(backupid) {
@@ -56,6 +54,18 @@ backupApp.directive('notificationArea', function() {
 
         $scope.doShowUpdate = function(id) {
             $location.path('/updatechangelog'); 
+        };
+
+        $scope.doDownloadRestore = function(item) {
+            var id = item.Action.substr('restore:download:'.length);
+            AppService.get_restore_download_url(id).then(
+                function(url) {
+                    item.DownloadLink = $scope.DownloadLink = url;
+                },
+                function(resp) {
+                    DialogService.dialog(gettextCatalog.getString('Error'), gettextCatalog.getString('Failed to get the download URL: {{message}}', { message: AppService.responseErrorMessage(resp) }));
+                }
+            );
         };
 
         $scope.doDownloadBugreport = function(item) {

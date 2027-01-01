@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -34,7 +34,7 @@ namespace Duplicati.CommandLine.RecoveryTool
     {
         private static readonly ISystemIO systemIO = SystemIO.IO_OS;
 
-        public static int Run(List<string> args, Dictionary<string, string> options, Library.Utility.IFilter filter)
+        public static int Run(List<string> args, Dictionary<string, string?> options, Library.Utility.IFilter filter)
         {
             if (args.Count != 2 && args.Count != 3)
             {
@@ -68,7 +68,7 @@ namespace Duplicati.CommandLine.RecoveryTool
             string filelist;
             if (args.Count == 2)
             {
-                var time = List.ParseListFiles(folder).First();
+                var time = List.GetListFiles(folder).First();
                 filelist = time.Value;
 
                 Console.WriteLine("Using set 0 with timestamp {0}", time.Key.ToLocalTime());
@@ -78,14 +78,16 @@ namespace Duplicati.CommandLine.RecoveryTool
                 filelist = List.SelectListFile(args[2], folder);
             }
 
-            Library.Main.Volumes.VolumeReaderBase.UpdateOptionsFromManifest(Path.GetExtension(filelist).Trim('.'), filelist, new Duplicati.Library.Main.Options(options));
+            var parsedoptions = new Library.Main.Options(options);
+            Library.Main.Volumes.VolumeReaderBase.UpdateOptionsFromManifest(Path.GetExtension(filelist).Trim('.'), filelist, parsedoptions);
 
+            options = parsedoptions.RawOptions;
             options.TryGetValue("blocksize", out var blocksize_str);
             options.TryGetValue("block-hash-algorithm", out var blockhash_str);
-            options.TryGetValue("block-hash-algorithm", out var filehash_str);
+            options.TryGetValue("file-hash-algorithm", out var filehash_str);
             var offset = 0L;
             if (options.TryGetValue("offset", out var offset_str))
-                offset = long.Parse(offset_str);
+                offset = long.Parse(offset_str ?? "");
 
 
             long blocksize = string.IsNullOrWhiteSpace(blocksize_str) ? 0 : Library.Utility.Sizeparser.ParseSize(blocksize_str);
@@ -103,6 +105,7 @@ namespace Duplicati.CommandLine.RecoveryTool
 
             var useIndexMap = !Library.Utility.Utility.ParseBoolOption(options, "reduce-memory-use");
             var disableFileVerify = Library.Utility.Utility.ParseBoolOption(options, "disable-file-verify");
+            var allowPathTraversal = Library.Utility.Utility.ParseBoolOption(options, "allow-restore-outside-target-directory");
 
             var startedCount = 0L;
             var restoredCount = 0L;
@@ -118,7 +121,7 @@ namespace Duplicati.CommandLine.RecoveryTool
 
                 Console.WriteLine("Building lookup table for file hashes");
                 // Source OS can have different directory separator
-                string sourceDirsep = null;
+                string? sourceDirsep = null;
                 using (HashLookupHelper lookup = new HashLookupHelper(ixfile, mru, (int)blocksize, blockhasher.HashSize / 8, useIndexMap))
                 {
                     var filecount = 0L;
@@ -126,12 +129,36 @@ namespace Duplicati.CommandLine.RecoveryTool
                     if (!string.IsNullOrWhiteSpace(targetpath))
                         Console.WriteLine("Computing restore path");
 
-                    string largestprefix = GetLargestPrefix(from f in List.EnumerateFilesInDList(filelist, filter, options) select f.Path, out sourceDirsep, out filecount);
+                    // The folders count for the prefix as they do in a normal restore, so an empty folder has a place below the target
+                    var folders = List.EnumerateFoldersInDList(filelist, filter, options).Select(x => x.Path).ToList();
+                    string largestprefix = GetLargestPrefix((from f in List.EnumerateFilesInDList(filelist, filter, options) select f.Path).Concat(folders), out sourceDirsep, out filecount);
+                    filecount -= folders.Count;
 
                     Console.WriteLine("Restoring {0} files to {1}", filecount, string.IsNullOrWhiteSpace(targetpath) ? "original position" : targetpath);
 
                     if (!string.IsNullOrEmpty(largestprefix))
                         Console.WriteLine("Removing common prefix {0} from files", largestprefix);
+
+                    // The folders of the files are made with the files, but an empty folder has none
+                    foreach (var folderpath in folders)
+                    {
+                        try
+                        {
+                            var targetfolder = MapToRestorePath(folderpath, largestprefix, targetpath, sourceDirsep);
+                            if (!allowPathTraversal && !string.IsNullOrWhiteSpace(targetpath) && !Util.IsPathInsideTarget(targetfolder, targetpath))
+                            {
+                                Console.WriteLine($"WARNING: Path traversal detected: {targetfolder} resolves outside {targetpath}, skipping entry. Use --allow-restore-outside-target-directory if you are sure this is safe.");
+                                errorCount++;
+                            }
+                            else if (!systemIO.DirectoryExists(new PathString(targetfolder)))
+                                systemIO.DirectoryCreate(new PathString(targetfolder));
+                        }
+                        catch (Exception ex)
+                        {
+                            errorCount++;
+                            Console.WriteLine("Failed to create folder {0}: {1}", folderpath, ex);
+                        }
+                    }
 
                     var i = 0L;
 
@@ -148,102 +175,152 @@ namespace Duplicati.CommandLine.RecoveryTool
                         }
 
                         startedCount++;
+                        string targetfile;
                         try
                         {
-                            var targetfile = MapToRestorePath(f.Path, largestprefix, targetpath, sourceDirsep);
-                            if (!systemIO.DirectoryExists(systemIO.PathGetDirectoryName(targetfile)))
-                                systemIO.DirectoryCreate(systemIO.PathGetDirectoryName(targetfile));
-
-                            Console.Write($"{i} ({Utility.FormatSizeString(totalSize)}): {targetfile} ({Utility.FormatSizeString(f.Size)})");
-                            totalSize += f.Size;
-
-                            using (var tf = new Library.Utility.TempFile())
-                            {
-                                using (var sw = File.OpenWrite(tf))
-                                {
-                                    if (f.BlocklistHashes == null)
-                                    {
-                                        if (f.Size > 0)
-                                            lookup.WriteHash(sw, f.Hash, buffer);
-                                    }
-                                    else
-                                    {
-                                        var blhi = 0L;
-                                        foreach (var blh in f.BlocklistHashes)
-                                        {
-                                            Console.Write(" {0}", blhi);
-                                            var blockhashoffset = blhi * hashesprblock * blocksize;
-
-                                            try
-                                            {
-                                                var bi = 0;
-                                                foreach (var h in lookup.ReadBlocklistHashes(blh, blocklistbuffer))
-                                                {
-                                                    try
-                                                    {
-                                                        sw.Position = blockhashoffset + (bi * blocksize);
-                                                        lookup.WriteHash(sw, h, buffer);
-                                                    }
-                                                    catch (Exception ex)
-                                                    {
-                                                        errorCount++;
-                                                        Console.WriteLine("Failed to read hash: {0}{1}{2}", h, Environment.NewLine, ex);
-                                                    }
-
-                                                    bi++;
-                                                }
-                                            }
-                                            catch (Exception ex)
-                                            {
-                                                errorCount++;
-                                                Console.WriteLine("Failed to read Blocklist hash: {0}{1}{2}", blh, Environment.NewLine, ex);
-                                            }
-
-                                            blhi++;
-                                        }
-                                    }
-                                }
-
-                                restoredCount++;
-
-                                if (disableFileVerify)
-                                {
-                                    Console.WriteLine(" done! (not verified)");
-                                    if (systemIO.FileExists(targetfile))
-                                        systemIO.FileCopy(tf, targetfile, true);
-                                    else
-                                        systemIO.FileMove(tf, targetfile);
-                                }
-                                else
-                                {
-                                    string fh;
-                                    using (var fs = File.OpenRead(tf))
-                                        fh = Convert.ToBase64String(filehasher.ComputeHash(fs));
-
-                                    if (fh == f.Hash)
-                                    {
-                                        Console.WriteLine(" done!");
-                                        if (systemIO.FileExists(targetfile))
-                                            systemIO.FileCopy(tf, targetfile, true);
-                                        else
-                                            systemIO.FileMove(tf, targetfile);
-                                    }
-                                    else
-                                    {
-                                        fileErrors++;
-                                        Console.Write(" - Restored file hash mismatch");
-                                        if (systemIO.FileExists(targetfile))
-                                            Console.WriteLine(" - not overwriting existing file: {0}", targetfile);
-                                        else
-                                            Console.WriteLine(" - restoring file in damaged condition");
-                                    }
-                                }
-                            }
+                            targetfile = MapToRestorePath(f.Path, largestprefix, targetpath, sourceDirsep);
                         }
                         catch (Exception ex)
                         {
                             errorCount++;
                             Console.WriteLine(" error: {0}", ex);
+                            i++;
+                            continue;
+                        }
+
+                        if (!allowPathTraversal && !string.IsNullOrWhiteSpace(targetpath) && !Util.IsPathInsideTarget(targetfile, targetpath))
+                        {
+                            Console.WriteLine($"WARNING: Path traversal detected: {targetfile} resolves outside {targetpath}, skipping entry. Use --allow-restore-outside-target-directory if you are sure this is safe.");
+                            errorCount++;
+                            i++;
+                            continue;
+                        }
+
+                        // Running out of open files closes half of the open archives, and the file is restored again.
+                        // The blocklist hashes are read from the file list as they are listed, so they are kept for that.
+                        var blocklistHashes = f.BlocklistHashes?.ToList();
+                        var retry = true;
+                        while (retry)
+                        {
+                            retry = false;
+                            var countsAtStart = (errorCount, restoredCount, fileErrors, totalSize);
+                            try
+                            {
+                                var targetfolder = systemIO.PathGetDirectoryName(targetfile);
+                                if (targetfolder != null && !systemIO.DirectoryExists(new PathString(targetfolder)))
+                                    systemIO.DirectoryCreate(new PathString(targetfolder));
+
+                                Console.Write($"{i} ({Utility.FormatSizeString(totalSize)}): {targetfile} ({Utility.FormatSizeString(f.Size)})");
+                                totalSize += f.Size;
+
+                                using (var tf = new Library.Utility.TempFile())
+                                {
+                                    using (var sw = File.OpenWrite(tf))
+                                    {
+                                        if (blocklistHashes == null)
+                                        {
+                                            if (f.Size > 0)
+                                                // The block has a hash of its own, which is only the hash of the file if the algorithm is the same
+                                                lookup.WriteHash(sw, string.IsNullOrWhiteSpace(f.Blockhash) ? f.Hash! : f.Blockhash, buffer); // A file entry has a hash
+                                        }
+                                        else
+                                        {
+                                            var blhi = 0L;
+                                            foreach (var blh in blocklistHashes)
+                                            {
+                                                Console.Write(" {0}", blhi);
+                                                var blockhashoffset = blhi * hashesprblock * blocksize;
+
+                                                try
+                                                {
+                                                    var bi = 0;
+                                                    foreach (var h in lookup.ReadBlocklistHashes(blh, blocklistbuffer))
+                                                    {
+                                                        try
+                                                        {
+                                                            sw.Position = blockhashoffset + (bi * blocksize);
+                                                            lookup.WriteHash(sw, h, buffer);
+                                                        }
+                                                        catch (Exception ex) when (!IsOutOfOpenFiles(ex))
+                                                        {
+                                                            errorCount++;
+                                                            Console.WriteLine("Failed to read hash: {0}{1}{2}", h, Environment.NewLine, ex);
+                                                        }
+
+                                                        bi++;
+                                                    }
+                                                }
+                                                catch (Exception ex) when (!IsOutOfOpenFiles(ex))
+                                                {
+                                                    errorCount++;
+                                                    Console.WriteLine("Failed to read Blocklist hash: {0}{1}{2}", blh, Environment.NewLine, ex);
+                                                }
+
+                                                blhi++;
+                                            }
+                                        }
+                                    }
+
+                                    if (disableFileVerify)
+                                    {
+                                        if (systemIO.FileExists(new PathString(targetfile)))
+                                            systemIO.FileCopy(tf, new PathString(targetfile), true);
+                                        else
+                                            systemIO.FileMove(tf, new PathString(targetfile));
+
+                                        RestoreModificationTime(targetfile, f.Time);
+                                        restoredCount++;
+                                        Console.WriteLine(" done! (not verified)");
+                                    }
+                                    else
+                                    {
+                                        string fh;
+                                        using (var fs = File.OpenRead(tf))
+                                            fh = Convert.ToBase64String(filehasher.ComputeHash(fs));
+
+                                        if (fh == f.Hash)
+                                        {
+                                            if (systemIO.FileExists(new PathString(targetfile)))
+                                                systemIO.FileCopy(tf, new PathString(targetfile), true);
+                                            else
+                                                systemIO.FileMove(tf, new PathString(targetfile));
+
+                                            RestoreModificationTime(targetfile, f.Time);
+                                            restoredCount++;
+                                            Console.WriteLine(" done!");
+                                        }
+                                        else
+                                        {
+                                            fileErrors++;
+                                            Console.Write(" - Restored file hash mismatch");
+                                            if (systemIO.FileExists(new PathString(targetfile)))
+                                            {
+                                                Console.WriteLine(" - not overwriting existing file: {0}", targetfile);
+                                            }
+                                            else if (TrySaveDamagedWithoutOverwrite(tf, targetfile))
+                                            {
+                                                restoredCount++;
+                                                Console.WriteLine(" - restoring file in damaged condition");
+                                            }
+                                            else
+                                            {
+                                                Console.WriteLine(" - not overwriting existing file: {0}", targetfile);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            catch (Exception ex) when (IsOutOfOpenFiles(ex) && mru.CloseHalf())
+                            {
+                                (errorCount, restoredCount, fileErrors, totalSize) = countsAtStart;
+                                Console.WriteLine(" out of open files, retrying with at most {0} archives open", mru.MaxOpenArchives);
+                                retry = true;
+                            }
+                            catch (Exception ex)
+                            {
+                                errorCount++;
+                                Console.WriteLine(" error: {0}", ex);
+                            }
                         }
                         i++;
                     }
@@ -261,6 +338,41 @@ namespace Duplicati.CommandLine.RecoveryTool
             return errorCount != 0 || restoredCount != startedCount || fileErrors > 0
                 ? 1
                 : 0;
+        }
+
+        /// <summary>
+        /// Sets the modification time of a restored file. The contents are restored at this point,
+        /// so a time that cannot be set is reported and is not an error.
+        /// </summary>
+        /// <param name="path">The restored file.</param>
+        /// <param name="time">The time from the file list.</param>
+        private static void RestoreModificationTime(string path, DateTime time)
+        {
+            // A backup that could not read the time of a file stores the lowest value
+            if (time.Year <= 1601)
+                return;
+
+            try
+            {
+                systemIO.FileSetLastWriteTimeUtc(new PathString(path), time.ToUniversalTime());
+            }
+            catch (Exception ex)
+            {
+                Console.Write(" - failed to set the modification time: {0}", ex.Message);
+            }
+        }
+
+        private static bool TrySaveDamagedWithoutOverwrite(string sourceTempFile, string targetFile)
+        {
+            try
+            {
+                File.Move(sourceTempFile, targetFile, overwrite: false);
+                return true;
+            }
+            catch (IOException) when (File.Exists(targetFile))
+            {
+                return false;
+            }
         }
 
         public static string GetLargestPrefix(IEnumerable<string> filePaths, out string sourceDirsep, out long filecount)
@@ -313,7 +425,25 @@ namespace Duplicati.CommandLine.RecoveryTool
             return largestprefixparts.Length == 0 ? "" : Util.AppendDirSeparator(largestprefix, sourceDirsep);
         }
 
-        public static string MapToRestorePath(string path, string prefixpath, string restorepath, string sourceDirsep)
+        /// <summary>
+        /// Checks if an error is the process or the system running out of open files.
+        /// </summary>
+        /// <param name="ex">The error to check.</param>
+        /// <returns><c>true</c> if no more files could be opened; <c>false</c> otherwise.</returns>
+        internal static bool IsOutOfOpenFiles(Exception ex)
+        {
+            for (var e = ex; e != null; e = e.InnerException)
+                if (e is IOException)
+                {
+                    // ERROR_TOO_MANY_OPEN_FILES on Windows, EMFILE and ENFILE elsewhere
+                    if (OperatingSystem.IsWindows() ? e.HResult == unchecked((int)0x80070004) : e.HResult is 23 or 24)
+                        return true;
+                }
+
+            return false;
+        }
+
+        public static string MapToRestorePath(string path, string prefixpath, string? restorepath, string? sourceDirsep)
         {
             if (sourceDirsep != null && sourceDirsep != Util.DirectorySeparatorString && sourceDirsep != Util.AltDirectorySeparatorString)
             {
@@ -332,10 +462,11 @@ namespace Duplicati.CommandLine.RecoveryTool
                 //Special case, restoring to new folder, but files are from different drives
                 // So we use the format <restore path> / <drive letter> / <source path>
                 // To avoid generating paths with a colon
-                if (path.Substring(1, 1) == ":")
-                    prefixpath = path.Substring(0, 1) + path.Substring(2);
+                if (path.Length > 1 && path[1] == ':')
+                    path = path.Substring(0, 1) + path.Substring(2);
 
-                return systemIO.PathCombine(restorepath, prefixpath);
+                // The path of a network share starts with separators, and would replace the restore path
+                return systemIO.PathCombine(restorepath, path.TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             }
 
             return systemIO.PathCombine(restorepath, path.Substring(prefixpath.Length));
@@ -353,8 +484,9 @@ namespace Duplicati.CommandLine.RecoveryTool
             private Stream m_indexfile;
             private readonly List<string> m_lookup = new List<string>();
             private readonly List<long> m_offsets = new List<long>();
-            private readonly Dictionary<string, string> m_indexMap;
-            private readonly byte[] m_linebuf = new byte[128];
+            private readonly Dictionary<string, string>? m_indexMap;
+            // A line has the hash of a block and the name of its volume
+            private readonly byte[] m_linebuf = new byte[1024];
             private readonly byte[] m_newline = Environment.NewLine.Select(x => (byte)x).ToArray();
 
             public HashLookupHelper(string indexfile, CompressedFileMRUCache cache, int blocksize, int hashsize, bool useIndexMap)
@@ -379,7 +511,7 @@ namespace Duplicati.CommandLine.RecoveryTool
                 {
                     // Build index ....
                     var hashes = 0L;
-                    string prev = null;
+                    string? prev = null;
                     m_indexfile.Position = 0;
                     foreach (var n in AllFileLines())
                     {
@@ -420,7 +552,7 @@ namespace Duplicati.CommandLine.RecoveryTool
                 }
             }
 
-            private string ReadNextLine()
+            private string? ReadNextLine()
             {
                 var p = m_indexfile.Position;
                 var max = m_indexfile.Read(m_linebuf, 0, m_linebuf.Length);
@@ -524,7 +656,7 @@ namespace Duplicati.CommandLine.RecoveryTool
             {
                 if (m_indexfile != null)
                     m_indexfile.Dispose();
-                m_indexfile = null;
+                m_indexfile = null!; // Disposed
             }
         }
 
@@ -534,6 +666,8 @@ namespace Duplicati.CommandLine.RecoveryTool
             public WrappedZipReader(Stream stream)
             {
                 m_zip = new ZipArchive(stream, ZipArchiveMode.Read, true);
+                // The central directory is otherwise first read with the first block
+                _ = m_zip.Entries.Count;
             }
 
             public void Dispose()
@@ -545,11 +679,11 @@ namespace Duplicati.CommandLine.RecoveryTool
 
             public DateTime GetLastWriteTime(string file) => throw new NotImplementedException();
 
-            public string[] ListFiles(string prefix) => throw new NotImplementedException();
+            public string[] ListFiles(string? prefix) => throw new NotImplementedException();
 
-            public IEnumerable<KeyValuePair<string, long>> ListFilesWithSize(string prefix) => throw new NotImplementedException();
+            public IEnumerable<KeyValuePair<string, long>> ListFilesWithSize(string? prefix) => throw new NotImplementedException();
 
-            public Stream OpenRead(string file) => m_zip.GetEntry(file).Open();
+            public Stream? OpenRead(string file) => m_zip.GetEntry(file)?.Open();
         }
 
         private class CompressedFileMRUCache : IDisposable
@@ -557,17 +691,22 @@ namespace Duplicati.CommandLine.RecoveryTool
             private Dictionary<string, Library.Interface.IArchiveReader> m_lookup = new Dictionary<string, Library.Interface.IArchiveReader>();
             private Dictionary<string, Stream> m_streams = new Dictionary<string, Stream>();
             private List<string> m_mru = new List<string>();
-            private readonly Dictionary<string, string> m_options;
+            private readonly Dictionary<string, string?> m_options;
             private readonly bool m_useWrappedZip;
 
-            private readonly int MAX_OPEN_ARCHIVES = 200;
+            private int MAX_OPEN_ARCHIVES = 200;
 
-            public CompressedFileMRUCache(Dictionary<string, string> options)
+            /// <summary>
+            /// The number of archives kept open
+            /// </summary>
+            public int MaxOpenArchives => MAX_OPEN_ARCHIVES;
+
+            public CompressedFileMRUCache(Dictionary<string, string?> options)
             {
                 m_options = options;
                 m_useWrappedZip = !Library.Utility.Utility.ParseBoolOption(options, "disable-wrapped-zip");
                 if (options.TryGetValue("max-open-archives", out var maxopenarchives))
-                    MAX_OPEN_ARCHIVES = int.Parse(maxopenarchives);
+                    MAX_OPEN_ARCHIVES = int.Parse(maxopenarchives ?? "");
             }
 
             public Stream ReadBlock(string filename, string hash)
@@ -577,9 +716,20 @@ namespace Duplicati.CommandLine.RecoveryTool
                     var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
                     var ext = Path.GetExtension(filename).Trim('.');
 
-                    cf = m_useWrappedZip && ext.Equals("zip", StringComparison.OrdinalIgnoreCase)
-                        ? new WrappedZipReader(stream)
-                        : Library.DynamicLoader.CompressionLoader.GetModule(ext, stream, Library.Interface.ArchiveMode.Read, m_options);
+                    cf = null;
+                    if (m_useWrappedZip && ext.Equals("zip", StringComparison.OrdinalIgnoreCase))
+                        try
+                        {
+                            cf = new WrappedZipReader(stream);
+                        }
+                        catch (InvalidDataException)
+                        {
+                            // The compression module, which made the index, can read an archive that is cut off
+                            Console.Write(" {0} is damaged, reading it with the slower ZIP reader ...", filename);
+                            stream.Position = 0;
+                        }
+
+                    cf ??= Library.DynamicLoader.CompressionLoader.GetModule(ext, stream, Library.Interface.ArchiveMode.Read, m_options);
 
                     if (cf == null)
                     {
@@ -596,7 +746,35 @@ namespace Duplicati.CommandLine.RecoveryTool
                     m_mru.Insert(0, filename);
                 }
 
-                while (m_mru.Count > MAX_OPEN_ARCHIVES)
+                CloseOldest(MAX_OPEN_ARCHIVES);
+
+                return cf.OpenRead(Library.Utility.Utility.Base64PlainToBase64Url(hash))
+                    ?? throw new Exception(string.Format("Unable to locate block with hash {0} in {1}", hash, filename));
+            }
+
+            /// <summary>
+            /// Closes the older half of the open archives, and keeps no more than the rest open
+            /// from then on. The system can allow fewer open files than the archives kept open.
+            /// </summary>
+            /// <returns><c>true</c> if an archive was closed; <c>false</c> if none was open.</returns>
+            public bool CloseHalf()
+            {
+                if (m_mru.Count == 0)
+                    return false;
+
+                var keep = m_mru.Count / 2;
+                MAX_OPEN_ARCHIVES = Math.Max(1, keep);
+                CloseOldest(keep);
+                return true;
+            }
+
+            /// <summary>
+            /// Closes the least recently used archives.
+            /// </summary>
+            /// <param name="keep">The number of archives to keep open.</param>
+            private void CloseOldest(int keep)
+            {
+                while (m_mru.Count > keep)
                 {
                     var f = m_mru.Last();
                     (m_lookup[f] as IDisposable)?.Dispose();
@@ -605,8 +783,6 @@ namespace Duplicati.CommandLine.RecoveryTool
                     m_streams.Remove(f);
                     m_mru.Remove(f);
                 }
-
-                return cf.OpenRead(Library.Utility.Utility.Base64PlainToBase64Url(hash));
             }
 
             #region IDisposable implementation
@@ -621,9 +797,10 @@ namespace Duplicati.CommandLine.RecoveryTool
                     try { v.Dispose(); }
                     catch { }
 
-                m_lookup = null;
-                m_streams = null;
-                m_mru = null;
+                // Disposed
+                m_lookup = null!;
+                m_streams = null!;
+                m_mru = null!;
             }
 
             #endregion

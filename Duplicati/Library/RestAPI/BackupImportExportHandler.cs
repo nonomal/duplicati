@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -31,41 +31,29 @@ public static class BackupImportExportHandler
 {
     public static void RemovePasswords(IBackup backup)
     {
-        backup.SanitizeSettings();
-        backup.SanitizeTargetUrl();
+        backup.RemoveSensitiveInformation();
     }
 
     public static byte[] ExportToJSON(Connection connection, IBackup backup, string passphrase)
+        => ExportToJSON(connection.PrepareBackupForExport(backup), passphrase);
+
+    public static byte[] ExportToJSON(Server.Serializable.ImportExportStructure ipx, string passphrase)
     {
-        Server.Serializable.ImportExportStructure ipx = connection.PrepareBackupForExport(backup);
+        using var ms = new System.IO.MemoryStream();
 
-        byte[] data;
-        using (var ms = new System.IO.MemoryStream())
+        using (var sw = new System.IO.StreamWriter(ms, leaveOpen: true))
+            Serializer.SerializeJson(sw, ipx, true);
+
+        if (string.IsNullOrWhiteSpace(passphrase))
+            return ms.ToArray();
+
+        ms.Position = 0;
+        using (var ms2 = new System.IO.MemoryStream())
+        using (var m = new Duplicati.Library.Encryption.AESEncryption(passphrase, new Dictionary<string, string>()))
         {
-            using (var sw = new System.IO.StreamWriter(ms))
-            {
-                Serializer.SerializeJson(sw, ipx, true);
-
-                if (!string.IsNullOrWhiteSpace(passphrase))
-                {
-                    ms.Position = 0;
-                    using (var ms2 = new System.IO.MemoryStream())
-                    {
-                        using (var m = new Duplicati.Library.Encryption.AESEncryption(passphrase, new Dictionary<string, string>()))
-                        {
-                            m.Encrypt(ms, ms2);
-                            data = ms2.ToArray();
-                        }
-                    }
-                }
-                else
-                {
-                    data = ms.ToArray();
-                }
-            }
+            m.Encrypt(ms, ms2);
+            return ms2.ToArray();
         }
-
-        return data;
     }
 
     public static Server.Serializable.ImportExportStructure ImportBackup(Connection connection, string configurationFile, bool importMetadata, Func<string> getPassword)
@@ -74,15 +62,11 @@ public static class BackupImportExportHandler
         Server.Serializable.ImportExportStructure importedStructure = LoadConfiguration(configurationFile, importMetadata, getPassword);
 
         if (connection.Backups.Any(x => x.Name.Equals(importedStructure.Backup.Name, StringComparison.OrdinalIgnoreCase)))
-        {
             throw new InvalidOperationException($"A backup with the name {importedStructure.Backup.Name} already exists.");
-        }
 
-        string error = connection.ValidateBackup(importedStructure.Backup, importedStructure.Schedule);
+        var error = connection.ValidateBackup(importedStructure.Backup, importedStructure.Schedule);
         if (!string.IsNullOrWhiteSpace(error))
-        {
             throw new InvalidOperationException(error);
-        }
 
         // This creates a new ID and DBPath.
         connection.AddOrUpdateBackupAndSchedule(importedStructure.Backup, importedStructure.Schedule);
@@ -90,60 +74,64 @@ public static class BackupImportExportHandler
         return importedStructure;
     }
 
-    public static Server.Serializable.ImportExportStructure LoadConfiguration(string filename, bool importMetadata, Func<string> getPassword)
+    /// <summary>
+    /// Loads an exported configuration, without the values that only have a meaning on the server it came from
+    /// </summary>
+    /// <param name="filename">The file to read</param>
+    /// <param name="importMetadata">Whether to keep the metadata</param>
+    /// <param name="getPassword">Gets the passphrase of an encrypted file</param>
+    /// <param name="keepDatabasePath">Whether to keep the path of the local database, as it is in the file</param>
+    /// <returns>The configuration</returns>
+    public static Server.Serializable.ImportExportStructure LoadConfiguration(string filename, bool importMetadata, Func<string> getPassword, bool keepDatabasePath = false)
     {
-        Server.Serializable.ImportExportStructure ipx;
+        Server.Serializable.ImportExportStructure? ipx;
 
         var buf = new byte[3];
         using (var fs = System.IO.File.OpenRead(filename))
         {
-            Duplicati.Library.Utility.Utility.ForceStreamRead(fs, buf, buf.Length);
+            Utility.Utility.ForceStreamRead(fs, buf, buf.Length);
 
             fs.Position = 0;
             if (buf[0] == 'A' && buf[1] == 'E' && buf[2] == 'S')
             {
-                using (var m = new Duplicati.Library.Encryption.AESEncryption(getPassword(), new Dictionary<string, string>()))
-                {
-                    using (var m2 = m.Decrypt(fs))
-                    {
-                        using (var sr = new System.IO.StreamReader(m2))
-                        {
-                            ipx = Serializer.Deserialize<Server.Serializable.ImportExportStructure>(sr);
-                        }
-                    }
-                }
+                using (var m = new Encryption.AESEncryption(getPassword(), new Dictionary<string, string>()))
+                using (var m2 = m.Decrypt(fs))
+                using (var sr = new System.IO.StreamReader(m2))
+                    ipx = Serializer.Deserialize<Server.Serializable.ImportExportStructure>(sr);
             }
             else
             {
                 using (var sr = new System.IO.StreamReader(fs))
-                {
                     ipx = Serializer.Deserialize<Server.Serializable.ImportExportStructure>(sr);
-                }
             }
         }
 
-        if (ipx.Backup == null)
-        {
+        if (ipx?.Backup == null)
             throw new Exception("No backup found in document");
-        }
 
         if (ipx.Backup.Metadata == null)
-        {
             ipx.Backup.Metadata = new Dictionary<string, string>();
-        }
 
         if (!importMetadata)
-        {
             ipx.Backup.Metadata.Clear();
-        }
 
         ipx.Backup.ID = null;
-        ipx.Backup.DBPath = null;
+        if (!keepDatabasePath)
+            ipx.Backup.DBPath = null;
+        ipx.Backup.ConnectionStringID = -1;
+        ipx.Backup.RunAfterBackupID = null;
 
         if (ipx.Schedule != null)
-        {
             ipx.Schedule.ID = -1;
-        }
+
+        if (ipx.Backup.AdditionalTargetURLs != null)
+            ipx.Backup.AdditionalTargetURLs = ipx.Backup.AdditionalTargetURLs.Select(x =>
+            {
+                x.BackupID = -1;
+                x.ConnectionStringID = -1;
+                x.TargetUrlKey = Guid.NewGuid().ToString();
+                return x;
+            }).ToArray();
 
         return ipx;
     }

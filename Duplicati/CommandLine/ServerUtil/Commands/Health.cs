@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,41 +20,56 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System.CommandLine;
-using System.CommandLine.NamingConventionBinder;
+using Duplicati.Library.Utility;
 
 namespace Duplicati.CommandLine.ServerUtil.Commands;
 
 public static class Health
 {
-    public static Command Create() =>
-        new Command("health", "Checks the server health endpoint")
-        .WithHandler(CommandHandler.Create<Settings, OutputInterceptor>(async (settings, output) =>
+    public static Command Create()
+    {
+        var cmd = new Command("health", "Checks the server health endpoint");
+        cmd.SetAction(async (parseResult, cancellationToken) =>
         {
-            using var client = new HttpClient(new HttpClientHandler
-            {
-                ServerCertificateCustomValidationCallback = settings.Insecure
-                       ? HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
-                       : null
-            });
+            var settings = SettingsBinder.GetSettings(parseResult);
+            var output = OutputInterceptorBinder.GetConsoleInterceptor(parseResult);
+
+            // The health endpoint only needs to know if the server is reachable.
+            // When the user has not requested any certificate overrides, the
+            // default OS validation is used by leaving the callback unset.
+            // Mirror Connection.cs: --host-cert "*" is treated as accept-all, the same
+            // as --insecure, so the documented wildcard is honored consistently.
+            var trustedCertificateHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(settings.AcceptedHostCertificate))
+                trustedCertificateHashes.UnionWith(settings.AcceptedHostCertificate.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+            using var handler = new HttpClientHandler();
+            var acceptAll = settings.Insecure || trustedCertificateHashes.Contains("*");
+            if (acceptAll || trustedCertificateHashes.Count > 0 || settings.IgnoreRevocationFailure)
+                HttpClientHelper.ConfigureHandlerCertificateValidator(handler, acceptAll, acceptAll ? null : [.. trustedCertificateHashes], settings.IgnoreRevocationFailure);
+
+            using var client = new HttpClient(handler);
             client.BaseAddress = settings.HostUrl;
             client.Timeout = TimeSpan.FromSeconds(10);
 
             try
             {
-                var response = await client.GetAsync("health");
+                var response = await client.GetAsync("health", cancellationToken);
                 response.EnsureSuccessStatusCode();
                 output.SetResult(true);
                 output.AppendCustomObject("healthy", true);
                 output.AppendConsoleMessage("Server is healthy");
                 return 0;
             }
-            catch (HttpRequestException)
+            catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
                 output.AppendConsoleMessage("Server is unhealthy");
                 output.AppendCustomObject("healthy", false);
                 output.SetResult(false);
+                output.ExitCode = 1;
                 return 1;
             }
-        })
-    );
+        });
+        return cmd;
+    }
 }

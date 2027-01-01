@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -52,6 +52,9 @@ namespace Duplicati.UnitTest
         // return true to throw exception, parameters: (action, remotename)
         public static Func<BackendAction, string, bool> ErrorGenerator = null;
 
+        // return true to leave the file out of a listing, parameters: (remotename)
+        public static Func<string, bool> ListingFilter = null;
+
         public static string WrappedBackend { get; set; }
 
         private IStreamingBackend m_backend;
@@ -62,7 +65,7 @@ namespace Duplicati.UnitTest
         // ReSharper disable once UnusedMember.Global
         public DeterministicErrorBackend(string url, Dictionary<string, string> options)
         {
-            var u = new Library.Utility.Uri(url).SetScheme(WrappedBackend).ToString();
+            var u = new Library.Utility.RelaxedUri(url).SetScheme(WrappedBackend).ToString();
             m_backend = (IStreamingBackend)Library.DynamicLoader.BackendLoader.GetBackend(u, options);
         }
 
@@ -91,7 +94,9 @@ namespace Duplicati.UnitTest
         #region IBackend implementation
         public IAsyncEnumerable<IFileEntry> ListAsync(CancellationToken cancelToken)
         {
-            return m_backend.ListAsync(cancelToken);
+            var filter = ListingFilter;
+            var list = m_backend.ListAsync(cancelToken);
+            return filter == null ? list : list.Where(x => !filter(x.Name));
         }
         public async Task PutAsync(string remotename, string filename, CancellationToken cancelToken)
         {
@@ -111,9 +116,9 @@ namespace Duplicati.UnitTest
             await m_backend.DeleteAsync(remotename, cancelToken).ConfigureAwait(false);
             ThrowError(BackendAction.DeleteAfter, remotename);
         }
-        public Task TestAsync(CancellationToken cancelToken)
+        public Task TestAsync(bool alsoWrite, CancellationToken cancelToken)
         {
-            return m_backend.TestAsync(cancelToken);
+            return m_backend.TestAsync(alsoWrite, cancelToken);
         }
         public Task CreateFolderAsync(CancellationToken cancelToken)
         {
@@ -123,20 +128,8 @@ namespace Duplicati.UnitTest
         {
             return m_backend.GetDNSNamesAsync(cancelToken);
         }
-        public string DisplayName
-        {
-            get
-            {
-                return "Deterministic Error Backend";
-            }
-        }
-        public string ProtocolKey
-        {
-            get
-            {
-                return "deterror";
-            }
-        }
+        public string DisplayName => "Deterministic Error Backend";
+        public string ProtocolKey => "deterror";
         public IList<ICommandLineArgument> SupportedCommands
         {
             get
@@ -148,13 +141,9 @@ namespace Duplicati.UnitTest
                 return m_backend.SupportedCommands;
             }
         }
-        public string Description
-        {
-            get
-            {
-                return "A testing backend that randomly fails";
-            }
-        }
+        public string Description => "A testing backend that randomly fails";
+        public bool SupportsStreaming => m_backend?.SupportsStreaming ?? false;
+
         #endregion
         #region IDisposable implementation
         public void Dispose()

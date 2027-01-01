@@ -1,9 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <OutputType>Library</OutputType>
-    <Copyright>Copyright © 2025 Team Duplicati, MIT license</Copyright>
+    <Nullable>enable</Nullable>
+    <Copyright>Copyright © 2026 Team Duplicati, MIT license</Copyright>
   </PropertyGroup>
 
   <ItemGroup>
@@ -14,7 +15,7 @@
     <ProjectReference Include="..\Compression\Duplicati.Library.Compression.csproj" />
     <ProjectReference Include="..\Backends\Duplicati.Library.Backends.csproj" />
     <ProjectReference Include="..\Encryption\Duplicati.Library.Encryption.csproj" />
-    <ProjectReference Include="..\Modules\Builtin\Duplicati.Library.Modules.Builtin.csproj" />
+    <ProjectReference Include="..\Parity\Duplicati.Library.Parity.csproj" />
     <ProjectReference Include="..\AutoUpdater\Duplicati.Library.AutoUpdater.csproj" />
     <ProjectReference Include="..\SecretProvider\Duplicati.Library.SecretProvider.csproj" />
     <ProjectReference Include="..\SourceProviders\Duplicati.Library.SourceProviders.csproj" />

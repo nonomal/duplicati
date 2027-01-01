@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,6 +19,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
+
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -26,6 +27,7 @@ using Duplicati.Library.Interface;
 using System.Threading.Tasks;
 using System.Threading;
 using Duplicati.Library.Common.IO;
+using System.Linq;
 
 namespace Duplicati.Library.Snapshots
 {
@@ -72,14 +74,19 @@ namespace Duplicati.Library.Snapshots
         /// <param name="path">The path to get the entry for</param>
         /// <param name="isFolder">A flag indicating if the path is a folder</param>
         /// <returns>The filesystem entry</returns>
-        public virtual ISourceProviderEntry GetFilesystemEntry(string path, bool isFolder)
+        public virtual ISourceProviderEntry? GetFilesystemEntry(string path, bool isFolder)
         {
-            if (isFolder && !DirectoryExists(path))
-                return null;
-            else if (!isFolder && !FileExists(path))
-                return null;
+            // One read tells that a file is there, and what a backup looks at for every file
+            var stat = GetEntryStat(path, isFolder);
+            if (stat == null)
+            {
+                if (isFolder && !DirectoryExists(path))
+                    return null;
+                else if (!isFolder && !FileExists(path))
+                    return null;
+            }
 
-            return new SnapshotSourceFileEntry(this, isFolder ? Util.AppendDirSeparator(path) : path, isFolder, false);
+            return new SnapshotSourceFileEntry(this, isFolder ? Util.AppendDirSeparator(path) : path, isFolder, false, false, stat);
         }
 
         /// <summary>
@@ -92,12 +99,62 @@ namespace Duplicati.Library.Snapshots
             if (source.IsFolder)
             {
                 foreach (var f in ListFiles(source.Path))
-                    yield return new SnapshotSourceFileEntry(this, f, false, false);
+                {
+                    var entry = GetFilesystemEntry(f, false);
+                    if (entry != null)
+                        yield return entry;
+                    else if (IsUndecodableName(f))
+                        yield return new UndecodableNameEntry(f, false);
+                    else if (GetExamineFailure(f) is { } failure)
+                        yield return new InaccessibleEntry(f, false, failure);
+                }
 
                 foreach (var d in ListFolders(source.Path))
-                    yield return new SnapshotSourceFileEntry(this, Util.AppendDirSeparator(d), true, false);
+                {
+                    var entry = GetFilesystemEntry(Util.AppendDirSeparator(d), true);
+                    if (entry != null)
+                        yield return entry;
+                    else if (IsUndecodableName(d))
+                        yield return new UndecodableNameEntry(Util.AppendDirSeparator(d), true);
+                    else if (GetExamineFailure(d) is { } failure)
+                        yield return new InaccessibleEntry(Util.AppendDirSeparator(d), true, failure);
+                }
             }
         }
+
+        /// <summary>
+        /// Finds out why a listed entry was not found. An entry that is gone is not an error, as files
+        /// come and go while a backup runs. An entry that cannot be examined looks the same, as the
+        /// check for its existence does not tell them apart, but it is still there and is not backed up.
+        /// </summary>
+        /// <param name="localPath">The listed path</param>
+        /// <returns>The failure from examining the path, or null if the path is gone or can be examined</returns>
+        private Exception? GetExamineFailure(string localPath)
+        {
+            try
+            {
+                GetAttributes(localPath);
+                return null;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex;
+            }
+        }
+
+        /// <summary>
+        /// Checks if a listed entry that does not exist has a name that could not be decoded.
+        /// The runtime replaces name bytes that are not valid UTF-8 with U+FFFD, so the path no
+        /// longer matches the entry on disk.
+        /// </summary>
+        /// <param name="path">The listed path</param>
+        /// <returns>True if the name contains U+FFFD</returns>
+        private static bool IsUndecodableName(string path)
+            => path.Contains('\uFFFD');
 
         /// <summary>
         /// Gets the last write time of a given file in UTC
@@ -105,9 +162,7 @@ namespace Duplicati.Library.Snapshots
         /// <param name="localPath">The full path to the file in non-snapshot format</param>
         /// <returns>The last write time of the file</returns>
         public virtual DateTime GetLastWriteTimeUtc(string localPath)
-        {
-            return File.GetLastWriteTimeUtc(localPath);
-        }
+            => File.GetLastWriteTimeUtc(localPath);
 
         /// <summary>
         /// Gets the last write time of a given file in UTC
@@ -115,9 +170,7 @@ namespace Duplicati.Library.Snapshots
         /// <param name="localPath">The full path to the file in non-snapshot format</param>
         /// <returns>The last write time of the file</returns>
         public virtual DateTime GetCreationTimeUtc(string localPath)
-        {
-            return File.GetCreationTimeUtc(localPath);
-        }
+            => File.GetCreationTimeUtc(localPath);
 
         /// <summary>
         /// Opens a file for reading
@@ -125,9 +178,7 @@ namespace Duplicati.Library.Snapshots
         /// <param name="localPath">The full path to the file in non-snapshot format</param>
         /// <returns>An open filestream that can be read</returns>
         public virtual Stream OpenRead(string localPath)
-        {
-            return File.Open(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        }
+            => File.Open(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 
         /// <summary>
         /// Opens a file for reading
@@ -144,16 +195,14 @@ namespace Duplicati.Library.Snapshots
         /// <param name="localPath">The full path to the file in non-snapshot format</param>
         /// <returns>The length of the file</returns>
         public virtual long GetFileSize(string localPath)
-        {
-            return new FileInfo(localPath).Length;
-        }
+            => new FileInfo(localPath).Length;
 
         /// <summary>
         /// Returns the symlink target if the entry is a symlink, and null otherwise
         /// </summary>
         /// <param name="localPath">The file or folder to examine</param>
         /// <returns>The symlink target</returns>
-        public abstract string GetSymlinkTarget(string localPath);
+        public abstract string? GetSymlinkTarget(string localPath);
 
         /// <summary>
         /// Gets the attributes for the given file or folder
@@ -161,9 +210,7 @@ namespace Duplicati.Library.Snapshots
         /// <returns>The file attributes</returns>
         /// <param name="localPath">The file or folder to examine</param>
         public virtual FileAttributes GetAttributes(string localPath)
-        {
-            return File.GetAttributes(ConvertToSnapshotPath(localPath));
-        }
+            => File.GetAttributes(ConvertToSnapshotPath(localPath));
 
         /// <summary>
         /// Gets the metadata for the given file or folder
@@ -171,27 +218,33 @@ namespace Duplicati.Library.Snapshots
         /// <returns>The metadata for the given file or folder</returns>
         /// <param name="localPath">The file or folder to examine</param>
         /// <param name="isSymlink">A flag indicating if the target is a symlink</param>
-        public abstract Dictionary<string, string> GetMetadata(string localPath, bool isSymlink);
+        public abstract Dictionary<string, string?> GetMetadata(string localPath, bool isSymlink);
+
+        /// <inheritdoc />
+        public virtual IReadOnlyCollection<string>? GetExtendedAttributeKeys(string localPath, bool isSymlink)
+            => null;
+
+        /// <inheritdoc />
+        public virtual SnapshotEntryStat? GetEntryStat(string localPath, bool isFolder)
+            => null;
 
         /// <summary>
-        /// Gets a value indicating if the path points to a block device
+        /// Gets a value indicating if the path points to a special file. No path is one here; the
+        /// Linux and macOS snapshots override this for block and character devices, FIFOs and
+        /// sockets.
         /// </summary>
-        /// <returns><c>true</c> if this instance is a block device; otherwise, <c>false</c>.</returns>
+        /// <returns><c>true</c> if the path is a special file; otherwise, <c>false</c>.</returns>
         /// <param name="localPath">The file or folder to examine</param>
-        public virtual bool IsBlockDevice(string localPath)
-        {
-            return false;
-        }
+        public virtual bool IsSpecialFile(string localPath)
+            => false;
 
         /// <summary>
         /// Gets a unique hardlink target ID
         /// </summary>
         /// <returns>The hardlink ID</returns>
         /// <param name="localPath">The file or folder to examine</param>
-        public virtual string HardlinkTargetID(string localPath)
-        {
-            return null;
-        }
+        public virtual string? HardlinkTargetID(string localPath)
+            => null;
 
         /// <inheritdoc />
         public abstract string ConvertToLocalPath(string snapshotPath);
@@ -201,15 +254,11 @@ namespace Duplicati.Library.Snapshots
 
         /// <inheritdoc />
         public virtual bool FileExists(string localFilePath)
-        {
-            return File.Exists(ConvertToSnapshotPath(localFilePath));
-        }
+            => File.Exists(ConvertToSnapshotPath(localFilePath));
 
         /// <inheritdoc />
         public virtual bool DirectoryExists(string localFolderPath)
-        {
-            return Directory.Exists(ConvertToSnapshotPath(localFolderPath));
-        }
+            => Directory.Exists(ConvertToSnapshotPath(localFolderPath));
 
         #endregion
 
@@ -218,19 +267,30 @@ namespace Duplicati.Library.Snapshots
         /// </summary>
         /// <returns>All folders found in the folder</returns>
         /// <param name='localFolderPath'>The folder to examinate</param>
-        protected virtual string[] ListFolders(string localFolderPath)
-        {
-            return Directory.GetDirectories(localFolderPath);
-        }
+        protected virtual IEnumerable<string> ListFolders(string localFolderPath)
+            => Directory.GetDirectories(localFolderPath);
 
         /// <summary>
         /// Lists all files in the given folder
         /// </summary>
         /// <returns>All folders found in the folder</returns>
         /// <param name='localFolderPath'>The folder to examinate</param>
-        protected virtual string[] ListFiles(string localFolderPath)
+        protected virtual IEnumerable<string> ListFiles(string localFolderPath)
+            => Directory.GetFiles(localFolderPath);
+
+        /// <summary>
+        /// Expands a list of files to include alternate data streams
+        /// </summary>
+        /// <param name="files">The list of files</param>
+        /// <param name="enumerateStreams">A function that enumerates streams for a given file path</param>
+        /// <returns>The expanded list of files</returns>
+        protected static IEnumerable<string> ExpandAlternateDataStreams(IEnumerable<string> files, Func<string, IEnumerable<string>> enumerateStreams)
         {
-            return Directory.GetFiles(localFolderPath);
+            // With no ADS support, just return the original list
+            if (!SystemIO.IO_OS.SupportsAlternateDataStreams)
+                return files;
+
+            return files.SelectMany(file => new[] { file }.Concat(enumerateStreams(file).Select(stream => file + stream)));
         }
 
         #region IDisposable interface

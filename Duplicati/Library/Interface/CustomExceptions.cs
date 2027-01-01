@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -45,7 +45,7 @@ namespace Duplicati.Library.Interface
             HelpID = helpId;
         }
 
-        public UserInformationException(string message, string helpId, Exception innerException)
+        public UserInformationException(string message, string helpId, Exception? innerException)
             : base(message, innerException)
         {
             HelpID = helpId;
@@ -99,6 +99,69 @@ namespace Duplicati.Library.Interface
     }
 
     /// <summary>
+    /// An exception indicating that the destination cannot apply object locks,
+    /// either because the backend has no locking support or because the
+    /// feature is not enabled for the bucket, container or account.
+    /// This is a permanent condition, so operations failing with this
+    /// exception are not retried.
+    /// </summary>
+    [Serializable]
+    public class ObjectLockNotSupportedException : UserInformationException
+    {
+        /// <summary>
+        /// The default help ID used when no backend specific ID is supplied
+        /// </summary>
+        public const string DEFAULT_HELP_ID = "ObjectLockNotSupported";
+
+        public ObjectLockNotSupportedException()
+            : base(Strings.Common.ObjectLockNotSupportedError, DEFAULT_HELP_ID)
+        { }
+
+        public ObjectLockNotSupportedException(string message)
+            : base(message, DEFAULT_HELP_ID)
+        { }
+
+        public ObjectLockNotSupportedException(string message, Exception innerException)
+            : base(message, DEFAULT_HELP_ID, innerException)
+        { }
+
+        public ObjectLockNotSupportedException(string message, string helpId)
+            : base(message, helpId)
+        { }
+
+        public ObjectLockNotSupportedException(string message, string helpId, Exception innerException)
+            : base(message, helpId, innerException)
+        { }
+    }
+
+    /// <summary>
+    /// An exception indicating that the destination cannot create hard links, because
+    /// the filesystem or share it points at has no hard-link support. This is a
+    /// permanent condition, so operations failing with this exception are not retried
+    /// and callers fall back to storing the content again.
+    /// </summary>
+    [Serializable]
+    public class HardLinkNotSupportedException : UserInformationException
+    {
+        /// <summary>
+        /// The help ID used for this exception
+        /// </summary>
+        public const string HELP_ID = "HardLinkNotSupported";
+
+        public HardLinkNotSupportedException()
+            : base(Strings.Common.HardLinkNotSupportedError, HELP_ID)
+        { }
+
+        public HardLinkNotSupportedException(string message)
+            : base(message, HELP_ID)
+        { }
+
+        public HardLinkNotSupportedException(string message, Exception innerException)
+            : base(message, HELP_ID, innerException)
+        { }
+    }
+
+    /// <summary>
     /// An exception indicating that the requested folder already existed
     /// </summary>
     [Serializable]
@@ -118,6 +181,18 @@ namespace Duplicati.Library.Interface
 
         public FolderAreadyExistedException(string message, Exception innerException)
             : base(message, "FolderAlreadyExists", innerException)
+        { }
+    }
+
+    /// <summary>
+    /// An exception indicating that a folder cannot be created because there is a file with its name.
+    /// A backend only throws this when it has found the file, as the caller can delete it.
+    /// </summary>
+    [Serializable]
+    public class FolderIsAFileException : UserInformationException
+    {
+        public FolderIsAFileException()
+            : base(Strings.Common.FolderIsAFileError, "FolderIsAFile")
         { }
     }
 
@@ -231,9 +306,9 @@ namespace Duplicati.Library.Interface
     /// An exception for carrying the Retry-After header value on 429 Exceptions
     /// </summary>
     [Serializable]
-    public class TooManyRequestException(RetryConditionHeaderValue retryAfter) : Exception
+    public class TooManyRequestException(RetryConditionHeaderValue? retryAfter) : Exception
     {
-        public readonly RetryConditionHeaderValue RetryAfter = retryAfter;
+        public readonly RetryConditionHeaderValue? RetryAfter = retryAfter;
     }
 
     /// <summary>
@@ -257,5 +332,87 @@ namespace Duplicati.Library.Interface
         public DatabaseInconsistencyException(string message, string helpId, Exception innerException)
             : base(message, helpId, innerException)
         { }
+    }
+
+    /// <summary>
+    /// Exception indicating that the test failed after the connection was established and authenticated
+    /// </summary>
+    [Serializable]
+    public class TestAfterConnectException : UserInformationException
+    {
+        public TestAfterConnectException(string message, string helpId)
+            : base(message, helpId)
+        { }
+
+        public TestAfterConnectException(string message, string helpId, Exception innerException)
+            : base(message, helpId, innerException)
+        { }
+    }
+
+    /// <summary>
+    /// Exception indicating that the backup database is currently locked by another running operation
+    /// and cannot be accessed concurrently.
+    /// </summary>
+    [Serializable]
+    public class DatabaseLockedException : UserInformationException
+    {
+        /// <summary>
+        /// The path to the database file that is locked.
+        /// </summary>
+        public readonly string DatabasePath;
+
+        public DatabaseLockedException(string databasePath)
+            : base(LC.L("The backup database is currently in use by another operation and cannot be accessed concurrently. Please wait for the running operation to finish and try again."), "DatabaseLocked")
+        {
+            DatabasePath = databasePath;
+        }
+
+        public DatabaseLockedException(string databasePath, Exception innerException)
+            : base(LC.L("The backup database is currently in use by another operation and cannot be accessed concurrently. Please wait for the running operation to finish and try again."), "DatabaseLocked", innerException)
+        {
+            DatabasePath = databasePath;
+        }
+
+        public DatabaseLockedException(string message, string helpId, Exception innerException)
+            : base(message, helpId, innerException)
+        {
+            DatabasePath = string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Thrown by a source provider when an entry it listed turns out, on reading, to be one
+    /// the backup should leave out: the reason is final and expected, such as content the
+    /// account used for the backup is not allowed, so the backup records it as information
+    /// rather than a warning, and change tracking does not hold the entry back for another
+    /// attempt. The message says what was skipped and why.
+    /// </summary>
+    [Serializable]
+    public class SourceEntrySkippedException : Exception
+    {
+        public SourceEntrySkippedException(string message, Exception innerException)
+            : base(message, innerException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Thrown by a source provider when the remote service refuses an entry to the account
+    /// used for the backup and says why. The backup reports it as permission denied, with
+    /// the reason, so the warning tells what must change for the entry to be backed up.
+    /// </summary>
+    [Serializable]
+    public class SourceEntryAccessDeniedException : UnauthorizedAccessException
+    {
+        /// <summary>
+        /// The reason the service gave, in words fit for the warning; it never holds a path
+        /// </summary>
+        public string Reason { get; }
+
+        public SourceEntryAccessDeniedException(string message, string reason, Exception innerException)
+            : base(message, innerException)
+        {
+            Reason = reason;
+        }
     }
 }

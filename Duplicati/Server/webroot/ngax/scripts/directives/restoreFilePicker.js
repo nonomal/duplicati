@@ -10,7 +10,8 @@ backupApp.directive('restoreFilePicker', function() {
             treedata: '=',
             ngSelected: '=',
             ngSearchFilter: '=',
-            ngSearchMode: '='
+            ngSearchMode: '=',
+            ngVersion: '='
         },
         templateUrl: 'templates/restorefilepicker.html',
 
@@ -73,6 +74,53 @@ backupApp.directive('restoreFilePicker', function() {
                         AppUtils.connectionError.apply(AppUtils, arguments);
                     });
                 }
+            };
+
+            $scope.formatVersionTime = function(time) {
+                return AppUtils.toDisplayDateAndTime(AppUtils.parseDate(time));
+            };
+
+            // Shows the versions of the backup that have the file, with its size in each
+            $scope.toggleVersions = function(node) {
+                node.showVersions = !node.showVersions;
+
+                if (!node.showVersions || node.versions || node.versionsLoading)
+                    return;
+
+                node.versionsLoading = true;
+
+                // With all versions, the sizes of a path follow the order of the versions,
+                // and a version without the path has the size -1
+                AppService.get('/backup/' + $scope.ngBackupId + '/files?all-versions=true&prefix-only=false&folder-contents=false&filter=' + encodeURIComponent('@' + node.id)).then(function(resp) {
+                    var versions = [];
+                    var files = resp.data.Files || [];
+                    var filesets = resp.data.Filesets || [];
+
+                    for (var n in files) {
+                        if (compareablePath(files[n].Path) != compareablePath(node.id))
+                            continue;
+
+                        for (var i = 0; i < filesets.length && i < files[n].Sizes.length; i++)
+                            if (files[n].Sizes[i] >= 0)
+                                versions.push({ Version: filesets[i].Version, Time: filesets[i].Time, Size: files[n].Sizes[i] });
+                    }
+
+                    node.versions = versions;
+                    node.versionsLoading = false;
+                }, function() {
+                    node.versionsLoading = false;
+                    node.showVersions = false;
+                    AppUtils.connectionError.apply(AppUtils, arguments);
+                });
+            };
+
+            // Restores the file from the chosen version: the version is selected for the restore,
+            // which keeps the selected files, and the file is selected if it was not
+            $scope.selectVersion = function(node, version) {
+                if (node.include != '+')
+                    $scope.toggleCheck(node);
+
+                $scope.ngVersion = version.Version;
             };
 
             $scope.toggleSelected = function(node) {
@@ -205,11 +253,14 @@ backupApp.directive('restoreFilePicker', function() {
                         var map = buildSelectedMap();
                         map[c] = true;
 
-                        for (var i = p.children.length - 1; i >= 0; i--)
-                            if (!map[compareablePath(p.children[i].id)]) {
-                                all = false;
-                                break;
-                            }
+                        // A root has no parent, so p is the node itself, and its children
+                        // are only loaded once it is expanded. It is added as it is below.
+                        if (p != node)
+                            for (var i = p.children.length - 1; i >= 0; i--)
+                                if (!map[compareablePath(p.children[i].id)]) {
+                                    all = false;
+                                    break;
+                                }
 
                         if (!all  || p == node || $scope.ngSearchMode) {
                             $scope.ngSelected.push(cur.id);
@@ -219,8 +270,17 @@ backupApp.directive('restoreFilePicker', function() {
                         cur = p;
                         p = findParent(p);
 
-                        if (p == null && all && !$scope.ngSearchMode)
+                        if (p == null && all && !$scope.ngSearchMode) {
+                            // The root now covers everything below it. Remove the entries below
+                            // it, as the loop does for a folder with a parent, or they stay
+                            // selected when the root is unchecked.
+                            var rc = compareablePath(cur.id);
+                            for (var i = $scope.ngSelected.length - 1; i >= 0; i--)
+                                if (compareablePath($scope.ngSelected[i]).indexOf(rc) == 0)
+                                    $scope.ngSelected.splice(i, 1);
+
                             $scope.ngSelected.push(cur.id);
+                        }
                     }
 
                 } else {

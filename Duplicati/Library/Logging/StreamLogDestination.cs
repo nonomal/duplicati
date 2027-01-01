@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -31,7 +31,7 @@ namespace Duplicati.Library.Logging
         /// <summary>
         /// The stream to log to
         /// </summary>
-        private System.IO.StreamWriter m_stream;
+        private System.IO.StreamWriter? m_stream;
 
         /// <summary>
         /// Constructs a new log destination, writing to the supplied stream
@@ -68,7 +68,7 @@ namespace Duplicati.Library.Logging
                 m_stream.WriteLine();
             }*/
 
-            m_stream.WriteLine(entry.AsString(true));
+            (m_stream ?? throw new ObjectDisposedException(nameof(StreamLogDestination))).WriteLine(entry.AsString(true));
         }
 
         #endregion

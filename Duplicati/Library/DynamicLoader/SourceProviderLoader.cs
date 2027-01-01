@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -52,11 +52,6 @@ namespace Duplicati.Library.DynamicLoader
             }
 
             /// <summary>
-            /// Returns the subfolders searched for SourceProviders
-            /// </summary>
-            protected override string[] Subfolders => ["SourceProviders"];
-
-            /// <summary>
             /// The built-in modules
             /// </summary>
             protected override IEnumerable<ISourceProviderModule> BuiltInModules => SourceProviderModules.BuiltInSourceProviderModules;
@@ -67,22 +62,22 @@ namespace Duplicati.Library.DynamicLoader
             /// <param name="url">The url to create the instance for</param>
             /// <param name="options">The options to pass to the instance constructor</param>
             /// <returns>The instanciated SourceProvider or null if the url is not supported</returns>
-            public ISourceProviderModule GetSourceProvider(string url, string mountPoint, Dictionary<string, string> options)
+            public ISourceProviderModule? GetSourceProvider(string url, string mountPoint, Dictionary<string, string?> options)
             {
-                var uri = new Utility.Uri(url);
+                var uri = new Utility.RelaxedUri(url);
 
                 LoadInterfaces();
 
-                var newOpts = new Dictionary<string, string>(options);
+                var newOpts = new Dictionary<string, string?>(options);
                 foreach (var key in uri.QueryParameters.AllKeys)
-                    newOpts[key] = uri.QueryParameters[key];
+                    newOpts[key!] = uri.QueryParameters[key];
 
                 lock (m_lock)
                 {
                     try
                     {
                         if (m_interfaces.ContainsKey(uri.Scheme))
-                            return (ISourceProviderModule)Activator.CreateInstance(m_interfaces[uri.Scheme].GetType(), url, mountPoint, newOpts);
+                            return (ISourceProviderModule?)Activator.CreateInstance(m_interfaces[uri.Scheme].GetType(), url, mountPoint, newOpts);
                     }
                     catch (System.Reflection.TargetInvocationException tex)
                     {
@@ -105,19 +100,19 @@ namespace Duplicati.Library.DynamicLoader
             /// </summary>
             /// <param name="url">The url to find commands for</param>
             /// <returns>The supported commands or null if the url scheme was not supported</returns>
-            public IReadOnlyList<ICommandLineArgument> GetSupportedCommands(string url)
+            public IReadOnlyList<ICommandLineArgument>? GetSupportedCommands(string url)
             {
-                var uri = new Utility.Uri(url);
+                var uri = new Utility.RelaxedUri(url);
 
                 LoadInterfaces();
 
                 // TODO: The loading logic is replicated in the "GetSourceProvider" method, should be refactored
                 lock (m_lock)
                 {
-                    ISourceProviderModule b;
+                    ISourceProviderModule? b;
                     if (m_interfaces.TryGetValue(uri.Scheme, out b) && b != null)
                         return GetSupportedCommandsCached(b).ToList();
-                    else if (uri.Scheme.EndsWith("s", StringComparison.Ordinal))
+                    else if (uri.Scheme.EndsWith("s", StringComparison.OrdinalIgnoreCase))
                     {
                         var tmpscheme = uri.Scheme.Substring(0, uri.Scheme.Length - 1);
                         if (m_interfaces.TryGetValue(tmpscheme, out b) && b != null)
@@ -139,7 +134,7 @@ namespace Duplicati.Library.DynamicLoader
         /// <summary>
         /// Gets a list of loaded SourceProviders, the instances can be used to extract interface information, not used to interact with the SourceProvider.
         /// </summary>
-        public static ISourceProviderModule[] SourceProviders { get { return _SourceProviderLoader.Interfaces; } }
+        public static ISourceProviderModule[] Modules { get { return _SourceProviderLoader.Interfaces; } }
 
         /// <summary>
         /// Gets a list of keys supported
@@ -150,8 +145,9 @@ namespace Duplicati.Library.DynamicLoader
         /// Gets the supported commands for a given SourceProvider
         /// </summary>
         /// <param name="url">The url to find the commands for</param>
+        /// <param name="cancellationToken">The cancellation token</param>
         /// <returns>The supported commands or null if the url is not supported</returns>
-        public static IReadOnlyList<ICommandLineArgument> GetSupportedCommands(string url)
+        public static async Task<IReadOnlyList<ICommandLineArgument>?> GetSupportedCommandsAsync(string url, CancellationToken cancellationToken)
         {
             if (string.IsNullOrEmpty(url))
                 throw new ArgumentNullException(nameof(url));
@@ -160,12 +156,42 @@ namespace Duplicati.Library.DynamicLoader
             if (commands != null)
                 return commands;
 
-            var backend = BackendLoader.GetBackend(url, []);
-            if (backend is IFolderEnabledBackend folderBackend)
+            using var backend = BackendLoader.GetBackend(url, []);
+            if (await backend.GetCapabilityAsync<IFolderEnabledBackend>(cancellationToken).ConfigureAwait(false) is { } folderBackend)
                 commands = folderBackend.SupportedCommands.AsReadOnly();
-            backend?.Dispose();
 
             return commands;
+        }
+
+        /// <summary>
+        /// Creates a specific SourceProvider without initializing it, given the url and options
+        /// </summary>
+        /// <param name="url">The url to create the instance for</param>
+        /// <param name="mountPoint">The mount point to use</param>
+        /// <param name="options">The options to pass to the instance constructor</param>
+        /// <param name="cancellationToken">The cancellation token</param>
+        /// <returns>The created SourceProvider or null if the url is not supported</returns>
+        public static async Task<ISourceProviderModule?> CreateSourceProviderAsync(string url, string mountPoint, Dictionary<string, string?> options, CancellationToken cancellationToken)
+        {
+            // Source providers are preferred over backends
+            var provider = _SourceProviderLoader.GetSourceProvider(url, mountPoint, options);
+            if (provider == null)
+            {
+                // See if there is a backend that can also be a source
+                var backend = BackendLoader.GetBackend(url, options);
+                try
+                {
+                    if (await backend.GetCapabilityAsync<IFolderEnabledBackend>(cancellationToken).ConfigureAwait(false) is { } folderBackend)
+                        provider = new BackendSourceProvider(folderBackend, mountPoint, url);
+                }
+                finally
+                {
+                    if (provider == null)
+                        backend?.Dispose();
+                }
+            }
+
+            return provider;
         }
 
         /// <summary>
@@ -176,26 +202,16 @@ namespace Duplicati.Library.DynamicLoader
         /// <param name="options">The options to pass to the instance constructor</param>
         /// <param name="cancellationToken">The cancellation token</param>
         /// <returns>The instanciated SourceProvider or null if the url is not supported</returns>
-        public static async Task<ISourceProviderModule> GetSourceProvider(string url, string mountPoint, Dictionary<string, string> options, CancellationToken cancellationToken)
+        public static async Task<ISourceProviderModule?> GetSourceProvider(string url, string mountPoint, Dictionary<string, string?> options, CancellationToken cancellationToken)
         {
-            // Source providers are preferred over backends
-            var provider = _SourceProviderLoader.GetSourceProvider(url, mountPoint, options);
-            if (provider == null)
-            {
-                // See if there is a backend that can also be a source
-                var backend = BackendLoader.GetBackend(url, options);
-                if (backend is IFolderEnabledBackend folderBackend)
-                    provider = new BackendSourceProvider(folderBackend, mountPoint);
-                else
-                    backend?.Dispose();
-            }
+            var provider = await CreateSourceProviderAsync(url, mountPoint, options, cancellationToken).ConfigureAwait(false);
 
             if (provider == null)
                 return null;
 
             try
             {
-                await provider.Initialize(cancellationToken).ConfigureAwait(false);
+                await provider.InitializeAsync(cancellationToken).ConfigureAwait(false);
                 return provider;
             }
             catch

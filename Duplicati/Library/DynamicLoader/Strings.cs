@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -22,6 +22,7 @@ using Duplicati.Library.Localization.Short;
 namespace Duplicati.Library.DynamicLoader.Strings {
     internal static class DynamicLoader {
         public static string DynamicAssemblyLoadError(string assembly, string message) { return LC.L(@"Failed to load assembly {0}, error message: {1}", assembly, message); }
-        public static string DynamicTypeLoadError(string typename, string assembly, string message) { return LC.L(@"Failed to load process type {0} assembly {1}, error message: {2}", typename, assembly, message); }
+        public static string DynamicTypeLoadError(string? typename, string assembly, string message) { return LC.L(@"Failed to load process type {0} assembly {1}, error message: {2}", typename, assembly, message); }
+        public static string RemoteFilenameSuffixHasPathSeparator(string option, string suffix) { return LC.L(@"The --{0} option must not contain a path separator: {1}", option, suffix); }
     }
 }

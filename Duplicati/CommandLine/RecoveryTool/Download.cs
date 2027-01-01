@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -31,7 +31,7 @@ namespace Duplicati.CommandLine.RecoveryTool
 {
     public static class Download
     {
-        public static int Run(List<string> args, Dictionary<string, string> options, Library.Utility.IFilter filter)
+        public static int Run(List<string> args, Dictionary<string, string?> options, Library.Utility.IFilter filter)
         {
             if (args.Count != 3)
             {
@@ -65,7 +65,7 @@ namespace Duplicati.CommandLine.RecoveryTool
                 var downloaded = 0;
                 var errors = 0;
                 var needspass = 0;
-                string passphrase;
+                string? passphrase;
                 options.TryGetValue("passphrase", out passphrase);
 
                 foreach (var file in lst)
@@ -80,7 +80,29 @@ namespace Duplicati.CommandLine.RecoveryTool
                             continue;
                         }
 
+                        if (p.IsParity)
+                        {
+                            Console.WriteLine(" - Parity file, skipping");
+                            continue;
+                        }
+
+                        // The remote name comes from the backend listing, so reject anything
+                        // that is not a plain filename before using it to build a local path
+                        if (file.Name != Path.GetFileName(file.Name) || file.Name.IndexOf('/') >= 0 || file.Name.IndexOf('\\') >= 0 || Path.IsPathRooted(file.Name))
+                        {
+                            Console.WriteLine(" - WARNING: Remote filename is not a plain filename, skipping");
+                            errors++;
+                            continue;
+                        }
+
                         var local = Path.Combine(targetfolder, file.Name);
+                        if (!Library.Common.IO.Util.IsPathInsideTarget(local, targetfolder))
+                        {
+                            Console.WriteLine(" - WARNING: Path traversal detected: {0} resolves outside {1}, skipping", local, targetfolder);
+                            errors++;
+                            continue;
+                        }
+
                         if (p.EncryptionModule != null)
                         {
                             if (string.IsNullOrWhiteSpace(passphrase))
@@ -114,10 +136,21 @@ namespace Duplicati.CommandLine.RecoveryTool
                             if (p.EncryptionModule != null)
                             {
                                 Console.Write(" - decrypting ...");
-                                using (var m = Library.DynamicLoader.EncryptionLoader.GetModule(p.EncryptionModule, passphrase, options))
+                                using (var m = ModuleHelper.GetEncryptionModule(p.EncryptionModule, passphrase, options))
                                 using (var tf2 = new Library.Utility.TempFile())
                                 {
-                                    m.Decrypt(tf, tf2);
+                                    try
+                                    {
+                                        m.Decrypt(tf, tf2);
+                                    }
+                                    catch (Exception ex) when (p.FileType == Duplicati.Library.Main.RemoteVolumeType.Blocks && new FileInfo(tf2).Length > 0)
+                                    {
+                                        // The file is damaged, but the blocks before the damage can be intact.
+                                        // Nothing is decrypted with a wrong passphrase, and restore checks the hash of each file.
+                                        Console.Write(" the file is damaged ({0}), keeping the {1} that could be decrypted ...", ex.Message, Library.Utility.Utility.FormatSizeString(new FileInfo(tf2).Length));
+                                        errors++;
+                                    }
+
                                     File.Copy(tf2, local);
                                 }
                             }
@@ -126,6 +159,7 @@ namespace Duplicati.CommandLine.RecoveryTool
                         }
 
                         Console.WriteLine(" done!");
+                        downloaded++;
 
                     }
                     catch (Exception ex)

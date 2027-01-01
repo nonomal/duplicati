@@ -27,8 +27,10 @@ backupApp.controller('RestoreController', function ($rootScope, $scope, $routePa
         var today     = dateStamp(now);
         var yesterday = dateStamp(new Date(new Date().setDate(now.getDate()   - 1)));
         var week      = dateStamp(new Date(new Date().setDate(now.getDate()   - 7)));
-        var thismonth = dateStamp(new Date(new Date().setMonth(now.getMonth() - 1)));
-        var lastmonth = dateStamp(new Date(new Date().setMonth(now.getMonth() - 2)));
+        // The months are calendar months, as the headings say. Counting a month back from
+        // the day instead would also land in the same month from the 29th to the 31st.
+        var thismonth = dateStamp(new Date(now.getFullYear(), now.getMonth(), 1));
+        var lastmonth = dateStamp(new Date(now.getFullYear(), now.getMonth() - 1, 1));
 
         var dateBuckets = [
             {text: gettextCatalog.getString('Today'), stamp: today},
@@ -47,22 +49,55 @@ backupApp.controller('RestoreController', function ($rootScope, $scope, $routePa
         return dt.getFullYear() + '';
     };
 
+    function createDisplayLabel(item) {
+        var label = item.Version + ': ' + AppUtils.toDisplayDateAndTime(AppUtils.parseDate(item.Time));
+        if (item.IsFullBackup === 0)
+            label += ' (partial)';
+        if (item.SkippedPaths > 0)
+            label += ' ' + gettextCatalog.getPlural(item.SkippedPaths, '({{$count}} skipped)', '({{$count}} skipped)', {});
+
+        return label;
+    };
+
     $scope.parseBackupTimesData = function() {
         for(var n in filesetStamps)
             delete filesetStamps[n];
 
         for(var n in $scope.Filesets) {
             var item = $scope.Filesets[n];
-            item.DisplayLabel = item.Version + ': ' + AppUtils.toDisplayDateAndTime(AppUtils.parseDate(item.Time));
-            if (item.IsFullBackup === 0) {
-                item.DisplayLabel = item.DisplayLabel + ' (partial)';
-            }
+            item.DisplayLabel = createDisplayLabel(item);
             item.GroupLabel = n == 0 ? gettextCatalog.getString('Latest') : createGroupLabel(AppUtils.parseDate(item.Time));
 
             filesetStamps[item.Version + ''] = item.Time;
         }
 
         $scope.RestoreVersion = 0;
+    };
+
+    // Marks the versions that lack files the backup could not read (#2346). The versions can be
+    // restored without knowing this, so an error is not reported.
+    function fetchPathCounts() {
+        AppService.postV2('/backup/list-filesets', { BackupId: $scope.BackupID, ForceRemoteListing: false }).then(function(resp) {
+            // The versions are matched by time, as a new backup changes their numbers
+            var counts = {};
+            for (var n in resp.data.Data)
+                counts[AppUtils.parseDate(resp.data.Data[n].Time).getTime()] = resp.data.Data[n];
+
+            for (var n in $scope.Filesets) {
+                var item = $scope.Filesets[n];
+                var count = counts[AppUtils.parseDate(item.Time).getTime()];
+                if (count == null)
+                    continue;
+
+                item.SkippedPaths = count.SkippedPaths;
+                item.IncompletePaths = count.IncompletePaths;
+                item.DisplayLabel = createDisplayLabel(item);
+            }
+        }, function() { });
+    };
+
+    $scope.selectedFileset = function() {
+        return ($scope.Filesets || []).find(function(x) { return x.Version == $scope.RestoreVersion; });
     };
 
     $scope.fetchBackupTimes = function() {
@@ -80,6 +115,9 @@ backupApp.controller('RestoreController', function ($rootScope, $scope, $routePa
                 $scope.Filesets = resp.data;
                 $scope.parseBackupTimesData();
                 $scope.fetchPathInformation();
+                // Without a local database there is nothing to read the counts from yet
+                if (!$scope.IsBackupTemporary)
+                    fetchPathCounts();
             },
 
             function(resp) {
@@ -137,6 +175,8 @@ backupApp.controller('RestoreController', function ($rootScope, $scope, $routePa
                                 if (resp.data.Status == 'Completed')
                                 {
                                     filesetsRepaired[version] = true;
+                                    // The temporary database now has the version
+                                    fetchPathCounts();
                                     $scope.fetchPathInformation();
                                 }
                                 else
@@ -170,10 +210,16 @@ backupApp.controller('RestoreController', function ($rootScope, $scope, $routePa
 
                         dirsep = resp.data.Files[0].Path[0] == '/' ? '/' : '\\';
 
+                        // Another version lists its own files that are no longer in the source
+                        if ($scope.MissingOnly)
+                            $scope.doSearch();
+
                     }, handleError);
             }
         } else {
             $scope.Paths = filesetsBuilt[version];
+            if ($scope.MissingOnly)
+                $scope.doSearch();
         }
     };
 
@@ -209,7 +255,8 @@ backupApp.controller('RestoreController', function ($rootScope, $scope, $routePa
         if ($scope.Searching || $scope.restore_step != 0)
             return;
 
-        if (($scope.SearchFilter || '').trim().length == 0) {
+        // The files that are no longer in the source are listed also without a search text (#2669)
+        if (($scope.SearchFilter || '').trim().length == 0 && !$scope.MissingOnly) {
             $scope.clearSearch();
             return;
         }
@@ -218,8 +265,9 @@ backupApp.controller('RestoreController', function ($rootScope, $scope, $routePa
 
         var version = $scope.RestoreVersion + '';
         var stamp = filesetStamps[version];
+        var missingOnly = $scope.MissingOnly ? '&missing-only=true' : '';
 
-        AppService.get('/backup/' + $scope.BackupID + '/files?prefix-only=false&time=' + encodeURIComponent(stamp) + '&filter=*' + encodeURIComponent($scope.SearchFilter) + '*').then(
+        AppService.get('/backup/' + $scope.BackupID + '/files?prefix-only=false&time=' + encodeURIComponent(stamp) + '&filter=*' + encodeURIComponent($scope.SearchFilter || '') + '*' + missingOnly).then(
             function(resp) {
                 $scope.Searching = false;
                 var searchNodes = [];
@@ -296,6 +344,11 @@ backupApp.controller('RestoreController', function ($rootScope, $scope, $routePa
         );
     };
 
+    // The server can restore to a file that the browser downloads
+    $scope.canRestoreToDownload = function() {
+        return ($scope.SystemInfo.APIExtensions || []).indexOf('v1:backup:restore-download') >= 0;
+    };
+
     $scope.onStartRestore = function() {
         if ($scope.RestoreLocation == 'custom' && ($scope.RestorePath || '').trim().length == 0)
         {
@@ -303,7 +356,7 @@ backupApp.controller('RestoreController', function ($rootScope, $scope, $routePa
             return;
         }
 
-        if ($scope.RestoreLocation != 'custom' && dirsep != $scope.SystemInfo.DirectorySeparator)
+        if ($scope.RestoreLocation == 'direct' && dirsep != $scope.SystemInfo.DirectorySeparator)
         {
             DialogService.confirm(gettextCatalog.getString('This backup was created on another operating system. Restoring files without specifying a destination folder can cause files to be restored in unexpected places. Are you sure you want to continue without choosing a destination folder?'), function(ix) {
                 if (ix == 1)
@@ -335,10 +388,15 @@ backupApp.controller('RestoreController', function ($rootScope, $scope, $routePa
         var p = {
             'time': stamp,
             'restore_path': $scope.RestoreLocation == 'custom' ? $scope.RestorePath : null,
+            'download': $scope.RestoreLocation == 'download',
             'overwrite': $scope.RestoreMode == 'overwrite',
             'permissions': $scope.RestorePermissions == null ? false : $scope.RestorePermissions,
             'passphrase' : $scope.passphrase
         };
+
+        // A file that already exists is left as it is, and only the missing ones are restored
+        if ($scope.RestoreMode == 'skip')
+            p.options = { 'skip-existing-files': 'true' };
 
         var paths = [];
         for(var n in $scope.Selected) {

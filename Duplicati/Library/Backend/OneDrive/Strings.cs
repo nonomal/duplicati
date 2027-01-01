@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -25,6 +25,7 @@ namespace Duplicati.Library.Backend.Strings
     {
         public static string FragmentSizeLong { get { return LC.L(@"Size of individual fragments which are uploaded separately for large files. It is recommended to be between 5-10 MiB (though a smaller value may work better on a slower or less reliable connection), and to be a multiple of 320 KiB."); } }
         public static string FragmentSizeShort { get { return LC.L(@"Fragment size for large uploads"); } }
+        public static string InvalidFragmentSize(string value) { return LC.L(@"The fragment size '{0}' is not a valid size. Give it in bytes, or with a unit such as 10MB.", value); }
         public static string FragmentRetryCountLong { get { return LC.L(@"Number of retry attempts made for each fragment before failing the overall file upload."); } }
         public static string FragmentRetryCountShort { get { return LC.L(@"Number of retries for each fragment"); } }
         public static string FragmentRetryDelayLong { get { return LC.L(@"Amount of time (in milliseconds) to wait between failures when uploading fragments."); } }
@@ -45,10 +46,11 @@ namespace Duplicati.Library.Backend.Strings
     internal static class SharePointV2
     {
         public static string Description(string mssadescription, string mssalink, string msopdescription, string msoplink) { return LC.L(@"Store files in a Microsoft SharePoint site via the Microsoft Graph API. Usage of this backend requires that you agree to the terms in {0} ({1}) and {2} ({3}).", mssadescription, mssalink, msopdescription, msoplink); }
-        public static string DisplayName { get { return LC.L(@"Microsoft SharePoint v2"); } }
-        public static string SiteIdLong { get { return LC.L(@"ID of the site to store data in."); } }
+        public static string DisplayName { get { return LC.L(@"Microsoft SharePoint"); } }
+        public static string SiteIdLong { get { return LC.L(@"ID of the site to store data in. Only needed when the site cannot be found from the URL."); } }
         public static string SiteIdShort { get { return LC.L(@"ID of the site"); } }
-        public static string MissingSiteId { get { return LC.L(@"No site ID was provided"); } }
+        public static string MissingSiteId { get { return LC.L(@"The site could not be found from the URL and no --site-id was provided"); } }
+        public static string ConflictingSiteId(string given, string found) { return LC.L(@"Conflicting site IDs used: given {0} but found {1}", given, found); }
         public static string MissingDriveInfo { get { return LC.L(@"No drive information was returned"); } }
     }
 

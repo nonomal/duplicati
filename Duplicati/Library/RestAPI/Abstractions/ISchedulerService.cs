@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -30,6 +30,13 @@ public interface ISchedulerService
     /// Gets the current proposed schedule
     /// </summary>
     IList<Tuple<string, DateTime>> GetProposedSchedule();
+
+    /// <summary>
+    /// Skips the next scheduled run of a backup, so it next runs at the slot after that one
+    /// </summary>
+    /// <param name="backupId">The ID of the backup</param>
+    /// <returns>The new next run time, or <c>null</c> if the backup has no repeating schedule</returns>
+    DateTime? SkipNextRun(string backupId);
 
     /// <summary>
     /// Terminates the thread. Any items still in queue will be removed

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -52,15 +52,15 @@ namespace Duplicati.License
         {
             var res = new List<LicenseEntry>();
 
-            var folders = SystemIO.IO_OS.GetDirectories(basefolder);
+            var folders = SystemIO.IO_OS.GetDirectories(new PathString(basefolder));
             Array.Sort(folders);
 
             foreach (string folder in folders)
             {
                 var name = System.IO.Path.GetFileName(folder);
-                string urlfile = null;
-                string licensefile = null;
-                string jsonfile = null;
+                string? urlfile = null;
+                string? licensefile = null;
+                string? jsonfile = null;
 
                 foreach (string file in System.IO.Directory.GetFiles(folder))
                     if (URL_FILENAME.IsMatch(System.IO.Path.GetFileName(file)))

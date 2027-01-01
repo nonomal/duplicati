@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -24,6 +24,7 @@ using Duplicati.Server.Serialization;
 using Duplicati.Server.Serialization.Interface;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using CoCoL;
 
 namespace Duplicati.GUI.TrayIcon
 {
@@ -34,6 +35,8 @@ namespace Duplicati.GUI.TrayIcon
         Quit,
         Pause,
         Resume,
+        Reconnect,
+        ChangePassword
     }
 
     public enum TrayIcons
@@ -72,14 +75,16 @@ namespace Duplicati.GUI.TrayIcon
 
     public abstract class TrayIconBase : IDisposable
     {
-        protected IMenuItem m_reconnectMenu;
-        protected IMenuItem m_openMenu;
-        protected IMenuItem m_pauseMenu;
-        protected IMenuItem m_quitMenu;
+        // The menu items are set by BuildMenu, when the tray icon starts
+        protected IMenuItem m_reconnectMenu = null!;
+        protected IMenuItem m_changePasswordMenu = null!;
+        protected IMenuItem m_openMenu = null!;
+        protected IMenuItem m_pauseMenu = null!;
+        protected IMenuItem m_quitMenu = null!;
         protected bool m_stateIsPaused;
-        protected Action m_onSingleClick;
-        protected Action m_onDoubleClick;
-        protected Action m_onNotificationClick;
+        protected Action? m_onSingleClick;
+        protected Action? m_onDoubleClick;
+        protected Action? m_onNotificationClick;
 
         public virtual void Init(string[] args)
         {
@@ -88,7 +93,8 @@ namespace Duplicati.GUI.TrayIcon
             RegisterNotificationCallback();
             m_onDoubleClick = ShowStatusWindow;
             m_onNotificationClick = ShowStatusWindow;
-            OnStatusUpdated(Program.Connection.Status);
+            OnStatusUpdatedAsync(Program.Connection.Status)
+                .FireAndForget();
             Run(args);
         }
 
@@ -96,20 +102,20 @@ namespace Duplicati.GUI.TrayIcon
 
         public void InvokeExit()
         {
-            UpdateUIState(() =>
+            UpdateUIStateAsync(() =>
             {
                 Program.Connection?.Close();
                 this.Exit();
             });
         }
 
-        protected virtual Task UpdateUIState(Action action)
+        protected virtual Task UpdateUIStateAsync(Action action)
         {
             action();
             return Task.CompletedTask;
         }
 
-        protected abstract IMenuItem CreateMenuItem(string text, MenuIcons icon, Action callback, IList<IMenuItem> subitems);
+        protected abstract IMenuItem CreateMenuItem(string text, MenuIcons icon, Action callback, IList<IMenuItem>? subitems);
 
         protected abstract void Exit();
 
@@ -117,11 +123,19 @@ namespace Duplicati.GUI.TrayIcon
 
         protected abstract void SetMenu(IEnumerable<IMenuItem> items);
 
+        /// <summary>
+        /// Sets the text shown when the cursor rests on the tray icon
+        /// </summary>
+        /// <param name="text">The text to show</param>
+        protected virtual void SetTooltip(string text)
+        {
+        }
+
         public abstract void NotifyUser(string title, string message, NotificationType type);
 
         protected virtual void RegisterStatusUpdateCallback()
         {
-            Program.Connection.OnStatusUpdated = OnStatusUpdated;
+            Program.Connection.OnStatusUpdated = OnStatusUpdatedAsync;
         }
 
         protected virtual void RegisterNotificationCallback()
@@ -145,37 +159,51 @@ namespace Duplicati.GUI.TrayIcon
                     break;
             }
 
-            UpdateUIState(() =>
+            UpdateUIStateAsync(() =>
             {
                 NotifyUser(notification.Title, notification.Message, type);
             });
         }
 
-        public virtual IBrowserWindow ShowUrlInWindow(string url)
+        public virtual IBrowserWindow? ShowUrlInWindow(string url)
         {
             //Fallback is to just show the window in a browser
-            Duplicati.Library.Utility.UrlUtility.OpenURL(url, Program.BrowserCommand);
+            // The signin token is passed in the fragment, and must not be readable from the arguments of the browser
+            if (new Uri(url).Fragment.Length > 1)
+                Duplicati.Library.Utility.UrlUtility.OpenURLWithSecret(url, Program.BrowserCommand ?? "");
+            else
+                Duplicati.Library.Utility.UrlUtility.OpenURL(url, Program.BrowserCommand);
 
             return null;
         }
 
         protected IEnumerable<IMenuItem> BuildMenu()
         {
-            m_reconnectMenu = CreateMenuItem("Reconnect", MenuIcons.Resume, Reconnect, null);
+            m_reconnectMenu = CreateMenuItem("Reconnect", MenuIcons.Reconnect, Reconnect, null);
             m_reconnectMenu.SetHidden(true);
+            m_changePasswordMenu = CreateMenuItem("Change Password", MenuIcons.ChangePassword, OnChangePasswordClicked, null);
+            m_changePasswordMenu.SetHidden(true);
             m_openMenu = CreateMenuItem("Open", MenuIcons.Status, OnStatusClicked, null);
             m_openMenu.SetDefault(true);
             return [
                 m_reconnectMenu,
+                m_changePasswordMenu,
                 m_openMenu,
                 m_pauseMenu = CreateMenuItem("Pause", MenuIcons.Pause, OnPauseClicked, null ),
                 m_quitMenu = CreateMenuItem("Quit", MenuIcons.Quit, OnQuitClicked, null),
             ];
         }
 
+        private async void OnChangePasswordClicked()
+        {
+            var res = await PasswordPrompt.ShowPasswordDialogAsync(isChangePassword: true);
+            if (res)
+                await OnStatusUpdatedAsync(Program.Connection.Status);
+        }
+
         private void Reconnect()
         {
-            Program.Connection.UpdateStatus().ContinueWith(t =>
+            Program.Connection.UpdateStatusAsync().ContinueWith(t =>
             {
                 if (t.IsFaulted)
                 {
@@ -187,6 +215,20 @@ namespace Duplicati.GUI.TrayIcon
         }
 
         public void ShowStatusWindow()
+        {
+            // Show the tab that already holds the user interface, if there is one, instead of opening another.
+            // Looking through the tabs of the browsers takes a moment, so it is not done on the UI thread.
+            Task.Run(() => OperatingSystem.IsWindows() && BrowserTabActivator.TryShowTab()).ContinueWith(t =>
+            {
+                if (t.Status != TaskStatus.RanToCompletion || !t.Result)
+                    OpenStatusWindow();
+            });
+        }
+
+        /// <summary>
+        /// Opens the user interface in a new browser tab
+        /// </summary>
+        private void OpenStatusWindow()
         {
             Program.Connection.GetStatusWindowURLAsync().ContinueWith(t =>
             {
@@ -224,8 +266,19 @@ namespace Duplicati.GUI.TrayIcon
                 Program.Connection.Pause();
         }
 
-        protected Task OnStatusUpdated(IServerStatus status)
-            => this.UpdateUIState(() =>
+        /// <summary>
+        /// A delay to allow the GUI to startup properly on Linux before updating the tray icon.
+        /// </summary>
+        private readonly Task m_startupDelay =
+            OperatingSystem.IsLinux()
+            ? Task.Delay(1000)
+            : Task.CompletedTask;
+
+        protected async Task OnStatusUpdatedAsync(IServerStatus status)
+        {
+            await m_startupDelay;
+            await this.UpdateUIStateAsync(()
+            =>
             {
                 switch (status.SuggestedStatusIcon)
                 {
@@ -254,6 +307,8 @@ namespace Duplicati.GUI.TrayIcon
 
                 }
 
+                this.SetTooltip(TrayTooltip.Build(Library.AutoUpdater.AutoUpdateSettings.AppName, status));
+
                 if (status.ProgramState == LiveControlState.Running)
                 {
                     m_pauseMenu.SetIcon(MenuIcons.Pause);
@@ -269,8 +324,10 @@ namespace Duplicati.GUI.TrayIcon
 
                 m_openMenu.SetHidden(status.SuggestedStatusIcon == SuggestedStatusIcon.Disconnected);
                 m_pauseMenu.SetHidden(status.SuggestedStatusIcon == SuggestedStatusIcon.Disconnected);
-                m_reconnectMenu.SetHidden(status.SuggestedStatusIcon != SuggestedStatusIcon.Disconnected);
-            });
+                m_reconnectMenu.SetHidden(status.SuggestedStatusIcon != SuggestedStatusIcon.Disconnected || PasswordPrompt.IsShowingDialog);
+                m_changePasswordMenu.SetHidden(status.SuggestedStatusIcon != SuggestedStatusIcon.Disconnected || Program.Connection?.PasswordSource != Program.PasswordSource.SuppliedPassword || PasswordPrompt.IsShowingDialog);
+            }).ConfigureAwait(false);
+        }
 
         #region IDisposable implementation
         public abstract void Dispose();

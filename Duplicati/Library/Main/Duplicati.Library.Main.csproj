@@ -1,16 +1,28 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <OutputType>Library</OutputType>
-    <Copyright>Copyright © 2025 Team Duplicati, MIT license</Copyright>
+    <Nullable>enable</Nullable>
+    <Copyright>Copyright © 2026 Team Duplicati, MIT license</Copyright>
     <RootNamespace>Duplicati.Library.Main</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="CoCoL" Version="1.8.1" />
-    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-    <PackageReference Include="System.Linq.Async" Version="6.0.1" />
+    <!-- Keeps the database queries on the overloads that register with SlowQueryMonitor.
+         An extension method cannot win against the command's own methods, so the ban is
+         the only thing that stops the bare call shape from coming back. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" PrivateAssets="all" />
+    <AdditionalFiles Include="BannedSymbols.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CoCoL" Version="1.8.4" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="StreamJsonRpc" Version="2.26.154" />
+    <PackageReference Include="System.CommandLine" Version="3.0.1" />
+    <!-- Important! Avalonia also depends on this package, so make sure the versions are in sync -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.94.2" />
   </ItemGroup>
 
   <ItemGroup>
@@ -24,12 +36,15 @@
     <ProjectReference Include="..\SQLiteHelper\Duplicati.Library.SQLiteHelper.csproj" />
     <ProjectReference Include="..\Localization\Duplicati.Library.Localization.csproj" />
     <ProjectReference Include="..\UsageReporter\Duplicati.Library.UsageReporter.csproj" />
-    <ProjectReference Include="..\Modules\Builtin\Duplicati.Library.Modules.Builtin.csproj" />
+    <ProjectReference Include="..\ResultSerialization\Duplicati.Library.ResultSerialization.csproj" />
     <ProjectReference Include="..\SourceProvider\Builtin\Duplicati.Library.SourceProvider.Builtin.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Database\Database schema\*.sql" />
+    <EmbeddedResource Include="Database\Local\Database schema\*.sql" />
+    <EmbeddedResource Include="Database\Local\Database schema\Downgrade\*.sql" />
+    <EmbeddedResource Include="Database\Sync\Database schema\*.sql" />
+    <EmbeddedResource Include="Database\Sync\Database schema\Downgrade\*.sql" />
   </ItemGroup>
 
   <ItemGroup>

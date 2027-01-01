@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -18,6 +18,8 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
+using Duplicati.Server.Serialization.Interface;
+
 namespace Duplicati.WebserverCore.Dto
 {
     /// <summary>
@@ -53,7 +55,7 @@ namespace Duplicati.WebserverCore.Dto
         /// <summary>
         /// Gets or sets the backup ID of the notification.
         /// </summary>
-        public required string BackupID { get; set; }
+        public required string? BackupID { get; set; }
 
         /// <summary>
         /// Gets or sets the action of the notification.
@@ -68,17 +70,37 @@ namespace Duplicati.WebserverCore.Dto
         /// <summary>
         /// Gets or sets the log entry ID of the notification.
         /// </summary>
-        public required string LogEntryID { get; set; }
+        public required string? LogEntryID { get; set; }
 
         /// <summary>
         /// Gets or sets the message ID of the notification.
         /// </summary>
-        public required string MessageID { get; set; }
+        public required string? MessageID { get; set; }
 
         /// <summary>
         /// Gets or sets the message log tag of the notification.
         /// </summary>
-        public required string MessageLogTag { get; set; }
+        public required string? MessageLogTag { get; set; }
 
+        /// <summary>
+        /// Converts an INotification entity to a NotificationDto.
+        /// </summary>
+        /// <param name="notification">The INotification entity to convert.</param>
+        /// <returns>A NotificationDto representing the INotification entity.</returns>
+        public static NotificationDto FromEntity(INotification notification)
+            => new NotificationDto
+            {
+                ID = notification.ID,
+                Type = notification.Type,
+                Title = notification.Title,
+                Message = notification.Message,
+                Exception = notification.Exception,
+                BackupID = notification.BackupID,
+                Action = notification.Action,
+                Timestamp = notification.Timestamp,
+                LogEntryID = notification.LogEntryID,
+                MessageID = notification.MessageID,
+                MessageLogTag = notification.MessageLogTag
+            };
     }
 }

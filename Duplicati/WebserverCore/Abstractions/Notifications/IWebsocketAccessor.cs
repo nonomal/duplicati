@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -22,9 +22,87 @@ using System.Net.WebSockets;
 
 namespace Duplicati.WebserverCore.Abstractions.Notifications;
 
+/// <summary>
+/// The services that can be subscribed to via the websocket connection.
+/// </summary>
+public enum SubscriptionService
+{
+    /// <summary>
+    /// The legacy status of the server, including active tasks.
+    /// </summary>
+    LegacyStatus,
+    /// <summary>
+    /// Data has been updated or changed, such as backup configurations
+    /// </summary>
+    BackupList,
+    /// <summary>
+    /// Server settings updates
+    /// </summary>
+    ServerSettings,
+    /// <summary>
+    /// Progress updates for ongoing tasks, such as backups or restores.
+    /// </summary>
+    Progress,
+    /// <summary>
+    /// The task queue updates, when tasks are added, removed, or changed in the queue.
+    /// </summary>
+    TaskQueue,
+    /// <summary>
+    /// Completed tasks updates, such as when a task finishes or fails.
+    /// </summary>
+    TaskCompleted,
+    /// <summary>
+    /// Notification messages
+    /// </summary>
+    Notifications,
+    /// <summary>
+    /// Scheduler updates, such as when scheduled tasks are added, removed, or changed.
+    /// </summary>
+    Scheduler,
+    /// <summary>
+    /// Remote control status updates, such as when enabled, disabled, or connected state changes.
+    /// </summary>
+    RemoteControl,
+    /// <summary>
+    /// Periodic system status snapshots with resource usage, the task queue and progress.
+    /// Snapshots are only generated while there are subscribers.
+    /// </summary>
+    SystemStatus
+}
+
+
+/// <summary>
+/// Interface for managing WebSocket connections and handling messages.
+/// </summary>
 public interface IWebsocketAccessor
 {
-    Task AddConnection(WebSocket newConnection);
-    Task Send<T>(T data);
-    Task HandleClientMessage(string message);
+    /// <summary>
+    /// Adds a new WebSocket connection to the list of active connections.
+    /// </summary>
+    /// <param name="newConnection">The new WebSocket connection to add.</param>
+    /// <param name="subscribeToLegacyStatus">If true, the connection will subscribe to legacy status updates.</param>
+    /// <param name="tokenFamily">The token family of the login the connection was authenticated with, or <c>null</c> if it is not tied to a token family.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    Task AddConnectionAsync(WebSocket newConnection, bool subscribeToLegacyStatus, IJWTTokenProvider.TokenFamilyReference? tokenFamily);
+
+    /// <summary>
+    /// Closes the connections that were authenticated with a token family that has been revoked.
+    /// </summary>
+    /// <param name="userId">The user ID the token family belongs to.</param>
+    /// <param name="tokenFamilyId">The revoked token family.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    Task CloseConnectionsForTokenFamilyAsync(string userId, string tokenFamilyId);
+
+    /// <summary>
+    /// Closes the connections that were authenticated with any token family of a user, after all of them have been revoked.
+    /// </summary>
+    /// <param name="userId">The user ID the token families belong to.</param>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    Task CloseConnectionsForUserAsync(string userId);
+
+    /// <summary>
+    /// Closes the connections that were authenticated with any token family, after all of them have been revoked.
+    /// </summary>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    Task CloseConnectionsForAllTokenFamiliesAsync();
 }

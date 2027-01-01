@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -30,7 +30,7 @@ namespace Duplicati.Library.Interface
         /// <summary>
         /// A list of valid aliases, may be null or an empty array
         /// </summary>
-        string[] Aliases { get; set; }
+        string[]? Aliases { get; set; }
 
         /// <summary>
         /// A long description of the argument
@@ -55,12 +55,12 @@ namespace Duplicati.Library.Interface
         /// <summary>
         /// A list of valid values, if applicable
         /// </summary>
-        string[] ValidValues { get; set; }
+        string[]? ValidValues { get; set; }
 
         /// <summary>
         /// The default value for the parameter
         /// </summary>
-        string DefaultValue { get; set; }
+        string? DefaultValue { get; set; }
 
         /// <summary>
         /// Returns a localized string indicating the argument type
@@ -75,6 +75,15 @@ namespace Duplicati.Library.Interface
         /// <summary>
         /// A message describing the deprecation reason and possible change suggestions
         /// </summary>
-        string DeprecationMessage { get; set; }
+        string? DeprecationMessage { get; set; }
+
+        /// <summary>
+        /// The range of values the option accepts, or null if no range is published for it.
+        /// It is left out of the serialized form when null, so a client that finds no range
+        /// cannot tell an option without one from a server that does not publish ranges, and
+        /// does not need to: the option is still checked where it was before.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        CommandLineArgumentRange? ValueRange { get; }
     }
 }

@@ -1,22 +1,22 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a 
-// copy of this software and associated documentation files (the "Software"), 
-// to deal in the Software without restriction, including without limitation 
-// the rights to use, copy, modify, merge, publish, distribute, sublicense, 
-// and/or sell copies of the Software, and to permit persons to whom the 
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
 // Software is furnished to do so, subject to the following conditions:
-// 
-// The above copyright notice and this permission notice shall be included in 
+//
+// The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS 
-// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, 
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE 
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
 using System;
@@ -24,15 +24,19 @@ using System.IO;
 using System.Collections.Generic;
 using Duplicati.Library.Utility;
 using Duplicati.Library.Interface;
-using Duplicati.Library.Modules.Builtin.ResultSerialization;
+using Duplicati.Library.ResultSerialization;
 using System.Threading.Tasks;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Linq;
 using Duplicati.Library.Logging;
 
 namespace Duplicati.Library.Modules.Builtin
 {
-    public class RunScript : IGenericCallbackModule
+    /// <summary>
+    /// Module for running scripts before and after operations.
+    /// </summary>
+    public class RunScript : IGenericCallbackModule, IBackupCallbackModule, IGenericPriorityModule
     {
         /// <summary>
         /// The tag used for logging
@@ -54,6 +58,7 @@ namespace Duplicati.Library.Modules.Builtin
 
         private const string STARTUP_OPTION = "run-script-before";
         private const string FINISH_OPTION = "run-script-after";
+        private const string FINISH_BACKUP_OPTION = "run-script-post-backup";
         private const string REQUIRED_OPTION = "run-script-before-required";
         private const string TIMEOUT_OPTION = "run-script-timeout";
         private const string ENABLE_ARGUMENTS_OPTION = "run-script-with-arguments";
@@ -68,36 +73,52 @@ namespace Duplicati.Library.Modules.Builtin
 
         private const string RESULT_FORMAT_OPTION = "run-script-result-output-format";
 
+        /// <summary>
+        /// The internal option holding the source paths of the job, set by the server for every operation.
+        /// It matches Library.Main.Options.BACKUP_SOURCES_OPTION, which this project cannot reference.
+        /// </summary>
+        private const string BACKUP_SOURCES_OPTION = "backup-sources";
+
         private const string DEFAULT_TIMEOUT = "60s";
 
-        private string m_requiredScript = null;
-        private string m_startScript = null;
-        private string m_finishScript = null;
+        private string? m_requiredScript = null;
+        private string? m_startScript = null;
+        private string? m_finishScript = null;
+        private string? m_finishBackupScript = null;
         private int m_timeout = 0;
         private bool m_enableArguments = false;
 
-        private string m_operationName;
-        private string m_remoteurl;
-        private string[] m_localpath;
-        private IDictionary<string, string> m_options;
-        private IResultFormatSerializer resultFormatSerializer;
+        private string? m_operationName;
+        private string? m_remoteurl;
+        private string[]? m_localpath;
+        private IDictionary<string, string?> m_options = null!; // Set by Configure
+        private IResultFormatSerializer resultFormatSerializer = null!; // Set by Configure
 
         /// <summary>
         /// The log scope that should be disposed
         /// </summary>
-        private IDisposable m_logscope;
+        private IDisposable? m_logscope;
         /// <summary>
         /// The log storage
         /// </summary>
-        private FileBackedStringList m_logstorage;
+        private FileBackedStringList m_logstorage = null!; // Set by Configure
 
+        /// <summary>
+        /// Gets the priority of the module, used to determine the order in which modules are executed.
+        /// </summary>
+        public int Priority => 100;
 
         #region IGenericModule implementation
-        public void Configure(IDictionary<string, string> commandlineOptions)
+        /// <summary>
+        /// Configures the module with the provided command line options.
+        /// </summary>
+        /// <param name="commandlineOptions">The command line options dictionary.</param>
+        public void Configure(IDictionary<string, string?> commandlineOptions)
         {
             commandlineOptions.TryGetValue(STARTUP_OPTION, out m_startScript);
             commandlineOptions.TryGetValue(REQUIRED_OPTION, out m_requiredScript);
             commandlineOptions.TryGetValue(FINISH_OPTION, out m_finishScript);
+            commandlineOptions.TryGetValue(FINISH_BACKUP_OPTION, out m_finishBackupScript);
             m_enableArguments = Utility.Utility.ParseBoolOption(commandlineOptions.AsReadOnly(), ENABLE_ARGUMENTS_OPTION);
 
             ResultExportFormat resultFormat;
@@ -123,8 +144,14 @@ namespace Duplicati.Library.Modules.Builtin
             var filter = FilterExpression.ParseLogFilter(logfilterstring);
             var logLevel = Utility.Utility.ParseEnumOption(m_options.AsReadOnly(), OPTION_LOG_LEVEL, DEFAULT_LOG_LEVEL);
 
+            // The result file is the script's input and the script is the operator's egress of choice,
+            // so with reduced reporting the captured lines and the result carry log message ids only
+            var reducedReporting = Utility.Utility.ParseBoolOption(m_options.AsReadOnly(), Logging.ReducedReportFormat.OPTION_REDUCED_REPORTING);
+            if (reducedReporting)
+                resultFormatSerializer = new ReducedResultFormatSerializer(resultFormatSerializer);
+
             m_logstorage = new FileBackedStringList();
-            m_logscope = Logging.Log.StartScope(m => m_logstorage.Add(m.AsString(true)), m =>
+            m_logscope = Logging.Log.StartScope(m => m_logstorage.Add(reducedReporting ? Logging.ReducedReportFormat.FormatLogLine(m) : m.AsString(true)), m =>
             {
 
                 if (filter.Matches(m.FilterTag, out var result, out var match))
@@ -136,11 +163,26 @@ namespace Duplicati.Library.Modules.Builtin
             });
         }
 
+        /// <summary>
+        /// Gets the key identifier for this module.
+        /// </summary>
         public string Key { get { return "runscript"; } }
+        /// <summary>
+        /// Gets the display name for this module.
+        /// </summary>
         public string DisplayName { get { return Strings.RunScript.DisplayName; } }
+        /// <summary>
+        /// Gets the description of this module.
+        /// </summary>
         public string Description { get { return Strings.RunScript.Description; } }
+        /// <summary>
+        /// Gets whether this module should be loaded by default.
+        /// </summary>
         public bool LoadAsDefault { get { return true; } }
 
+        /// <summary>
+        /// Gets the list of supported command line arguments.
+        /// </summary>
         public IList<ICommandLineArgument> SupportedCommands
         {
             get
@@ -149,6 +191,7 @@ namespace Duplicati.Library.Modules.Builtin
                 return new List<ICommandLineArgument>([
                     new CommandLineArgument(STARTUP_OPTION, CommandLineArgument.ArgumentType.Path, Strings.RunScript.StartupoptionShort, Strings.RunScript.StartupoptionLong),
                     new CommandLineArgument(FINISH_OPTION, CommandLineArgument.ArgumentType.Path, Strings.RunScript.FinishoptionShort, Strings.RunScript.FinishoptionLong),
+                    new CommandLineArgument(FINISH_BACKUP_OPTION, CommandLineArgument.ArgumentType.Path, Strings.RunScript.FinishBackupOptionShort, Strings.RunScript.FinishBackupOptionLong),
                     new CommandLineArgument(REQUIRED_OPTION, CommandLineArgument.ArgumentType.Path, Strings.RunScript.RequiredoptionShort, Strings.RunScript.RequiredoptionLong),
                     new CommandLineArgument(ENABLE_ARGUMENTS_OPTION, CommandLineArgument.ArgumentType.Boolean, Strings.RunScript.EnableArgumentsShort, Strings.RunScript.EnableArgumentsLong),
                     new CommandLineArgument(RESULT_FORMAT_OPTION,
@@ -169,22 +212,41 @@ namespace Duplicati.Library.Modules.Builtin
 
         #region IGenericCallbackModule implementation
 
-        public void OnStart(string operationname, ref string remoteurl, ref string[] localpath)
+        /// <summary>
+        /// Called when an operation starts.
+        /// </summary>
+        /// <param name="operationname">The name of the operation.</param>
+        /// <param name="remoteurl">The remote URL.</param>
+        /// <param name="localpath">The local paths.</param>
+        public void OnStart(string operationname, ref string remoteurl, ref string[]? localpath)
         {
+            string? url = remoteurl;
+
+            // The OnFinish method is also called when a script stops the operation
+            m_operationName = operationname;
+            m_remoteurl = remoteurl;
+            m_localpath = localpath;
+
             if (!string.IsNullOrEmpty(m_requiredScript))
-                Execute(m_requiredScript, "BEFORE", operationname, ref remoteurl, ref localpath, m_timeout, true, m_enableArguments, m_options, null, null);
+                Execute(m_requiredScript, "BEFORE", operationname, ref url, ref localpath, m_timeout, true, m_enableArguments, m_options, null, null);
 
             if (!string.IsNullOrEmpty(m_startScript))
-                Execute(m_startScript, "BEFORE", operationname, ref remoteurl, ref localpath, m_timeout, false, m_enableArguments, m_options, null, null);
+                Execute(m_startScript, "BEFORE", operationname, ref url, ref localpath, m_timeout, false, m_enableArguments, m_options, null, null);
 
             // Save options that might be set by a --run-script-before script so that the OnFinish method
             // references the same values.
-            m_operationName = operationname;
+            // A script only replaces the URL with a value it printed
+            remoteurl = url ?? remoteurl;
             m_remoteurl = remoteurl;
             m_localpath = localpath;
         }
 
-        public void OnFinish(IBasicResults result, Exception exception)
+        /// <summary>
+        /// Called when an operation finishes.
+        /// </summary>
+        /// <param name="result">The results of the operation.</param>
+        /// <param name="exception">Any exception that occurred.</param>
+        public void OnFinish(IBasicResults? result, Exception? exception)
         {
             // Dispose the current log scope
             if (m_logscope != null)
@@ -198,7 +260,7 @@ namespace Duplicati.Library.Modules.Builtin
                 return;
 
             ParsedResultType level;
-            OperationAbortException oae = exception as OperationAbortException;
+            OperationAbortException? oae = exception as OperationAbortException;
             if (oae != null)
             {
                 switch (oae.AbortReason)
@@ -224,17 +286,143 @@ namespace Duplicati.Library.Modules.Builtin
             else
                 level = ParsedResultType.Error;
 
-            using (TempFile tmpfile = new TempFile())
-            {
-                using (var streamWriter = new StreamWriter(tmpfile))
-                    streamWriter.Write(resultFormatSerializer.Serialize(result, exception, m_logstorage, null));
+            using var tmpfile = new TempFile();
+            using (var streamWriter = new StreamWriter(tmpfile))
+                streamWriter.Write(resultFormatSerializer.Serialize(result, exception, m_logstorage, null));
 
-                Execute(m_finishScript, "AFTER", m_operationName, ref m_remoteurl, ref m_localpath, m_timeout, false, m_enableArguments, m_options, tmpfile, level);
+            Execute(m_finishScript, "AFTER", m_operationName, ref m_remoteurl, ref m_localpath, m_timeout, false, m_enableArguments, m_options, tmpfile, level);
+        }
+
+        /// <summary>
+        /// Called when the backup operation has completed uploading data,
+        /// but before the remote verification is performed.
+        /// </summary>
+        /// <param name="result">The result object containing backup operation results</param>
+        /// <param name="exception">Any exception that occurred during backup, or null</param>
+        public void OnFinishBackup(IBasicResults result, Exception? exception)
+        {
+            if (string.IsNullOrEmpty(m_finishBackupScript))
+                return;
+
+            ParsedResultType level;
+            if (exception is OperationAbortException oae)
+            {
+                switch (oae.AbortReason)
+                {
+                    case OperationAbortReason.Error:
+                        level = ParsedResultType.Error;
+                        break;
+                    case OperationAbortReason.Normal:
+                        level = ParsedResultType.Success;
+                        break;
+                    case OperationAbortReason.Warning:
+                        level = ParsedResultType.Warning;
+                        break;
+                    default:
+                        level = ParsedResultType.Unknown;
+                        break;
+                }
             }
+            else if (exception != null)
+                level = ParsedResultType.Fatal;
+            else if (result != null)
+                level = result.ParsedResult;
+            else
+                level = ParsedResultType.Error;
+
+            using var tmpfile = new TempFile();
+            using (var streamWriter = new StreamWriter(tmpfile))
+                streamWriter.Write(resultFormatSerializer.Serialize(result, exception, m_logstorage, null));
+
+            Execute(m_finishBackupScript, "POST-BACKUP", m_operationName, ref m_remoteurl, ref m_localpath, m_timeout, false, m_enableArguments, m_options, tmpfile, level);
         }
         #endregion
 
-        private static void Execute(string scriptpath, string eventname, string operationname, ref string remoteurl, ref string[] localpath, int timeout, bool requiredScript, bool enableArguments, IDictionary<string, string> options, string datafile, ParsedResultType? level)
+        /// <summary>
+        /// Builds the environment variables passed to the script.
+        /// With reduced reporting the script gets the event, the operation, the parsed result, the
+        /// result file and the environment metadata options only: the source paths, the remote url
+        /// and every other option value are left out, as the script is the operator's egress of choice.
+        /// </summary>
+        /// <param name="eventname">The event name.</param>
+        /// <param name="operationname">The operation name.</param>
+        /// <param name="remoteurl">The remote URL.</param>
+        /// <param name="localpath">The local paths.</param>
+        /// <param name="options">The options dictionary.</param>
+        /// <param name="datafile">The data file.</param>
+        /// <param name="level">The parsed result level.</param>
+        /// <returns>The environment variables to set for the script.</returns>
+        internal static Dictionary<string, string?> BuildEnvironment(string eventname, string? operationname, string? remoteurl, string[]? localpath, IDictionary<string, string?> options, string? datafile, ParsedResultType? level)
+        {
+            var reducedReporting = Utility.Utility.ParseBoolOption(options.AsReadOnly(), Logging.ReducedReportFormat.OPTION_REDUCED_REPORTING);
+            var env = new Dictionary<string, string?>();
+
+            foreach (KeyValuePair<string, string?> kv in options)
+            {
+                if (reducedReporting
+                    && !ReportHelper.EXTRA_TEMPLATE_KEYS.Contains(kv.Key)
+                    && !string.Equals(kv.Key, Logging.ReducedReportFormat.OPTION_REDUCED_REPORTING, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                // Passed as DUPLICATI__BACKUP_SOURCES below; on Windows the names would collide
+                if (string.Equals(kv.Key, BACKUP_SOURCES_OPTION, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                env["DUPLICATI__" + kv.Key.Replace('-', '_')] = kv.Value;
+            }
+
+            if (!options.ContainsKey("backup-name"))
+                env["DUPLICATI__backup_name"] = System.IO.Path.GetFileNameWithoutExtension(Duplicati.Library.Utility.Utility.getEntryAssembly().Location);
+
+            env["DUPLICATI__EVENTNAME"] = eventname;
+            env["DUPLICATI__OPERATIONNAME"] = operationname;
+            if (level != null)
+                env["DUPLICATI__PARSED_RESULT"] = level.Value.ToString();
+
+            if (!reducedReporting)
+            {
+                env["DUPLICATI__REMOTEURL"] = remoteurl;
+                if (localpath != null)
+                    env["DUPLICATI__LOCALPATH"] = string.Join(System.IO.Path.PathSeparator.ToString(), localpath);
+
+                // The server passes the sources of the job; a backup started elsewhere has them as its local path
+                if (options.TryGetValue(BACKUP_SOURCES_OPTION, out var backupSources) && backupSources != null)
+                    env["DUPLICATI__BACKUP_SOURCES"] = backupSources;
+                else if (localpath != null && string.Equals(operationname, nameof(OperationMode.Backup), StringComparison.OrdinalIgnoreCase))
+                    env["DUPLICATI__BACKUP_SOURCES"] = string.Join(System.IO.Path.PathSeparator.ToString(), localpath);
+            }
+
+            if (!string.IsNullOrEmpty(datafile))
+                env["DUPLICATI__RESULTFILE"] = datafile;
+
+            return env;
+        }
+
+        /// <summary>
+        /// Gets the path to Windows PowerShell, which is part of every supported Windows version
+        /// </summary>
+        /// <returns>The full path to powershell.exe, or the bare name if it is not in the system folder</returns>
+        private static string GetWindowsPowerShellPath()
+        {
+            var path = System.IO.Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            return System.IO.File.Exists(path) ? path : "powershell.exe";
+        }
+
+        /// <summary>
+        /// Executes the script.
+        /// </summary>
+        /// <param name="scriptpath">The path to the script.</param>
+        /// <param name="eventname">The event name.</param>
+        /// <param name="operationname">The operation name.</param>
+        /// <param name="remoteurl">The remote URL.</param>
+        /// <param name="localpath">The local paths.</param>
+        /// <param name="timeout">The timeout in milliseconds.</param>
+        /// <param name="requiredScript">Whether the script is required.</param>
+        /// <param name="enableArguments">Whether to enable arguments.</param>
+        /// <param name="options">The options dictionary.</param>
+        /// <param name="datafile">The data file.</param>
+        /// <param name="level">The parsed result level.</param>
+        private static void Execute(string scriptpath, string eventname, string? operationname, ref string? remoteurl, ref string[]? localpath, int timeout, bool requiredScript, bool enableArguments, IDictionary<string, string?> options, string? datafile, ParsedResultType? level)
         {
             try
             {
@@ -250,7 +438,15 @@ namespace Duplicati.Library.Modules.Builtin
                     }
                 }
 
-                var psi = new System.Diagnostics.ProcessStartInfo(scriptpath, arguments)
+                var executable = scriptpath;
+                if (OperatingSystem.IsWindows() && string.Equals(System.IO.Path.GetExtension(scriptpath), ".ps1", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Windows cannot start a PowerShell script directly, so it is handed to Windows PowerShell
+                    arguments.InsertRange(0, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptpath]);
+                    executable = GetWindowsPowerShellPath();
+                }
+
+                var psi = new System.Diagnostics.ProcessStartInfo(executable, arguments)
                 {
                     WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
                     CreateNoWindow = true,
@@ -260,28 +456,13 @@ namespace Duplicati.Library.Modules.Builtin
                     RedirectStandardInput = false
                 };
 
-                foreach (KeyValuePair<string, string> kv in options)
-                    psi.EnvironmentVariables["DUPLICATI__" + kv.Key.Replace('-', '_')] = kv.Value;
+                foreach (var kv in BuildEnvironment(eventname, operationname, remoteurl, localpath, options, datafile, level))
+                    psi.EnvironmentVariables[kv.Key] = kv.Value;
 
-                if (!options.ContainsKey("backup-name"))
-                    psi.EnvironmentVariables["DUPLICATI__backup_name"] = System.IO.Path.GetFileNameWithoutExtension(Duplicati.Library.Utility.Utility.getEntryAssembly().Location);
+                string? stderr = null;
+                string? stdout = null;
 
-                psi.EnvironmentVariables["DUPLICATI__EVENTNAME"] = eventname;
-                psi.EnvironmentVariables["DUPLICATI__OPERATIONNAME"] = operationname;
-                psi.EnvironmentVariables["DUPLICATI__REMOTEURL"] = remoteurl;
-                if (level != null)
-                    psi.EnvironmentVariables["DUPLICATI__PARSED_RESULT"] = level.Value.ToString();
-
-                if (localpath != null)
-                    psi.EnvironmentVariables["DUPLICATI__LOCALPATH"] = string.Join(System.IO.Path.PathSeparator.ToString(), localpath);
-
-                string stderr = null;
-                string stdout = null;
-
-                if (!string.IsNullOrEmpty(datafile))
-                    psi.EnvironmentVariables["DUPLICATI__RESULTFILE"] = datafile;
-
-                using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi))
+                using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi) ?? throw new InvalidOperationException("The script was not started"))
                 {
                     var cs = new ConsoleDataHandler(p);
 
@@ -295,7 +476,12 @@ namespace Duplicati.Library.Modules.Builtin
                         if (!p.HasExited)
                             throw new UserInformationException(Strings.RunScript.ScriptTimeoutError(scriptpath), "RunScriptTimeout");
                         else if (p.ExitCode != 0)
-                            throw new UserInformationException(Strings.RunScript.InvalidExitCodeError(scriptpath, p.ExitCode), "RunScriptInvalidExitCode");
+                        {
+                            // Report what the script wrote, as that usually explains the failure
+                            cs.WaitForCompletion();
+                            SendStdOutToLogs(cs.StandardOutput);
+                            throw new UserInformationException(Strings.RunScript.ExitCodeError(scriptpath, p.ExitCode, cs.StandardError.Trim()), "RunScriptInvalidExitCode");
+                        }
                     }
 
                     if (p.HasExited)
@@ -333,7 +519,7 @@ namespace Duplicati.Library.Modules.Builtin
                                         break;
                                 }
 
-                                // If this is the start event, we abort the backup 
+                                // If this is the start event, we abort the backup
                                 if (eventname == "BEFORE")
                                 {
                                     switch (p.ExitCode)
@@ -367,7 +553,7 @@ namespace Duplicati.Library.Modules.Builtin
                 //We only allow setting parameters on startup
                 if (eventname == "BEFORE" && stdout != null)
                 {
-                    foreach (string rawline in stdout.Split(new string[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries))
+                    foreach (string rawline in stdout.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries))
                     {
                         string line = rawline.Trim();
                         if (!line.StartsWith("--", StringComparison.Ordinal))
@@ -438,17 +624,38 @@ namespace Duplicati.Library.Modules.Builtin
             public ConsoleDataHandler(System.Diagnostics.Process p)
             {
                 m_task = Task.WhenAll(
-                    Task.Run(async () => StandardOutput = await p.StandardOutput.ReadToEndAsync()),
-                    Task.Run(async () => StandardError = await p.StandardError.ReadToEndAsync())
+                    Task.Run(() => ReadAsync(p.StandardOutput, m_output)),
+                    Task.Run(() => ReadAsync(p.StandardError, m_error))
                 );
             }
 
+            /// <summary>
+            /// Collects the text as it arrives, because the stream stays open
+            /// for as long as a program that was started by the script is running
+            /// </summary>
+            private static async Task ReadAsync(System.IO.StreamReader reader, StringBuilder target)
+            {
+                var buffer = new char[4096];
+                int read;
+                while ((read = await reader.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+                    lock (target)
+                        target.Append(buffer, 0, read);
+            }
+
+            private static string GetText(StringBuilder source)
+            {
+                lock (source)
+                    return source.ToString();
+            }
+
             private readonly Task m_task;
-            public string StandardOutput { get; private set; }
-            public string StandardError { get; private set; }
+            private readonly StringBuilder m_output = new();
+            private readonly StringBuilder m_error = new();
+            public string StandardOutput => GetText(m_output);
+            public string StandardError => GetText(m_error);
             public void WaitForCompletion()
             {
-                // NOTE: This is ugly, but there is a race where "HasExited" is set, 
+                // NOTE: This is ugly, but there is a race where "HasExited" is set,
                 // but the stdout/stderr streams have not yet completed.
                 // If we wait a little here, we eventually get the data.
                 // If the streams have completed we do not wait.
@@ -476,7 +683,7 @@ namespace Duplicati.Library.Modules.Builtin
                 return;
             // Explicit CR/LF types for all OSes instead of Environment.NewLine in case stdout producer
             // script explicitly uses a different line ending from the OS the process is ran on.
-            foreach (var line in stdout.Split(["\r\n", "\r", "\n"], StringSplitOptions.RemoveEmptyEntries))
+            foreach (var line in stdout.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var prefix = LogActions.Keys.FirstOrDefault(p => line.StartsWith(p));
                 if (prefix == null) continue;

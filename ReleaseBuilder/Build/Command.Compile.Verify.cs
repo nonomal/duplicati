@@ -1,22 +1,22 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a 
-// copy of this software and associated documentation files (the "Software"), 
-// to deal in the Software without restriction, including without limitation 
-// the rights to use, copy, modify, merge, publish, distribute, sublicense, 
-// and/or sell copies of the Software, and to permit persons to whom the 
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
 // Software is furnished to do so, subject to the following conditions:
-// 
-// The above copyright notice and this permission notice shall be included in 
+//
+// The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS 
-// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, 
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE 
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 using System.Reflection;
 using System.Text;
@@ -44,20 +44,27 @@ public static partial class Command
                 .Select(x => Path.GetFileName(x))
                 .ToHashSet(Duplicati.Library.Utility.Utility.ClientFilenameStringComparer);
 
+            string[] extras = target.OS switch
+            {
+                OSType.Windows => ["Duplicati.Library.WindowsModules.dll"],
+                OSType.MacOS => [],
+                OSType.Linux => [],
+                _ => throw new Exception($"Not supported OS: {target.OS}")
+            };
+
             // Random sample of files we expect
-            var probeFiles = new string[] {
+            string[] probeFiles = [
                 "System.CommandLine.dll",
-                "System.CommandLine.NamingConventionBinder.dll",
                 "AWSSDK.S3.dll",
                 "CoCoL.dll",
                 "Duplicati.Library.Interface.dll",
                 "Google.Apis.Auth.dll",
                 "Google.Apis.Core.dll",
                 "SQLiteHelper.dll",
-                "SQLite.Interop.dll",
+                "Microsoft.Data.Sqlite.dll",
                 "Microsoft.IdentityModel.Abstractions.dll",
-                "System.Reactive.dll"
-            };
+                .. extras
+            ];
 
             var missing = probeFiles.Where(x => !rootFiles.Contains(x)).ToArray();
             if (missing.Length > 0)
@@ -246,19 +253,35 @@ public static partial class Command
         /// </summary>
         private static Dictionary<string, Version> ManuallyFixedVersions = new Dictionary<string, Version>
         {
-            // Using v3.3 for assembly, but 3.7 in nuget
-            { "AWSSDK.Core", new Version(3, 3, 0, 0) },
-            
+            // Using v4.0 for assembly, but 4.0.6.4 in nuget
+            { "AWSSDK.Core", new Version(4, 0, 0, 0) },
+
             // Using the Framework version, not the package version
-            { "Microsoft.CSharp", new Version(8, 0, 0, 0) },
-            { "System.Memory", new Version(8, 0, 0, 0) },
-            { "System.Security.AccessControl", new Version(8, 0, 0, 0) },
-            { "System.Security.Principal.Windows", new Version(8, 0, 0, 0) },
-            { "System.Security.Cryptography.Algorithms", new Version(8, 0, 0, 0) },
-            { "System.Security.Cryptography.Cng", new Version(8, 0, 0, 0) },
-            
-            // Using v9.0 for assembly, but 9.0.2 in nuget
-            { "System.IO.Pipelines", new Version(9, 0, 0, 0) }
+            { "Microsoft.CSharp", new Version(10, 0, 0, 0) },
+            { "System.Memory", new Version(10, 0, 0, 0) },
+            { "System.Security.AccessControl", new Version(10, 0, 0, 0) },
+            { "System.Security.Principal.Windows", new Version(10, 0, 0, 0) },
+            { "System.Security.Cryptography.Algorithms", new Version(10, 0, 0, 0) },
+            { "System.Security.Cryptography.Cng", new Version(10, 0, 0, 0) },
+            { "System.Security.Cryptography.Pkcs", new Version(10, 0, 0, 0) },
+
+            // The assembly version also has a revision number, but the nuget version does not.
+            { "SQLitePCLRaw.core", new Version(3, 0, 3, 3048) },
+
+            // Using v6.0.0.1 for assembly, but 6.0.1 in nuget
+            { "System.Memory.Data", new Version(8, 0, 0, 1) },
+
+            // Microsoft.Extensions packages use 10.0.0.0 as assembly version
+            { "Microsoft.Extensions.Caching.Abstractions", new Version(10, 0, 0, 0) },
+            { "Microsoft.Extensions.Configuration.Abstractions", new Version(10, 0, 0, 0) },
+            { "Microsoft.Extensions.DependencyInjection.Abstractions", new Version(10, 0, 0, 0) },
+            { "Microsoft.Extensions.Diagnostics.Abstractions", new Version(10, 0, 0, 0) },
+            { "Microsoft.Extensions.FileProviders.Abstractions", new Version(10, 0, 0, 0) },
+            { "Microsoft.Extensions.Hosting.Abstractions", new Version(10, 0, 0, 0) },
+            { "Microsoft.Extensions.Logging.Abstractions", new Version(10, 0, 0, 0) },
+            { "Microsoft.Extensions.Options", new Version(10, 0, 0, 0) },
+            { "Microsoft.Extensions.Primitives", new Version(10, 0, 0, 0) },
+            { "System.IO.Hashing", new Version(10, 0, 0, 16) }
         };
 
         /// <summary>
@@ -266,8 +289,9 @@ public static partial class Command
         /// </summary>
         /// <param name="folder">The folder to check</param>
         /// <param name="input">The parsed output from the dotnet list command</param>
+        /// <param name="allowAssemblyMismatch">If true, allows mismatches between the assembly version and the nuget version</param>
         /// <returns>An awaitable task</returns>
-        public static Task VerifyDuplicatedVersionsAreMaxVersions(string folder, RootJson input)
+        public static Task VerifyDuplicatedVersionsAreMaxVersions(string folder, RootJson input, bool allowAssemblyMismatch)
         {
             var duplicatedVersions = GetDuplicatedVersions(input)
                 .Select(x =>
@@ -296,7 +320,8 @@ public static partial class Command
                 var sb = new StringBuilder();
                 foreach (var mismatch in mismatches)
                     sb.AppendLine($"File {mismatch.Path} has version {mismatch.Actual} but expected {mismatch.Expected}");
-                throw new Exception(sb.ToString());
+                if (!allowAssemblyMismatch)
+                    throw new Exception(sb.ToString());
             }
 
             return Task.CompletedTask;

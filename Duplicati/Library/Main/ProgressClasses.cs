@@ -1,25 +1,26 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a 
-// copy of this software and associated documentation files (the "Software"), 
-// to deal in the Software without restriction, including without limitation 
-// the rights to use, copy, modify, merge, publish, distribute, sublicense, 
-// and/or sell copies of the Software, and to permit persons to whom the 
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
 // Software is furnished to do so, subject to the following conditions:
-// 
-// The above copyright notice and this permission notice shall be included in 
+//
+// The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS 
-// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, 
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE 
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Duplicati.Library.Logging;
 
@@ -37,7 +38,7 @@ namespace Duplicati.Library.Main
         /// <param name="type">The event type.</param>
         /// <param name="path">The target path.</param>
         /// <param name="size">The size of the element.</param>
-        void BackendEvent(BackendActionType action, BackendEventType type, string path, long size);
+        void BackendEvent(BackendActionType action, BackendEventType type, string? path, long size);
 
         /// <summary>
         /// Sets the backend progress update object
@@ -66,9 +67,9 @@ namespace Duplicati.Library.Main
         /// Initializes a new instance of the <see cref="T:Duplicati.Library.Main.MultiMessageSink"/> class.
         /// </summary>
         /// <param name="sinks">The sinks to use.</param>
-        public MultiMessageSink(params IMessageSink[] sinks)
+        public MultiMessageSink(params IMessageSink?[]? sinks)
         {
-            m_sinks = (sinks ?? new IMessageSink[0]).Where(x => x != null).ToArray();
+            m_sinks = (sinks ?? []).OfType<IMessageSink>().ToArray();
         }
 
         /// <summary>
@@ -98,7 +99,7 @@ namespace Duplicati.Library.Main
                 s.SetOperationProgress(progress);
         }
 
-        public void BackendEvent(BackendActionType action, BackendEventType type, string path, long size)
+        public void BackendEvent(BackendActionType action, BackendEventType type, string? path, long size)
         {
             foreach (var s in m_sinks)
                 s.BackendEvent(action, type, path, size);
@@ -112,6 +113,23 @@ namespace Duplicati.Library.Main
     }
 
     /// <summary>
+    /// State of a single backend action.
+    /// </summary>
+    /// <param name="Action">The type of action being performed.</param>
+    /// <param name="Path">The path being operated on.</param>
+    /// <param name="Size">The size of the file being transferred.</param>
+    /// <param name="Progress">The current number of transferred bytes.</param>
+    /// <param name="BytesPerSecond">The transfer speed in bytes per second, -1 for unknown.</param>
+    /// <param name="IsBlocking">A value indicating if the backend action is blocking operation progress.</param>
+    public record BackendActionProgress(
+        BackendActionType Action,
+        string Path,
+        long Size,
+        long Progress,
+        long BytesPerSecond,
+        bool IsBlocking);
+
+    /// <summary>
     /// Backend progress update object.
     /// The engine updates these statistics very often,
     /// so an event based system would take up too many resources.
@@ -121,15 +139,10 @@ namespace Duplicati.Library.Main
     public interface IBackendProgress
     {
         /// <summary>
-        /// Update with the current action, path, size, progress and bytes_pr_second.
+        /// Returns a snapshot of the current backend progress.
         /// </summary>
-        /// <param name="action">The current action</param>
-        /// <param name="path">The current path</param>
-        /// <param name="size">The current size</param>
-        /// <param name="progress">The current number of transferred bytes</param>
-        /// <param name="bytes_pr_second">Transfer speed in bytes pr second, -1 for unknown</param>
-        /// <param name="isBlocking">A value indicating if the backend is blocking operation progress</param>
-        void Update(out BackendActionType action, out string path, out long size, out long progress, out long bytes_pr_second, out bool isBlocking);
+        /// <returns>A list of backend action progress items.</returns>
+        BackendActionProgress[] GetActiveTransfers();
     }
 
     /// <summary>
@@ -145,24 +158,17 @@ namespace Duplicati.Library.Main
         /// <param name="size">The size of the file being transferred</param>
         void StartAction(BackendActionType action, string path, long size);
         /// <summary>
-        /// Register the start of a new action
+        /// Ends an active transfer action
         /// </summary>
-        /// <param name="action">The action that is starting</param>
+        /// <param name="action">The action that is ending</param>
         /// <param name="path">The path being operated on</param>
-        /// <param name="size">The size of the file being transferred</param>
-        /// <param name="actionStart">The time the action started</param>
-        void StartAction(BackendActionType action, string path, long size, DateTime actionStart);
+        void EndAction(BackendActionType action, string path);
         /// <summary>
         /// Updates the current progress
         /// </summary>
+        /// <param name="path">The path being operated on</param>
         /// <param name="progress">The current number of transferred bytes</param>
-        void UpdateProgress(long progress);
-
-        /// <summary>
-        /// Updates the total size
-        /// </summary>
-        /// <param name="size">The new total size</param>
-        void UpdateTotalSize(long size);
+        void UpdateProgress(string path, long progress);
 
         /// <summary>
         /// Sets a flag indicating if the backend operation is blocking progress
@@ -187,105 +193,132 @@ namespace Duplicati.Library.Main
         /// Lock object to provide snapshot-like access to the data
         /// </summary>
         private readonly object m_lock = new object();
-        /// <summary>
-        /// The current action
-        /// </summary>
-        private BackendActionType m_action;
-        /// <summary>
-        /// The current path
-        /// </summary>
-        private string m_path;
-        /// <summary>
-        /// The current file size
-        /// </summary>
-        private long m_size;
-        /// <summary>
-        /// The current number of transferred bytes
-        /// </summary>
-        private long m_progress;
-        /// <summary>
-        /// The time the last action started
-        /// </summary>
-        private DateTime m_actionStart;
+
         /// <summary>
         /// A value indicating when the last blocking was done
         /// </summary>
         private DateTime m_blockingSince;
 
         /// <summary>
-        /// Register the start of a new action
+        /// Information about an active transfer
         /// </summary>
-        /// <param name="action">The action that is starting</param>
-        /// <param name="path">The path being operated on</param>
-        /// <param name="size">The size of the file being transferred</param>
-        public void StartAction(BackendActionType action, string path, long size)
-            => StartAction(action, path, size, DateTime.UtcNow);
+        /// <param name="Filename">The filename of the transfer</param>
+        /// <param name="Started">When the transfer started</param>
+        /// <param name="Type">The type of the transfer</param>
+        /// <param name="Size">The size of the transfer</param>
+        private sealed record TransferInfo(string Filename, DateTime Started, BackendActionType Type, long Size);
 
         /// <summary>
-        /// Register the start of a new action
+        /// The number of progress events to keep for each transfer
         /// </summary>
-        /// <param name="action">The action that is starting</param>
-        /// <param name="path">The path being operated on</param>
-        /// <param name="size">The size of the file being transferred</param>
-        /// <param name="actionStart">The time the action started</param>
-        public void StartAction(BackendActionType action, string path, long size, DateTime actionStart)
+        private const int MaxProgressEvents = 30;
+
+        /// <summary>
+        /// If the backend manager is blocking progress, wait this long before considering it as blocking progress
+        /// </summary>
+        private static readonly TimeSpan BlockingWaitTime = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// A single recorded progress event
+        /// </summary>
+        private struct ProgressEvent
+        {
+            /// <summary>
+            /// The time in seconds since the epoch when the event was recorded
+            /// </summary>
+            public long When;
+            /// <summary>
+            /// The number of bytes transferred at the time of the event
+            /// </summary>
+            public long Progress;
+        }
+
+        /// <summary>
+        /// The information for the active transfers
+        /// </summary>
+        private Dictionary<string, TransferInfo> m_activeTransferInfo = new();
+        /// <summary>
+        /// The active transfer progress
+        /// </summary>
+        /// <remarks>
+        /// The list is sorted by the time of the event, so the last item is always the most recent progress.
+        /// </remarks>
+        private Dictionary<string, List<ProgressEvent>> m_activeTransferProgress = new();
+
+        /// <inheritdoc />
+        public void StartAction(BackendActionType action, string path, long size)
+        {
+            lock (m_lock)
+                m_activeTransferInfo[path] = new TransferInfo(path, DateTime.UtcNow, action, size);
+        }
+
+        /// <inheritdoc />
+        public void UpdateProgress(string path, long progress)
         {
             lock (m_lock)
             {
-                m_action = action;
-                m_path = path;
-                m_size = size;
-                m_progress = 0;
-                m_actionStart = actionStart;
+                var ts = (long)(DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
+                if (!m_activeTransferProgress.TryGetValue(path, out var pg))
+                    m_activeTransferProgress[path] = pg = new List<ProgressEvent>(MaxProgressEvents);
+
+                // The stream was rewound, so the speed is measured again from here
+                if (pg.Count > 0 && progress < pg[^1].Progress)
+                    pg.Clear();
+
+                if (pg.Count == 0 || pg.Last().When != ts)
+                    pg.Add(new ProgressEvent { When = ts, Progress = progress });
+                else
+                    pg[^1] = new ProgressEvent { When = ts, Progress = progress };
+
+                // Each bucket is 1 second, so we keep the last MaxProgressEvents seconds of progress
+                var cutoff = ts - MaxProgressEvents;
+
+                // Remove old progress events
+                while (pg.Count > MaxProgressEvents || (pg.Count > 0 && pg[0].When < cutoff))
+                {
+                    if (pg.Count > 0)
+                        pg.RemoveAt(0);
+                    else
+                        break; // No more progress events to remove
+                }
             }
         }
 
-        /// <summary>
-        /// Updates the progress
-        /// </summary>
-        /// <param name="progress">The current number of transferred bytes</param>
-        public void UpdateProgress(long progress)
-        {
-            lock (m_lock)
-                m_progress = progress;
-        }
-
-        /// <summary>
-        /// Updates the total size
-        /// </summary>
-        /// <param name="size">The new total size</param>
-        public void UpdateTotalSize(long size)
-        {
-            lock (m_lock)
-                m_size = size;
-        }
-
-        /// <summary>
-        /// Update with the current action, path, size, progress and bytes_pr_second.
-        /// </summary>
-        /// <param name="action">The current action</param>
-        /// <param name="path">The current path</param>
-        /// <param name="size">The current size</param>
-        /// <param name="progress">The current number of transferred bytes</param>
-        /// <param name="bytes_pr_second">Transfer speed in bytes pr second, -1 for unknown</param>
-        /// <param name="isBlocking">A value indicating if the backend is blocking operation progress</param>
-        public void Update(out BackendActionType action, out string path, out long size, out long progress, out long bytes_pr_second, out bool isBlocking)
+        /// <inheritdoc />
+        public void EndAction(BackendActionType action, string path)
         {
             lock (m_lock)
             {
-                action = m_action;
-                path = m_path;
-                size = m_size;
-                progress = m_progress;
-                isBlocking = m_blockingSince.Ticks > 0 && (DateTime.UtcNow - m_blockingSince).TotalSeconds > 1;
+                m_activeTransferProgress.Remove(path);
+                m_activeTransferInfo.Remove(path);
+            }
+        }
 
-                //TODO: The speed should be more dynamic,
-                // so we need a sample window instead of always 
-                // calculating from the beginning
-                if (m_progress <= 0 || m_size <= 0 || m_actionStart.Ticks == 0)
-                    bytes_pr_second = -1;
-                else
-                    bytes_pr_second = (long)(m_progress / (DateTime.UtcNow - m_actionStart).TotalSeconds);
+        /// <inheritdoc />
+        public BackendActionProgress[] GetActiveTransfers()
+        {
+            lock (m_lock)
+            {
+                return m_activeTransferInfo.Values.OrderBy(x => x.Started).Select(x =>
+                {
+                    var pg = m_activeTransferProgress.GetValueOrDefault(x.Filename) ?? [];
+                    var speed = -1L;
+                    if (pg.Count > 1)
+                    {
+                        var start = pg.FirstOrDefault();
+                        var end = pg.LastOrDefault();
+                        speed = (end.Progress - start.Progress) / (end.When - start.When);
+                    }
+
+                    return new BackendActionProgress(
+                            x.Type,
+                            x.Filename,
+                            x.Size,
+                            pg.Count > 0 ? pg.Last().Progress : 0, // Use the last recorded progress or 0 if no progress
+                            speed,
+                            m_blockingSince > DateTime.MinValue && (DateTime.UtcNow - m_blockingSince) > BlockingWaitTime
+                        );
+                }).ToArray();
             }
         }
 
@@ -301,6 +334,14 @@ namespace Duplicati.Library.Main
     }
 
     public delegate void PhaseChangedDelegate(OperationPhase phase, OperationPhase previousPhase);
+
+    /// <summary>
+    /// A file that is being processed
+    /// </summary>
+    /// <param name="Path">The path of the file</param>
+    /// <param name="Size">The size of the file</param>
+    /// <param name="Offset">How much of the file has been processed</param>
+    public sealed record ActiveFileProgress(string Path, long Size, long Offset);
 
     /// <summary>
     /// Operation progress update object.
@@ -329,7 +370,40 @@ namespace Duplicati.Library.Main
         /// <param name="filename">Filename.</param>
         /// <param name="filesize">Filesize.</param>
         /// <param name="fileoffset">Fileoffset.</param>
-        void UpdateFile(out string filename, out long filesize, out long fileoffset, out bool filecomplete);
+        void UpdateFile(out string? filename, out long filesize, out long fileoffset, out bool filecomplete);
+
+        /// <summary>
+        /// Gets the files that are being processed in parallel, largest first.
+        /// Operations that process one file at a time only report it through <see cref="UpdateFile"/>
+        /// and return an empty list here.
+        /// </summary>
+        /// <returns>The files being processed</returns>
+        ActiveFileProgress[] GetActiveFiles() => [];
+
+        /// <summary>
+        /// Gets the number of bytes read from source files, which unlike the processed size
+        /// does not count files that were skipped because they had not changed.
+        /// Returns <c>null</c> for operations that do not read source files.
+        /// </summary>
+        /// <returns>The number of bytes read, or null</returns>
+        long? GetSourceBytesRead() => null;
+
+        /// <summary>
+        /// Gets the current remote sync destination index (1-based) and total count.
+        /// Returns (0, 0) when not in a remote sync phase.
+        /// </summary>
+        /// <param name="destinationIndex">The 1-based index of the current destination being synced.</param>
+        /// <param name="destinationCount">The total number of destinations to sync.</param>
+        void UpdateRemoteSyncDestination(out int destinationIndex, out int destinationCount);
+
+        /// <summary>
+        /// Gets the estimated time remaining for the current operation, based on the
+        /// total file size versus the processed file size. The throughput signal is
+        /// smoothed with an EWMA (exponentially weighted moving average) to reduce
+        /// jitter from short-term fluctuations. Returns <c>null</c> when no estimate
+        /// is available (e.g. the total size is unknown or no data has been processed yet).
+        /// </summary>
+        TimeSpan? EstimatedTimeToCompletion { get; }
 
         /// <summary>
         /// Occurs when the phase has changed
@@ -338,7 +412,7 @@ namespace Duplicati.Library.Main
     }
 
     /// <summary>
-    /// Interface for updating the backend progress
+    /// Interface for updating the operation progress
     /// </summary>
     internal interface IOperationProgressUpdater
     {
@@ -348,6 +422,26 @@ namespace Duplicati.Library.Main
         void UpdateFileProgress(long offset);
         void UpdatefileCount(long filecount, long filesize, bool done);
         void UpdatefilesProcessed(long count, long size);
+
+        /// <summary>
+        /// Sets the function that lists the files being processed in parallel.
+        /// The function is called when progress is read, and is cleared when the phase changes.
+        /// </summary>
+        /// <param name="provider">The function, or null to clear it</param>
+        void SetActiveFilesProvider(Func<ActiveFileProgress[]> provider);
+
+        /// <summary>
+        /// Sets the number of bytes read from source files so far in the operation
+        /// </summary>
+        /// <param name="bytesRead">The number of bytes read</param>
+        void UpdateSourceBytesRead(long bytesRead);
+
+        /// <summary>
+        /// Sets the current remote sync destination index and total count.
+        /// </summary>
+        /// <param name="destinationIndex">The 1-based index of the current destination being synced.</param>
+        /// <param name="destinationCount">The total number of destinations to sync.</param>
+        void UpdateRemoteSyncDestination(int destinationIndex, int destinationCount);
     }
 
     internal interface IOperationProgressUpdaterAndReporter : IOperationProgressUpdater, IOperationProgress
@@ -360,10 +454,12 @@ namespace Duplicati.Library.Main
 
         private OperationPhase m_phase;
         private float m_progress;
-        private string m_curfilename;
+        private string? m_curfilename;
         private long m_curfilesize;
         private long m_curfileoffset;
         private bool m_curfilecomplete;
+        private Func<ActiveFileProgress[]>? m_activeFilesProvider;
+        private long? m_sourceBytesRead;
 
         private long m_filesprocessed;
         private long m_filesizeprocessed;
@@ -372,7 +468,37 @@ namespace Duplicati.Library.Main
 
         private bool m_countingFiles;
 
-        public event PhaseChangedDelegate PhaseChanged;
+        private int m_remoteSyncDestinationIndex;
+        private int m_remoteSyncDestinationCount;
+
+        /// <summary>
+        /// The time the current phase started, used as the basis for throughput calculations.
+        /// </summary>
+        private DateTime m_phaseStarted;
+
+        /// <summary>
+        /// The EWMA-smoothed throughput in bytes per second. <c>null</c> until the first sample.
+        /// </summary>
+        private double? m_smoothedBytesPerSecond;
+
+        /// <summary>
+        /// The most recent estimated time to completion, or <c>null</c> when no estimate is available.
+        /// </summary>
+        private TimeSpan? m_estimatedTimeToCompletion;
+
+        /// <summary>
+        /// The EWMA smoothing factor (alpha). Higher values weight recent samples more heavily.
+        /// A value around 0.2 gives a moderately smooth signal that still tracks real changes.
+        /// </summary>
+        private const double EwmaAlpha = 0.2;
+
+        /// <summary>
+        /// The minimum throughput, in bytes per second, used to compute an estimate.
+        /// Below this the remaining time would be unreasonably large and not meaningful.
+        /// </summary>
+        private const double MinimumBytesPerSecondForEstimate = 1024;
+
+        public event PhaseChangedDelegate? PhaseChanged;
 
         public void UpdatePhase(OperationPhase phase)
         {
@@ -385,6 +511,12 @@ namespace Duplicati.Library.Main
                 m_curfilesize = 0;
                 m_curfileoffset = 0;
                 m_curfilecomplete = false;
+                m_activeFilesProvider = null;
+                // A new phase has a different work profile, so any throughput and
+                // estimate accumulated so far no longer apply. Reset the EWMA state.
+                m_phaseStarted = DateTime.UtcNow;
+                m_smoothedBytesPerSecond = null;
+                m_estimatedTimeToCompletion = null;
             }
 
             if (prev_phase != phase && PhaseChanged != null)
@@ -414,6 +546,34 @@ namespace Duplicati.Library.Main
                 m_curfileoffset = offset;
         }
 
+        public void SetActiveFilesProvider(Func<ActiveFileProgress[]> provider)
+        {
+            lock (m_lock)
+                m_activeFilesProvider = provider;
+        }
+
+        public void UpdateSourceBytesRead(long bytesRead)
+        {
+            lock (m_lock)
+                m_sourceBytesRead = bytesRead;
+        }
+
+        public long? GetSourceBytesRead()
+        {
+            lock (m_lock)
+                return m_sourceBytesRead;
+        }
+
+        public ActiveFileProgress[] GetActiveFiles()
+        {
+            Func<ActiveFileProgress[]>? provider;
+            lock (m_lock)
+                provider = m_activeFilesProvider;
+
+            // The provider takes its own lock, so it is called outside this one
+            return provider?.Invoke() ?? [];
+        }
+
         public void UpdatefileCount(long filecount, long filesize, bool done)
         {
             lock (m_lock)
@@ -428,9 +588,74 @@ namespace Duplicati.Library.Main
         {
             lock (m_lock)
             {
+                var now = DateTime.UtcNow;
+
+                // If no phase start has been recorded yet (e.g. progress reported
+                // before UpdatePhase), anchor the EWMA window to the first sample.
+                if (m_phaseStarted == DateTime.MinValue)
+                    m_phaseStarted = now;
+
+                var elapsedSeconds = (now - m_phaseStarted).TotalSeconds;
+                if (elapsedSeconds > 0)
+                {
+                    // Instantaneous throughput over the whole phase so far.
+                    var instantBytesPerSecond = size / elapsedSeconds;
+
+                    if (!m_smoothedBytesPerSecond.HasValue)
+                        m_smoothedBytesPerSecond = instantBytesPerSecond;
+                    else
+                        m_smoothedBytesPerSecond =
+                            (EwmaAlpha * instantBytesPerSecond) +
+                            ((1.0 - EwmaAlpha) * m_smoothedBytesPerSecond.Value);
+                }
+
                 m_filesprocessed = count;
                 m_filesizeprocessed = size;
                 m_curfilecomplete = true;
+
+                m_estimatedTimeToCompletion = ComputeEstimatedTimeToCompletion();
+            }
+        }
+
+        /// <summary>
+        /// Computes the estimated time to completion from the total size, the processed
+        /// size and the EWMA-smoothed throughput. Returns <c>null</c> when no meaningful
+        /// estimate can be produced.
+        /// </summary>
+        private TimeSpan? ComputeEstimatedTimeToCompletion()
+        {
+            var rate = m_smoothedBytesPerSecond;
+            if (!rate.HasValue || rate.Value < MinimumBytesPerSecondForEstimate)
+                return null;
+
+            // While the file count is still being tallied the total size is incomplete,
+            // so any remaining-time estimate would be misleading.
+            if (m_countingFiles)
+                return null;
+
+            var remaining = m_filesize - m_filesizeprocessed;
+            if (remaining <= 0)
+                return TimeSpan.Zero;
+
+            return TimeSpan.FromSeconds(remaining / rate.Value);
+        }
+
+        public void UpdateRemoteSyncDestination(int destinationIndex, int destinationCount)
+        {
+            lock (m_lock)
+            {
+                m_remoteSyncDestinationIndex = destinationIndex;
+                m_remoteSyncDestinationCount = destinationCount;
+            }
+        }
+
+        /// <inheritdoc />
+        void IOperationProgress.UpdateRemoteSyncDestination(out int destinationIndex, out int destinationCount)
+        {
+            lock (m_lock)
+            {
+                destinationIndex = m_remoteSyncDestinationIndex;
+                destinationCount = m_remoteSyncDestinationCount;
             }
         }
 
@@ -459,12 +684,26 @@ namespace Duplicati.Library.Main
         }
 
         /// <summary>
+        /// Gets the EWMA-smoothed estimated time to completion, or <c>null</c> when no
+        /// estimate is available. The estimate is recomputed whenever processed-file
+        /// statistics are updated, based on the total size versus the processed size.
+        /// </summary>
+        public TimeSpan? EstimatedTimeToCompletion
+        {
+            get
+            {
+                lock (m_lock)
+                    return m_estimatedTimeToCompletion;
+            }
+        }
+
+        /// <summary>
         /// Update the filename, filesize, and fileoffset.
         /// </summary>
         /// <param name="filename">Filename.</param>
         /// <param name="filesize">Filesize.</param>
         /// <param name="fileoffset">Fileoffset.</param>
-        public void UpdateFile(out string filename, out long filesize, out long fileoffset, out bool filecomplete)
+        public void UpdateFile(out string? filename, out long filesize, out long fileoffset, out bool filecomplete)
         {
             lock (m_lock)
             {

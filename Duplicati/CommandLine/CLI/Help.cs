@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -25,8 +25,10 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using Duplicati.Library.AutoUpdater;
 using Duplicati.Library.DynamicLoader;
+using Duplicati.Library.Utility;
 using FilterGroup = Duplicati.Library.Utility.FilterGroup;
 
 namespace Duplicati.CommandLine
@@ -40,7 +42,7 @@ namespace Duplicati.CommandLine
         static Help()
         {
             _document = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            using (var sr = new StreamReader(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(typeof(Help), RESOURCE_NAME)))
+            using (var sr = new StreamReader(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(typeof(Help), RESOURCE_NAME) ?? throw new InvalidOperationException("The help text resource is missing")))
             {
                 List<string> keywords = new List<string>();
                 StringBuilder sb = new StringBuilder();
@@ -82,7 +84,7 @@ namespace Duplicati.CommandLine
             }
         }
 
-        public static void PrintUsage(TextWriter outwriter, string topic, IDictionary<string, string> options)
+        public static void PrintUsage(TextWriter outwriter, string topic, IDictionary<string, string?> options)
         {
             try
             {
@@ -113,16 +115,18 @@ namespace Duplicati.CommandLine
             if (_document.ContainsKey(topic))
             {
                 string tp = _document[topic];
-                Library.Main.Options opts = new Library.Main.Options(new Dictionary<string, string>());
+                Library.Main.Options opts = new Library.Main.Options(new Dictionary<string, string?>());
 
                 tp = tp.Replace("%CLI_EXE%", PackageHelper.GetExecutableName(PackageHelper.NamedExecutable.CommandLine));
                 tp = tp.Replace("%VERSION%", License.VersionNumbers.VERSION_NAME);
+                tp = tp.Replace("%APP_NAME%", Library.Localization.LocalizationService.AppName);
                 tp = tp.Replace("%BACKENDS%", string.Join(", ", Library.DynamicLoader.BackendLoader.Keys));
                 tp = tp.Replace("%APP_PATH%", Path.Combine(UpdaterManager.INSTALLATIONDIR, PackageHelper.GetExecutableName(PackageHelper.NamedExecutable.CommandLine)));
                 tp = tp.Replace("%PATH_SEPARATOR%", System.IO.Path.PathSeparator.ToString());
                 tp = tp.Replace("%EXAMPLE_SOURCE_PATH%", !OperatingSystem.IsWindows() ? "/source" : @"D:\source");
                 tp = tp.Replace("%EXAMPLE_SOURCE_FILE%", !OperatingSystem.IsWindows() ? "/source/myfile.txt" : @"D:\source\file.txt");
                 tp = tp.Replace("%EXAMPLE_RESTORE_PATH%", !OperatingSystem.IsWindows() ? "/restore" : @"D:\restore");
+                tp = tp.Replace("%GOOGLEDRIVE_AUTHID_URL%", Library.Utility.Options.AuthIdOptionsHelper.GetOAuthLoginUrl("googledrive", null));
                 tp = tp.Replace("%ENCRYPTIONMODULES%", string.Join(", ", Library.DynamicLoader.EncryptionLoader.Keys));
                 tp = tp.Replace("%COMPRESSIONMODULES%", string.Join(", ", Library.DynamicLoader.CompressionLoader.Keys));
                 tp = tp.Replace("%DEFAULTENCRYPTIONMODULE%", opts.EncryptionModule);
@@ -194,6 +198,12 @@ namespace Duplicati.CommandLine
                         PrintCompressionModule(mod, lines);
 
                     lines.Add("");
+                    lines.Add("");
+                    lines.Add(Strings.Program.SupportedParityModulesHeader);
+                    foreach (Duplicati.Library.Interface.IParity mod in Library.DynamicLoader.ParityLoader.Modules)
+                        PrintParityModule(mod, lines);
+
+                    lines.Add("");
 
                     lines.Add("");
                     lines.Add("");
@@ -209,7 +219,7 @@ namespace Duplicati.CommandLine
                 if (tp.Contains("%MODULEOPTIONS%"))
                 {
                     //Figure out which module we are in
-                    IList<Library.Interface.ICommandLineArgument> args = null;
+                    IList<Library.Interface.ICommandLineArgument>? args = null;
                     bool found = false;
                     foreach (Duplicati.Library.Interface.IBackend backend in Library.DynamicLoader.BackendLoader.Backends)
                         if (string.Equals(backend.ProtocolKey, topic, StringComparison.OrdinalIgnoreCase))
@@ -238,6 +248,15 @@ namespace Duplicati.CommandLine
                             }
 
                     if (args == null)
+                        foreach (Duplicati.Library.Interface.IParity module in Library.DynamicLoader.ParityLoader.Modules)
+                            if (string.Equals(module.FilenameExtension, topic, StringComparison.OrdinalIgnoreCase))
+                            {
+                                args = module.SupportedCommands;
+                                found = true;
+                                break;
+                            }
+
+                    if (args == null)
                         foreach (Duplicati.Library.Interface.IGenericModule module in Library.DynamicLoader.GenericLoader.Modules)
                             if (string.Equals(module.Key, topic, StringComparison.OrdinalIgnoreCase))
                             {
@@ -248,14 +267,14 @@ namespace Duplicati.CommandLine
 
                     //If the module is not found, we do not display the description
                     if (found)
-                        tp = tp.Replace("%MODULEOPTIONS%", PrintArgsSimple(args));
+                        tp = tp.Replace("%MODULEOPTIONS%", PrintArgsSimple(args!)); // found is set together with args
                     else
                     {
                         outwriter.WriteLine("Topic not found: {0}", topic);
                         outwriter.WriteLine();
                         //Prevent recursive lookups
                         if (topic != "help")
-                            PrintUsage(outwriter, "help", new Dictionary<string, string>());
+                            PrintUsage(outwriter, "help", new Dictionary<string, string?>());
                         return;
                     }
                 }
@@ -265,8 +284,8 @@ namespace Duplicati.CommandLine
                     var lines = new List<string>();
                     foreach (var module in SecretProviderLoader.Keys)
                     {
-                        var metadata = SecretProviderLoader.GetProviderMetadata(module);
-                        lines.Add($"- {module}: {metadata.DisplayName}");
+                        var metadata = SecretProviderLoader.GetProviderMetadata(module, CancellationToken.None).Await();
+                        lines.Add($"- {module}: {metadata.DisplayName}{(metadata.IsSupported ? "" : " (not supported)")}");
                     }
 
                     tp = tp.Replace("%SECRETPROVIDERS%", string.Join(Environment.NewLine, lines.ToArray()));
@@ -305,6 +324,14 @@ namespace Duplicati.CommandLine
                         }
 
                 if (lines.Count == 0)
+                    foreach (Duplicati.Library.Interface.IParity mod in Library.DynamicLoader.ParityLoader.Modules)
+                        if (string.Equals(mod.FilenameExtension, topic, StringComparison.OrdinalIgnoreCase))
+                        {
+                            PrintParityModule(mod, lines);
+                            break;
+                        }
+
+                if (lines.Count == 0)
                     foreach (Duplicati.Library.Interface.IGenericModule mod in Library.DynamicLoader.GenericLoader.Modules)
                         if (string.Equals(mod.Key, topic, StringComparison.OrdinalIgnoreCase))
                         {
@@ -332,7 +359,7 @@ namespace Duplicati.CommandLine
                 {
                     outwriter.WriteLine("Topic not found: {0}", topic);
                     outwriter.WriteLine();
-                    PrintUsage(outwriter, "help", new Dictionary<string, string>());
+                    PrintUsage(outwriter, "help", new Dictionary<string, string?>());
                 }
             }
         }
@@ -389,6 +416,19 @@ namespace Duplicati.CommandLine
         }
 
         private static void PrintCompressionModule(Duplicati.Library.Interface.ICompression mod, List<string> lines)
+        {
+            lines.Add(mod.DisplayName + " (." + mod.FilenameExtension + "):");
+            lines.Add(" " + mod.Description);
+            if (mod.SupportedCommands != null && mod.SupportedCommands.Count > 0)
+            {
+                lines.Add(" " + Strings.Program.SupportedOptionsHeader);
+                foreach (Library.Interface.ICommandLineArgument arg in mod.SupportedCommands)
+                    Library.Interface.CommandLineArgument.PrintArgument(lines, arg, "  ");
+            }
+            lines.Add("");
+        }
+
+        private static void PrintParityModule(Duplicati.Library.Interface.IParity mod, List<string> lines)
         {
             lines.Add(mod.DisplayName + " (." + mod.FilenameExtension + "):");
             lines.Add(" " + mod.Description);
@@ -492,7 +532,7 @@ namespace Duplicati.CommandLine
             {
                 List<IList<Library.Interface.ICommandLineArgument>> foundArgs = new List<IList<Library.Interface.ICommandLineArgument>>
                 {
-                    new Library.Main.Options(new Dictionary<string, string>()).SupportedCommands,
+                    new Library.Main.Options(new Dictionary<string, string?>()).SupportedCommands,
                     Program.SupportedOptions
                 };
 
@@ -532,7 +572,7 @@ namespace Duplicati.CommandLine
                 if (!m.Success || !m.Groups["name"].Success)
                     return "";
 
-                Duplicati.Library.Interface.ICommandLineArgument arg;
+                Duplicati.Library.Interface.ICommandLineArgument? arg;
                 if (!args.TryGetValue(m.Groups["name"].Value, out arg))
                     return "";
                 else

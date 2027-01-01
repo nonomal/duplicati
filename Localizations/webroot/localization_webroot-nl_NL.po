@@ -1,11 +1,10 @@
-# 
 # Translators:
-# Kees Zaaijer, 2024
+# Kees Zaaijer, 2026
 # 
 msgid ""
 msgstr ""
 "Project-Id-Version: \n"
-"Last-Translator: Kees Zaaijer, 2024\n"
+"Last-Translator: Kees Zaaijer, 2026\n"
 "Language-Team: Dutch (Netherlands) (https://app.transifex.com/duplicati/teams/67655/nl_NL/)\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -21,7 +20,7 @@ msgstr[0] ""
 "({{$count}} errors{{item.Result.Interrupted? (', interrupted'|translate) : "
 "''}})"
 msgstr[1] ""
-"({{$count}} errors{{item.Result.Interrupted? (', interrupted'|translate) : "
+"({{$count}} fouten{{item.Result.Interrupted? (', interrupted'|translate) : "
 "''}})"
 
 #: templates/backup-result/entryline.html:10
@@ -34,8 +33,8 @@ msgstr[0] ""
 "({{$count}} warnings{{item.Result.Interrupted? (', interrupted'|translate) :"
 " ''}})"
 msgstr[1] ""
-"({{$count}} warnings{{item.Result.Interrupted? (', interrupted'|translate) :"
-" ''}})"
+"({{$count}} waarschuwingen{{item.Result.Interrupted? (', "
+"interrupted'|translate) : ''}})"
 
 #: templates/backup-result/entryline.html:15
 msgid "(interrupted)"
@@ -49,14 +48,6 @@ msgstr " - kies een optie -"
 msgid "...loading..."
 msgstr "...laden..."
 
-#: templates/backends/sia.html:19
-msgid ""
-"<b>Note:</b> Sia will still boost redundancy later as long as you're "
-"connected to your hosts."
-msgstr ""
-"<b>Let op:</b> Sia zal later nog steeds de redundantie verhogen zolang u "
-"verbonden bent met uw hosts."
-
 #: templates/commandline.html:25
 msgid "<i class=\"fa fa-check\"></i> Edit as text"
 msgstr "<i class=\"fa fa-check\"></i> Bewerk als tekst"
@@ -65,7 +56,19 @@ msgstr "<i class=\"fa fa-check\"></i> Bewerk als tekst"
 msgid "<i class=\"fa\"></i> Edit as text"
 msgstr "<i class=\"fa\"></i> Bewerk als tekst"
 
-#: index.html:298
+#: templates/addoredit.html:310
+msgid ""
+"<p ng-show=\"(parseSizeString(Options['dblock-size']) &gt; 1024 * 1024 * 1024 * 2) || (parseSizeString(Options['dblock-size']) &lt; 1024 * 1024 * 5)\" class=\"warning\" translate>\n"
+"                            The chosen size is outside the recommended range. This may cause performance issues, excessively large temporary files or other problems.\n"
+"                        </p>\n"
+"                        The backups will be split up into multiple files called volumes. Here you can set the maximum size of the individual volume files. <external-link link=\"'https://forum.duplicati.com/t/choosing-sizes-in-duplicati/17683'\">See this page for more information.</external-link>"
+msgstr ""
+"<p ng-show=\"(parseSizeString(Options['dblock-size']) &gt; 1024 * 1024 * 1024 * 2) || (parseSizeString(Options['dblock-size']) &lt; 1024 * 1024 * 5)\" class=\"warning\" translate>\n"
+"                            De gekozen grootte is buiten de aanbevolen reeks. Dit kan leiden tot prestatieproblemen, reusachtig grote tijdelijke bestanden of andere problemen.\n"
+"                        </p>\n"
+"                        De back-ups zullen worden opgesplitst in meerdere bestanden, zogenaamde volumes. Hier kan de maximale grootte van de afzonderlijke volumebestanden ingesteld worden. <external-link link=\"'https://forum.duplicati.com/t/choosing-sizes-in-duplicati/17683'\">Zie deze pagina voor meer informatie.</external-link>"
+
+#: index.html:289
 msgid ""
 "<p>Connection to server was rejected due to invalid authentication.</p>\n"
 "                <p>Log in again, or re-open the page from the TrayIcon (if applicable)</p>"
@@ -73,27 +76,39 @@ msgstr ""
 "<p>Verbinding met server is afgewezen vanwege ongeldige authenticatie.</p>\n"
 "                <p>Meld u opnieuw aan of open de pagina opnieuw vanuit het Systeemvak (indien van toepassing)</p>"
 
-#: scripts/services/EditUriBuiltins.js:1368
+#: templates/backends/filejump.html:30
+msgid ""
+"<span ng-show=\"!$parent.UsernamePasswordAuth\" translate>Use username and password authentication</span>\n"
+"        <span ng-show=\"$parent.UsernamePasswordAuth\" translate>Use API token authentication (recommended)</span>"
+msgstr ""
+"<span ng-show=\"!$parent.UsernamePasswordAuth\" translate>Gebruik gebruikersnaam en wachtwoord voor authenticatie</span>\n"
+"        <span ng-show=\"$parent.UsernamePasswordAuth\" translate>Gebruik API-token voor authenticatie (aanbevolen)</span>"
+
+#: scripts/services/EditUriBuiltins.js:1077
+msgid "API Token"
+msgstr "API-Token"
+
+#: scripts/services/EditUriBuiltins.js:1330
 #: templates/backends/openstack.html:44 templates/backends/storj.html:21
 #: templates/backends/storj.html:22
 msgid "API key"
 msgstr "API sleutel"
 
-#: scripts/services/EditUriBuiltins.js:1242 templates/backends/s3.html:66
+#: scripts/services/EditUriBuiltins.js:1220 templates/backends/s3.html:66
 #: templates/backends/s3.html:68
 msgid "AWS Access ID"
 msgstr "AWS Toegangs ID"
 
-#: scripts/services/EditUriBuiltins.js:1243 templates/backends/s3.html:71
+#: scripts/services/EditUriBuiltins.js:1221 templates/backends/s3.html:71
 #: templates/backends/s3.html:73
 msgid "AWS Access Key"
 msgstr "AWS Toegangssleutel"
 
-#: scripts/services/EditUriBuiltins.js:158
+#: scripts/services/EditUriBuiltins.js:159
 msgid "AWS IAM Policy"
 msgstr "AWS IAM Beleid"
 
-#: index.html:223 index.html:239
+#: index.html:214 index.html:230
 msgid "About"
 msgstr "Over"
 
@@ -101,7 +116,7 @@ msgstr "Over"
 msgid "About {{appname}}"
 msgstr "Over {{appname}}"
 
-#: scripts/services/EditUriBuiltins.js:1191
+#: scripts/services/EditUriBuiltins.js:1169
 msgid "Access Key"
 msgstr "Toegangssleutel"
 
@@ -113,7 +128,7 @@ msgstr "Toegangssleutel-ID"
 msgid "Access Key Secret"
 msgstr "Toegangssleutel Geheim"
 
-#: scripts/services/AppUtils.js:76
+#: scripts/services/AppUtils.js:88
 msgid "Access denied"
 msgstr "Toegang geweigerd"
 
@@ -129,7 +144,7 @@ msgstr "Toegangssleutel"
 msgid "Access to user interface"
 msgstr "Toegang tot gebruikersomgeving"
 
-#: scripts/services/EditUriBuiltins.js:1190 templates/backends/azure.html:7
+#: scripts/services/EditUriBuiltins.js:1168 templates/backends/azure.html:7
 #: templates/backends/azure.html:8
 msgid "Account name"
 msgstr "Accountnaam"
@@ -138,7 +153,7 @@ msgstr "Accountnaam"
 msgid "Add a new backup"
 msgstr "Nieuwe back-up toevoegen"
 
-#: templates/addoredit.html:153
+#: templates/addoredit.html:151
 msgid "Add a path directly"
 msgstr "Voeg een pad rechtstreeks toe"
 
@@ -146,15 +161,15 @@ msgstr "Voeg een pad rechtstreeks toe"
 msgid "Add advanced option"
 msgstr "Voeg geavanceerde optie toe"
 
-#: index.html:211
+#: index.html:202
 msgid "Add backup"
 msgstr "Back-up toevoegen"
 
-#: templates/addoredit.html:207
+#: templates/addoredit.html:205
 msgid "Add filter"
 msgstr "Voeg filter toe"
 
-#: templates/addoredit.html:156
+#: templates/addoredit.html:154
 msgid "Add path"
 msgstr "Voeg pad toe"
 
@@ -162,8 +177,8 @@ msgstr "Voeg pad toe"
 msgid "Added"
 msgstr "Toegevoegd"
 
-#: scripts/services/EditUriBuiltins.js:1253
-#: scripts/services/EditUriBuiltins.js:1269
+#: scripts/services/EditUriBuiltins.js:1231
+#: scripts/services/EditUriBuiltins.js:1247
 msgid "Adjust bucket name?"
 msgstr "Bucket naam aanpassen?"
 
@@ -171,8 +186,8 @@ msgstr "Bucket naam aanpassen?"
 msgid "Advanced Options"
 msgstr "Geavanceerde Opties"
 
-#: templates/addoredit.html:378 templates/commandline.html:23
-#: templates/commandline.html:31 templates/edituri.html:28
+#: templates/addoredit.html:376 templates/commandline.html:23
+#: templates/commandline.html:31 templates/edituri.html:29
 msgid "Advanced options"
 msgstr "Geavanceerde opties"
 
@@ -188,13 +203,13 @@ msgstr "Aliyun OSS Eindpunt"
 msgid "Aliyun OSS documents and resources"
 msgstr "Aliyun OSS documenten en bronnen"
 
-#: scripts/directives/sourceFolderPicker.js:581
+#: scripts/directives/sourceFolderPicker.js:287
 msgid "All Hyper-V Machines"
 msgstr "Alle Hyper-V Machines"
 
-#: scripts/directives/sourceFolderPicker.js:613
-msgid "All Microsoft SQL Databases"
-msgstr "Alle Microsoft SQL Databases"
+#: scripts/directives/sourceFolderPicker.js:327
+msgid "All Microsoft SQL Servers"
+msgstr "Alle Microsoft SQL-Servers"
 
 #: templates/settings.html:175
 msgid ""
@@ -213,9 +228,9 @@ msgstr ""
 
 #: templates/settings.html:20
 msgid "Allow remote access (requires restart)"
-msgstr "Remote toegang toestaan (herstart vereist)"
+msgstr "Externe toegang toestaan (herstart vereist)"
 
-#: templates/addoredit.html:278
+#: templates/addoredit.html:276
 msgid "Allowed days"
 msgstr "Alleen op deze dagen"
 
@@ -235,7 +250,7 @@ msgstr ""
 "Een bestaand bestand was gevonden op de nieuwe locatie. Weet u zeker dat de "
 "database moet verwijzen naar een bestaand bestand?"
 
-#: scripts/controllers/EditBackupController.js:454
+#: scripts/controllers/EditBackupController.js:482
 msgid ""
 "An existing local database for the storage has been found.\n"
 "Re-using the database will allow the command-line and server instances to work on the same remote storage.\n"
@@ -251,7 +266,7 @@ msgstr ""
 msgid "Anonymous usage reports"
 msgstr "Anonieme gebruiksrapporten"
 
-#: scripts/services/AppUtils.js:212
+#: scripts/services/AppUtils.js:224
 msgid "Applications"
 msgstr "Toepassingen"
 
@@ -264,8 +279,8 @@ msgstr ""
 msgid "As Command-line"
 msgstr "Als Opdrachtregel"
 
-#: scripts/services/EditUriBuiltins.js:1148
-#: scripts/services/EditUriBuiltins.js:1158 templates/backends/gcs.html:8
+#: scripts/services/EditUriBuiltins.js:1126
+#: scripts/services/EditUriBuiltins.js:1136 templates/backends/gcs.html:8
 #: templates/backends/gcs.html:9 templates/backends/jottacloud.html:8
 #: templates/backends/jottacloud.html:9 templates/backends/msgroup.html:13
 #: templates/backends/msgroup.html:14 templates/backends/oauth.html:8
@@ -275,7 +290,11 @@ msgstr "Als Opdrachtregel"
 msgid "AuthID"
 msgstr "AuthID"
 
-#: scripts/services/EditUriBuiltins.js:1359 templates/backends/storj.html:2
+#: templates/backends/smb.html:34
+msgid "Authentication Domain"
+msgstr "Authenticatie Domein"
+
+#: scripts/services/EditUriBuiltins.js:1321 templates/backends/storj.html:2
 msgid "Authentication method"
 msgstr "Authenticatiemethode"
 
@@ -290,16 +309,16 @@ msgid "Authentication password"
 msgstr "Authenticatie wachtwoord"
 
 #: templates/backends/filejump.html:22 templates/backends/filen.html:8
-#: templates/backends/generic.html:19 templates/backends/openstack.html:31
-#: templates/backends/smb.html:39
+#: templates/backends/generic.html:19 templates/backends/nextcloud.html:14
+#: templates/backends/openstack.html:31 templates/backends/smb.html:39
 msgid "Authentication username"
 msgstr "Authenticatie gebruikersnaam"
 
-#: scripts/controllers/EditBackupController.js:363
+#: scripts/controllers/EditBackupController.js:388
 msgid "Autogenerated passphrase"
 msgstr "Automatisch gegenereerde wachtwoordzin"
 
-#: templates/addoredit.html:258
+#: templates/addoredit.html:256
 msgid "Automatically run backups"
 msgstr "Automatisch back-ups uitvoeren"
 
@@ -311,7 +330,7 @@ msgstr "B2 Applicatie ID"
 msgid "B2 Application Key"
 msgstr "B2 Applicatiesleutel"
 
-#: scripts/services/EditUriBuiltins.js:1288
+#: scripts/services/EditUriBuiltins.js:1266
 msgid "B2 Cloud Storage Account ID"
 msgstr "B2 Cloud Storage Account ID"
 
@@ -319,31 +338,27 @@ msgstr "B2 Cloud Storage Account ID"
 msgid "B2 Cloud Storage Application ID"
 msgstr "B2 Cloud Storage Applicatie ID"
 
-#: scripts/services/EditUriBuiltins.js:1289 templates/backends/b2.html:17
+#: scripts/services/EditUriBuiltins.js:1267 templates/backends/b2.html:17
 msgid "B2 Cloud Storage Application Key"
 msgstr "B2 Cloud Storage Applicatiesleutel"
 
-#: templates/restore.html:138 templates/restore.html:70
+#: templates/restore.html:150 templates/restore.html:73
 msgid "Back"
 msgstr "Vorige"
 
-#: templates/about.html:66
-msgid ""
-"Backend modules: <p style=\"display: inline\" ng-repeat=\"item in "
-"sysinfo.BackendModules\">{{item.Key}} </p>"
-msgstr ""
-"Backend modules: <p style=\"display: inline\" ng-repeat=\"item in "
-"sysinfo.BackendModules\">{{item.Key}} </p>"
+#: templates/about.html:68
+msgid "Backend modules:"
+msgstr "Backend modules:"
 
-#: scripts/services/ServerStatus.js:47
+#: scripts/services/ServerStatus.js:52
 msgid "Backup complete!"
 msgstr "Back-up compleet!"
 
-#: templates/addoredit.html:92
+#: templates/addoredit.html:90
 msgid "Backup destination"
 msgstr "Back-updoel"
 
-#: templates/restore.html:131
+#: templates/restore.html:143
 msgid ""
 "Backup is encrypted but no passphrase is available. Type a passphrase below "
 "to use for restoring your files, or, in case of GPG encryption, leave blank "
@@ -355,16 +370,16 @@ msgstr ""
 "de wachtwoordzin op te laten halen door een beroep te doen op de keychain "
 "van uw systeem."
 
-#: templates/restore.html:21 templates/restoredirect.html:21
+#: templates/restore.html:19 templates/restoredirect.html:21
 #: templates/restoredirect.html:31
 msgid "Backup location"
 msgstr "Back-up locatie"
 
-#: templates/addoredit.html:321
+#: templates/addoredit.html:319
 msgid "Backup retention"
 msgstr "Back-up retentie"
 
-#: templates/home.html:100
+#: templates/home.html:110
 msgid "Backup:"
 msgstr "Back-up:"
 
@@ -372,11 +387,11 @@ msgstr "Back-up:"
 msgid "Beta"
 msgstr "Beta"
 
-#: scripts/services/AppUtils.js:74
+#: scripts/services/AppUtils.js:86
 msgid "Broken access"
 msgstr "Verbroken toegang"
 
-#: templates/backends/file.html:8 templates/restore.html:91
+#: templates/backends/file.html:6 templates/restore.html:99
 msgid "Browse"
 msgstr "Bladeren"
 
@@ -388,14 +403,14 @@ msgstr "Browser standaard"
 msgid "Bucket create location"
 msgstr "Bucket aanmaaklocatie"
 
-#: scripts/services/EditUriBuiltins.js:1201
-#: scripts/services/EditUriBuiltins.js:1241
-#: scripts/services/EditUriBuiltins.js:1287
-#: scripts/services/EditUriBuiltins.js:1301
-#: scripts/services/EditUriBuiltins.js:1364
-#: scripts/services/EditUriBuiltins.js:1370
-#: scripts/services/EditUriBuiltins.js:1426
-#: scripts/services/EditUriBuiltins.js:1438 templates/backends/b2.html:2
+#: scripts/services/EditUriBuiltins.js:1179
+#: scripts/services/EditUriBuiltins.js:1219
+#: scripts/services/EditUriBuiltins.js:1265
+#: scripts/services/EditUriBuiltins.js:1279
+#: scripts/services/EditUriBuiltins.js:1326
+#: scripts/services/EditUriBuiltins.js:1332
+#: scripts/services/EditUriBuiltins.js:1388
+#: scripts/services/EditUriBuiltins.js:1400 templates/backends/b2.html:2
 #: templates/backends/b2.html:3 templates/backends/cos.html:25
 #: templates/backends/e2.html:11 templates/backends/e2.html:12
 #: templates/backends/gcs.html:2 templates/backends/openstack.html:2
@@ -404,7 +419,7 @@ msgstr "Bucket aanmaaklocatie"
 msgid "Bucket name"
 msgstr "Bucketnaam"
 
-#: scripts/services/EditUriBuiltins.js:1382
+#: scripts/services/EditUriBuiltins.js:1344
 msgid ""
 "Bucket name can only be between 3 and 63 characters long and contain only "
 "lower-case characters, numbers, periods and dashes"
@@ -428,15 +443,15 @@ msgstr "Bucket opslagklasse"
 msgid "Bucket, format: BucketName-APPID"
 msgstr "Bucket, formaat: BucketNaam-APPID"
 
-#: scripts/services/ServerStatus.js:51
+#: scripts/services/ServerStatus.js:58
 msgid "Building list of files to restore …"
 msgstr "Opbouwen lijst te herstellen bestanden ..."
 
-#: scripts/controllers/RestoreController.js:373
+#: scripts/controllers/RestoreController.js:393
 msgid "Building partial temporary database …"
 msgstr "Opbouwen gedeeltelijke tijdelijke database ..."
 
-#: templates/restore.html:59
+#: templates/restore.html:57
 msgid "Busy …"
 msgstr "Bezig …"
 
@@ -482,7 +497,7 @@ msgstr "COS Geheim ID"
 msgid "COS Secret Key"
 msgstr "COS Geheime Sleutel"
 
-#: scripts/services/AppUtils.js:206
+#: scripts/services/AppUtils.js:218
 msgid "Cache Files"
 msgstr "Cache bestanden"
 
@@ -490,29 +505,27 @@ msgstr "Cache bestanden"
 msgid "Canary"
 msgstr "Canary"
 
-#: scripts/controllers/AppController.js:200
-#: scripts/controllers/AppController.js:54
-#: scripts/controllers/AppController.js:70
+#: scripts/controllers/AppController.js:105
+#: scripts/controllers/AppController.js:224
+#: scripts/controllers/AppController.js:89
 #: scripts/controllers/DeleteController.js:67
-#: scripts/controllers/EditBackupController.js:348
-#: scripts/controllers/EditBackupController.js:363
-#: scripts/controllers/EditBackupController.js:397
-#: scripts/controllers/EditBackupController.js:406
-#: scripts/controllers/EditBackupController.js:433
-#: scripts/controllers/EditBackupController.js:454
-#: scripts/controllers/EditBackupController.js:99
+#: scripts/controllers/EditBackupController.js:103
+#: scripts/controllers/EditBackupController.js:373
+#: scripts/controllers/EditBackupController.js:388
+#: scripts/controllers/EditBackupController.js:422
+#: scripts/controllers/EditBackupController.js:431
+#: scripts/controllers/EditBackupController.js:458
+#: scripts/controllers/EditBackupController.js:482
 #: scripts/controllers/ExportController.js:13
 #: scripts/controllers/LocalDatabaseController.js:72
 #: scripts/controllers/LocalDatabaseController.js:88
 #: scripts/controllers/RestoreDirectController.js:24
-#: scripts/controllers/StateController.js:108
-#: scripts/controllers/StateController.js:117
+#: scripts/controllers/StateController.js:126
 #: scripts/services/DialogService.js:50
-#: scripts/services/EditUriBuiltins.js:1253
-#: scripts/services/EditUriBuiltins.js:1269
-#: scripts/services/EditUriBuiltins.js:62 templates/delete.html:54
+#: scripts/services/EditUriBuiltins.js:1231
+#: scripts/services/EditUriBuiltins.js:1247
+#: scripts/services/EditUriBuiltins.js:63 templates/delete.html:54
 #: templates/export.html:34 templates/settings.html:205
-#: templates/waitarea.html:19
 msgid "Cancel"
 msgstr "Annuleren"
 
@@ -520,7 +533,7 @@ msgstr "Annuleren"
 msgid "Cancel registration"
 msgstr "Registratie annuleren"
 
-#: scripts/directives/sourceFolderPicker.js:415
+#: scripts/directives/sourceFolderPicker.js:469
 msgid "Cannot include \"{{text}}\""
 msgstr "Mag \"{{text}}\" niet bevatten"
 
@@ -528,15 +541,15 @@ msgstr "Mag \"{{text}}\" niet bevatten"
 msgid "Cannot move to existing file"
 msgstr "Kan niet verplaatsen naar bestaand bestand"
 
-#: scripts/services/AppUtils.js:348
+#: scripts/services/AppUtils.js:360
 msgid "Cannot specify filter include or excludes in extra options"
 msgstr "Kan geen in- of uitsluitingsfilters opnemen in extra opties"
 
 #: templates/settings.html:8
 msgid "Change server passphrase"
-msgstr "Wijzig server wachtwoordzin"
+msgstr "Wijzig server-wachtwoordzin"
 
-#: scripts/controllers/AppController.js:198
+#: scripts/controllers/AppController.js:222
 msgid "Change server password"
 msgstr "Wijzig serverwachtwoord"
 
@@ -560,14 +573,6 @@ msgstr "Controleer nu op updates"
 msgid "Checking for updates …"
 msgstr "Controleren op updates ..."
 
-#: templates/backends/sia.html:18
-msgid ""
-"Choose 1.0 for fast backup, 1.5 for decent reliability, 2.0 for safer upload"
-" but slow backup."
-msgstr ""
-"Kies 1.0 voor snelle back-up, 1.5 voor redelijke betrouwbaarheid, 2.0 voor "
-"veiliger uploaden maar trage back-up."
-
 #: templates/edituri.html:16
 msgid "Chose a storage type to get started"
 msgstr "Kies een opslagtype om aan de slag te gaan"
@@ -578,7 +583,11 @@ msgstr "Kies een opslagtype om aan de slag te gaan"
 msgid "Click the AuthID link to create an AuthID"
 msgstr "Klik op de AuthID link om een AuthID aan te maken"
 
-#: index.html:148 index.html:199
+#: templates/backends/filejump.html:10
+msgid "Click the Filejump API token link to set up an API token"
+msgstr "Klik op de Filejump API-tokenlink om een ​​API-token in te stellen"
+
+#: index.html:139 index.html:190
 msgid "Click to set throttle options"
 msgstr "Klik om bandbreedte-opties in te stellen"
 
@@ -614,7 +623,7 @@ msgstr "Opruimen Subtaak"
 msgid "Compact now"
 msgstr "Nu opruimen"
 
-#: scripts/services/ServerStatus.js:44 scripts/services/ServerStatus.js:68
+#: scripts/services/ServerStatus.js:48 scripts/services/ServerStatus.js:90
 msgid "Compacting remote data …"
 msgstr "Opschonen remote gegevens ..."
 
@@ -622,23 +631,19 @@ msgstr "Opschonen remote gegevens ..."
 msgid "Complete log"
 msgstr "Compleet log"
 
-#: scripts/services/ServerStatus.js:41
+#: scripts/services/ServerStatus.js:45
 msgid "Completing backup …"
 msgstr "Afronden back-up ..."
 
-#: scripts/services/ServerStatus.js:39
+#: scripts/services/ServerStatus.js:43
 msgid "Completing previous backup …"
 msgstr "Afronden vorige back-up ..."
 
-#: templates/about.html:67
-msgid ""
-"Compression modules: <p style=\"display: inline\" ng-repeat=\"item in "
-"sysinfo.CompressionModules\">{{item.Key}} </p>"
-msgstr ""
-"Compressiemodules: <p style=\"display: inline\" ng-repeat=\"item in "
-"sysinfo.CompressionModules\">{{item.Key}} </p>"
+#: templates/about.html:69
+msgid "Compression modules:"
+msgstr "Compressiemodules:"
 
-#: scripts/directives/sourceFolderPicker.js:539
+#: scripts/directives/sourceFolderPicker.js:591
 msgid "Computer"
 msgstr "Computer"
 
@@ -672,7 +677,7 @@ msgstr "Bevestig nieuw wachtwoord"
 msgid "Confirm passphrase"
 msgstr "Bevestig wachtwoordzin"
 
-#: scripts/services/EditUriBackendConfig.js:73
+#: scripts/services/EditUriBackendConfig.js:83
 msgid "Confirmation required"
 msgstr "Bevestiging vereist"
 
@@ -680,11 +685,11 @@ msgstr "Bevestiging vereist"
 msgid "Connect"
 msgstr "Verbind"
 
-#: index.html:312
+#: index.html:303
 msgid "Connect now"
 msgstr "Verbind nu"
 
-#: index.html:305
+#: index.html:296
 msgid "Connecting to server …"
 msgstr "Verbinden met server ..."
 
@@ -692,20 +697,20 @@ msgstr "Verbinden met server ..."
 msgid "Connecting to task …"
 msgstr "Verbinden met taak …"
 
-#: index.html:313
+#: index.html:304
 msgid "Connecting …"
 msgstr "Verbinden …"
 
-#: index.html:297
+#: index.html:288
 msgid "Connection lost"
 msgstr "Verbinding verbroken"
 
-#: scripts/directives/backupEditUri.js:50
-#: scripts/directives/backupEditUri.js:53
+#: scripts/directives/backupEditUri.js:52
+#: scripts/directives/backupEditUri.js:55
 msgid "Connection worked!"
 msgstr "Verbinding werkt!"
 
-#: scripts/services/EditUriBuiltins.js:1192 templates/backends/azure.html:2
+#: scripts/services/EditUriBuiltins.js:1170 templates/backends/azure.html:2
 #: templates/backends/azure.html:3
 msgid "Container name"
 msgstr "Containernaam"
@@ -714,11 +719,11 @@ msgstr "Containernaam"
 msgid "Container region"
 msgstr "Container-regio"
 
-#: templates/restore.html:69
+#: templates/restore.html:72
 msgid "Continue"
 msgstr "Volgende"
 
-#: scripts/controllers/EditBackupController.js:433
+#: scripts/controllers/EditBackupController.js:458
 msgid "Continue without encryption"
 msgstr "Ga verder zonder versleuteling"
 
@@ -730,11 +735,11 @@ msgstr "Gekopieerd!"
 msgid "Copy"
 msgstr "Kopie"
 
-#: templates/addoredit.html:103 templates/restoredirect.html:42
+#: templates/addoredit.html:101 templates/restoredirect.html:42
 msgid "Copy Destination URL to Clipboard"
 msgstr "Kopieer doel URL naar Klembord"
 
-#: scripts/controllers/EditBackupController.js:107
+#: scripts/controllers/EditBackupController.js:111
 #: scripts/controllers/RestoreDirectController.js:33
 msgid "Copy URL"
 msgstr "Kopie URL"
@@ -747,9 +752,13 @@ msgstr "Kopiëren mislukt. Kopieer de URL handmatig"
 msgid "Copy log"
 msgstr "Kopie log"
 
-#: scripts/services/AppUtils.js:741
+#: scripts/services/AppUtils.js:754
 msgid "Core options"
 msgstr "Kern-opties"
+
+#: templates/about.html:36
+msgid "Could not check for updates: {{error}}"
+msgstr "Kon niet controleren op updates: {{error}}"
 
 #: scripts/controllers/StateController.js:34
 msgid "Counting ({{files}} files found, {{size}})"
@@ -759,43 +768,51 @@ msgstr "Tellen ({{files}} bestanden gevonden, {{size}})"
 msgid "Crashes only"
 msgstr "Alleen crashes"
 
+#: templates/home.html:11
+msgid "Create Order"
+msgstr "Volgorde van aanmaken"
+
+#: templates/home.html:21
+msgid "Create Order (descending)"
+msgstr "Volgorde van aanmaken (aflopend)"
+
 #: templates/home.html:75
 msgid "Create bug report …"
 msgstr "Bug rapport maken ..."
 
-#: scripts/directives/backupEditUri.js:130
+#: scripts/directives/backupEditUri.js:132
 msgid "Create folder?"
 msgstr "Map aanmaken?"
 
-#: scripts/services/EditUriBuiltins.js:141
+#: scripts/services/EditUriBuiltins.js:142
 msgid "Created new limited user"
 msgstr "Nieuwe beperkte gebruiker aangemaakt"
 
-#: scripts/services/ServerStatus.js:63
+#: scripts/services/ServerStatus.js:84
 msgid "Creating bug report …"
 msgstr "Bug rapport maken ..."
 
-#: scripts/services/EditUriBuiltins.js:127
+#: scripts/services/EditUriBuiltins.js:128
 msgid "Creating new user with limited access …"
 msgstr "Nieuwe gebruiker met beperkte toegang aanmaken ..."
 
-#: scripts/services/ServerStatus.js:52
+#: scripts/services/ServerStatus.js:59
 msgid "Creating target folders …"
 msgstr "Doelmappen aanmaken ..."
 
-#: scripts/controllers/RestoreController.js:368
+#: scripts/controllers/RestoreController.js:388
 msgid "Creating temporary backup …"
 msgstr "Tijdelijke back-up aanmaken ..."
 
-#: scripts/services/EditUriBuiltins.js:127
+#: scripts/services/EditUriBuiltins.js:128
 msgid "Creating user …"
 msgstr "Gebruiker aanmaken …"
 
-#: templates/home.html:105
+#: templates/home.html:115
 msgid "Current action:"
 msgstr "Huidige actie:"
 
-#: templates/home.html:115
+#: templates/home.html:125
 msgid "Current file:"
 msgstr "Huidig bestand:"
 
@@ -807,7 +824,7 @@ msgstr "Huidige versie is {{versionname}} ({{versionnumber}})"
 msgid "Custom S3 endpoint"
 msgstr "Aangepaste S3 endpoint"
 
-#: scripts/services/EditUriBuiltins.js:1374 templates/backends/storj.html:18
+#: scripts/services/EditUriBuiltins.js:1336 templates/backends/storj.html:18
 msgid "Custom Satellite"
 msgstr "Aangepaste Satellite"
 
@@ -819,7 +836,7 @@ msgstr "Aangepaste Satellite ({{satellite}})"
 msgid "Custom authentication url"
 msgstr "Aangepaste authenticatie url"
 
-#: templates/addoredit.html:327
+#: templates/addoredit.html:325
 msgid "Custom backup retention"
 msgstr "Aangepaste back-up retentie"
 
@@ -828,24 +845,24 @@ msgid "Custom bucket storage class"
 msgstr "Aangepaste bucket-opslagklasse"
 
 #: templates/backends/gcs.html:18
-msgid "Custom location ({{server}})"
-msgstr "Aangepaste locatie ({{server}})"
+msgid "Custom location"
+msgstr "Aangepaste locatie"
 
 #: templates/backends/s3.html:39
 msgid "Custom region for creating buckets"
 msgstr "Aangepaste regio voor het aanmaken van buckets"
 
 #: templates/backends/s3.html:34
-msgid "Custom region value ({{region}})"
-msgstr "Aangepaste regio waarde ({{region}})"
+msgid "Custom region value"
+msgstr "Aangepaste regiowaarde"
 
 #: templates/backends/openstack.html:10 templates/backends/s3.html:12
-msgid "Custom server url ({{server}})"
-msgstr "Aangepaste server url ({{server}})"
+msgid "Custom server url"
+msgstr "Aalgepaste server-URL"
 
 #: templates/backends/gcs.html:29 templates/backends/s3.html:50
-msgid "Custom storage class ({{class}})"
-msgstr "Aangepaste opslagklasse ({{class}})"
+msgid "Custom storage class"
+msgstr "Aangepaste opslagklasse"
 
 #: templates/advancedoptionseditor.html:43
 msgid "DEPRECATED: {{getDeprecationMessage(item)}}"
@@ -855,7 +872,7 @@ msgstr "VEROUDERD: {{getDeprecationMessage(item)}}"
 msgid "Database …"
 msgstr "Database ..."
 
-#: scripts/services/AppUtils.js:97 templates/addoredit.html:353
+#: scripts/services/AppUtils.js:109 templates/addoredit.html:351
 msgid "Days"
 msgstr "Dagen"
 
@@ -867,7 +884,7 @@ msgstr "Standaard"
 msgid "Default ({{channelname}})"
 msgstr "Standaard ({{channelname}})"
 
-#: scripts/services/AppUtils.js:193
+#: scripts/services/AppUtils.js:205
 msgid "Default excludes"
 msgstr "Standaard uitsluitingen"
 
@@ -891,7 +908,7 @@ msgstr "Verwijderen Subtaak (Oude Back-upversies)"
 msgid "Delete backup"
 msgstr "Verwijder back-up"
 
-#: templates/addoredit.html:324
+#: templates/addoredit.html:322
 msgid "Delete backups that are older than"
 msgstr "Verwijder back-ups die ouder zijn dan"
 
@@ -932,15 +949,15 @@ msgstr "Verwijderde versies"
 msgid "Deleted files"
 msgstr "Verwijderde bestanden"
 
-#: scripts/services/ServerStatus.js:65
+#: scripts/services/ServerStatus.js:87
 msgid "Deleting remote files …"
 msgstr "Remote bestanden verwijderen ..."
 
-#: scripts/services/ServerStatus.js:43
+#: scripts/services/ServerStatus.js:47
 msgid "Deleting unwanted files …"
 msgstr "Ongewenste bestanden verwijderen ..."
 
-#: templates/addoredit.html:43
+#: templates/addoredit.html:41
 msgid "Description (optional)"
 msgstr "Omschrijving (optioneel)"
 
@@ -948,21 +965,41 @@ msgstr "Omschrijving (optioneel)"
 msgid "Description:"
 msgstr "Omschrijving:"
 
-#: scripts/services/AppUtils.js:60
+#: scripts/services/AppUtils.js:72
 msgid "Desktop"
 msgstr "Desktop"
 
-#: templates/addoredit.html:25
+#: templates/addoredit.html:23
 msgid "Destination"
 msgstr "Doel"
 
-#: templates/backends/file.html:7 templates/backends/filejump.html:3
+#: templates/home.html:12
+msgid "Destination Type"
+msgstr "Bestemmingstype"
+
+#: templates/home.html:22
+msgid "Destination Type (descending)"
+msgstr "Bestemmingstype (aflopend)"
+
+#: templates/backends/file.html:5 templates/backends/filejump.html:3
 #: templates/backends/filen.html:3 templates/backends/generic.html:14
 #: templates/backends/jottacloud.html:3 templates/backends/msgroup.html:8
 #: templates/backends/oauth.html:3 templates/backends/pcloud.html:16
 #: templates/backends/sharepoint.html:2 templates/backends/smb.html:29
 msgid "Destination path"
 msgstr "Doelpad"
+
+#: templates/home.html:18
+msgid "Destination size"
+msgstr "Bestemmingsgrootte"
+
+#: templates/home.html:28
+msgid "Destination size (descending)"
+msgstr "Bestemmingsgrootte (aflopend)"
+
+#: templates/backends/smb.html:8
+msgid "Direct TCP"
+msgstr "Directe TCP"
 
 #: templates/restorewizard.html:9
 msgid "Direct restore from backup files …"
@@ -980,14 +1017,14 @@ msgstr "Afstandsbediening uitschakelen"
 msgid "Disabled"
 msgstr "Uitgeschakeld"
 
-#: templates/notificationarea.html:10 templates/notificationarea.html:29
-#: templates/notificationarea.html:40
+#: templates/notificationarea.html:10 templates/notificationarea.html:31
+#: templates/notificationarea.html:42
 msgid "Dismiss"
-msgstr "Afwijzen"
+msgstr "Sluiten"
 
-#: templates/notificationarea.html:50
+#: templates/notificationarea.html:52
 msgid "Dismiss all"
-msgstr "Alles afwijzen"
+msgstr "Alles sluiten"
 
 #: templates/settings.html:108
 msgid "Display and color theme"
@@ -1001,62 +1038,50 @@ msgstr "Wilt u de back-up \"{{name}}\" echt verwijderen?"
 msgid "Do you really want to delete the local database for: {{name}}"
 msgstr "Wilt u de lokale database voor: {{name}} echt verwijderen?"
 
+#: templates/backends/smb.html:33
+msgid "Domain"
+msgstr "Domein"
+
 #: templates/backends/openstack.html:26
 msgid "Domain name"
 msgstr "Domeinnaam"
 
-#: templates/export.html:53
+#: templates/edituri.html:21 templates/export.html:53
 msgid "Done"
 msgstr "Klaar"
 
-#: templates/notificationarea.html:16 templates/notificationarea.html:30
-#: templates/updatechangelog.html:10
+#: templates/notificationarea.html:16 templates/notificationarea.html:18
+#: templates/notificationarea.html:32 templates/updatechangelog.html:10
 msgid "Download"
 msgstr "Download"
+
+#: templates/restore.html:92
+msgid "Download in the browser"
+msgstr "Download in de browser"
 
 #: templates/backup-result/phases/compact.html:28
 msgid "Downloaded files"
 msgstr "Gedownloade bestanden"
 
-#: scripts/services/ServerStatus.js:56
+#: scripts/services/ServerStatus.js:63
 msgid "Downloading files …"
 msgstr "Bestanden downloaden ..."
 
-#: templates/notificationarea.html:26
+#: templates/notificationarea.html:28
 msgid "Downloading update…"
 msgstr "Update downloaden ..."
 
-#: scripts/services/AppUtils.js:343
+#: scripts/services/AppUtils.js:355
 msgid "Duplicate option {{opt}}"
 msgstr "Dubbele optie {{opt}}"
 
-#: index.html:254
+#: index.html:245
 msgid "Duplicati Website"
 msgstr "Duplicati Website"
 
-#: index.html:248
+#: index.html:239
 msgid "Duplicati forum"
 msgstr "Duplicati forum"
-
-#: scripts/controllers/AppController.js:188
-msgid ""
-"Duplicati needs to be secured with a passphrase and a random passphrase has been generated for you.\n"
-"If you open Duplicati from the tray icon, you do not need a passphrase, but if you plan to open it from another location you need to set a passphrase you know.\n"
-"Do you want to set a passphrase now?"
-msgstr ""
-"Duplicati moet worden beveiligd met een wachtwoordzin en er is een willekeurige wachtwoordzin voor u gegenereerd.\n"
-"Als u Duplicati opent via het systeemvakpictogram, heeft u geen wachtwoordzin nodig, maar als u van plan bent het te openen vanaf een andere locatie moet u een wachtwoordzin instellen die u kent.\n"
-"Wilt u nu een wachtwoordzin instellen?"
-
-#: templates/settings.html:93
-msgid ""
-"Duplicati will run when started, but will remain in a paused state for the "
-"duration. Duplicati will occupy minimal system resources and no backups will"
-" be run."
-msgstr ""
-"Duplicati zal bij het starten worden uitgevoerd, maar zolang als opgegeven "
-"gepauzeerd blijven. Duplicati zal een minimale hoeveelheid systeembronnen "
-"gebruiken en er zullen geen back-ups gestart worden."
 
 #: templates/backup-result/phases/compact.html:16
 #: templates/backup-result/phases/delete.html:16
@@ -1067,6 +1092,10 @@ msgstr ""
 #: templates/backup-result/top-left-box.html:11 templates/home.html:19
 msgid "Duration"
 msgstr "Tijdsduur"
+
+#: templates/home.html:29
+msgid "Duration (descending)"
+msgstr "Tijdsduur (aflopend)"
 
 #: templates/delete.html:15
 msgid ""
@@ -1090,13 +1119,13 @@ msgstr ""
 "sneller om veel bewerkingen uit te voeren en vermindert de hoeveelheid "
 "gegevens die voor elke bewerking moet worden gedownload."
 
-#: templates/addoredit.html:174 templates/addoredit.html:389
-#: templates/edituri.html:39 templates/settings.html:194
+#: templates/addoredit.html:172 templates/addoredit.html:387
+#: templates/edituri.html:40 templates/settings.html:194
 msgid "Edit as list"
 msgstr "Bewerk als lijst"
 
-#: templates/addoredit.html:177 templates/addoredit.html:392
-#: templates/edituri.html:42 templates/settings.html:200
+#: templates/addoredit.html:175 templates/addoredit.html:390
+#: templates/edituri.html:43 templates/settings.html:200
 msgid "Edit as text"
 msgstr "Bewerk als tekst"
 
@@ -1116,24 +1145,20 @@ msgstr "Afstandsbediening inschakelen"
 msgid "Encrypt file"
 msgstr "Versleutel bestand"
 
-#: templates/addoredit.html:47 templates/restore.html:22
+#: templates/addoredit.html:45 templates/restore.html:20
 #: templates/restoredirect.html:22 templates/restoredirect.html:58
 msgid "Encryption"
 msgstr "Versleuteling"
 
-#: scripts/controllers/EditBackupController.js:406
+#: scripts/controllers/EditBackupController.js:431
 msgid "Encryption changed"
 msgstr "Versleuteling aangepast"
 
-#: templates/about.html:68
-msgid ""
-"Encryption modules: <p style=\"display: inline\" ng-repeat=\"item in "
-"sysinfo.EncryptionModules\">{{item.Key}} </p>"
-msgstr ""
-"Coderingsmodules: <p style=\"display: inline\" ng-repeat=\"item in "
-"sysinfo.EncryptionModules\">{{item.Key}} </p>"
+#: templates/about.html:70
+msgid "Encryption modules:"
+msgstr "Versleutelingsmodules:"
 
-#: scripts/services/EditUriBuiltins.js:1369 templates/backends/storj.html:25
+#: scripts/services/EditUriBuiltins.js:1331 templates/backends/storj.html:25
 #: templates/backends/storj.html:26
 msgid "Encryption passphrase"
 msgstr "Encryptie wachtwoordzin"
@@ -1152,17 +1177,17 @@ msgstr "Coderings-wachtwoordzin (voor verificatie)"
 msgid "End"
 msgstr "Einde"
 
-#: scripts/controllers/EditBackupController.js:99
+#: scripts/controllers/EditBackupController.js:103
 #: scripts/controllers/RestoreDirectController.js:24
 msgid "Enter URL"
 msgstr "Geef URL in"
 
-#: scripts/controllers/EditBackupController.js:99
+#: scripts/controllers/EditBackupController.js:103
 #: scripts/controllers/RestoreDirectController.js:24
 msgid "Enter a backup destination URL:"
 msgstr "Voer de URL van een back-updoel in:"
 
-#: templates/addoredit.html:341
+#: templates/addoredit.html:339
 msgid ""
 "Enter a retention strategy manually. Placeholders are D/W/Y for "
 "days/weeks/years and U for unlimited. The syntax is: 7D:1D,4W:1W,36M:1M. "
@@ -1179,7 +1204,7 @@ msgstr ""
 
 #: templates/commandline.html:14
 msgid "Enter a url, or click the &quot;Target URL &gt;&quot; link"
-msgstr "Geef een URL in, of klik de &quot;Doel-URL &gt;&quot; link"
+msgstr "Geef een URL in, of klik de \"Doel-URL\" link"
 
 #: templates/restoredirect.html:61
 msgid "Enter backup passphrase, if any"
@@ -1193,7 +1218,7 @@ msgstr "Voer configuratie-details in"
 msgid "Enter encryption passphrase"
 msgstr "Geef een wachtwoordzin in voor versleuteling"
 
-#: templates/addoredit.html:196
+#: templates/addoredit.html:194
 msgid "Enter expression here"
 msgstr "Geef uitdrukking hier in"
 
@@ -1206,11 +1231,11 @@ msgid ""
 "Enter one option per line in command-line format, e.g. --dblock-size=100MB"
 msgstr "Geef één optie op in opdrachtregelformaat, bijv. --dblock-size=100MB"
 
-#: scripts/services/AppUtils.js:128
+#: scripts/services/AppUtils.js:140
 msgid "Enter one option per line in command-line format, e.g. {0}"
 msgstr "Geef één optie op in opdrachtregelformaat, bijv. {0}"
 
-#: templates/restore.html:90
+#: templates/restore.html:98
 msgid "Enter the destination path"
 msgstr "Geef het doelpad in"
 
@@ -1223,28 +1248,29 @@ msgstr "Geef het doelpad in"
 #: scripts/controllers/ImportController.js:39
 #: scripts/controllers/ImportController.js:43
 #: scripts/controllers/ImportController.js:49
-#: scripts/controllers/RestoreController.js:114
-#: scripts/controllers/RestoreController.js:144
-#: scripts/controllers/RestoreController.js:294
-#: scripts/controllers/RestoreController.js:332
-#: scripts/controllers/RestoreController.js:390
-#: scripts/controllers/RestoreController.js:423
-#: scripts/controllers/RestoreController.js:431
-#: scripts/controllers/RestoreController.js:90
-#: scripts/controllers/RestoreDirectController.js:106
-#: scripts/controllers/RestoreDirectController.js:72
-#: scripts/directives/backupEditUri.js:142
-#: scripts/directives/backupEditUri.js:163
-#: scripts/directives/backupEditUri.js:197
-#: scripts/directives/notificationArea.js:41
-#: scripts/directives/notificationArea.js:43
-#: scripts/directives/notificationArea.js:68 scripts/services/AppUtils.js:343
-#: scripts/services/AppUtils.js:348 scripts/services/AppUtils.js:394
-#: scripts/services/AppUtils.js:402
+#: scripts/controllers/RestoreController.js:116
+#: scripts/controllers/RestoreController.js:146
+#: scripts/controllers/RestoreController.js:304
+#: scripts/controllers/RestoreController.js:347
+#: scripts/controllers/RestoreController.js:410
+#: scripts/controllers/RestoreController.js:443
+#: scripts/controllers/RestoreController.js:451
+#: scripts/controllers/RestoreController.js:92
+#: scripts/controllers/RestoreDirectController.js:112
+#: scripts/controllers/RestoreDirectController.js:78
+#: scripts/directives/backupEditUri.js:144
+#: scripts/directives/backupEditUri.js:165
+#: scripts/directives/backupEditUri.js:199
+#: scripts/directives/notificationArea.js:38
+#: scripts/directives/notificationArea.js:40
+#: scripts/directives/notificationArea.js:65
+#: scripts/directives/notificationArea.js:77 scripts/services/AppUtils.js:355
+#: scripts/services/AppUtils.js:360 scripts/services/AppUtils.js:406
+#: scripts/services/AppUtils.js:414
 msgid "Error"
 msgstr "Fout"
 
-#: scripts/services/ServerStatus.js:70
+#: scripts/services/ServerStatus.js:92
 msgid "Error!"
 msgstr "Fout!"
 
@@ -1256,39 +1282,39 @@ msgstr "Fouten en crashes"
 msgid "Examined"
 msgstr "Onderzocht"
 
-#: templates/addoredit.html:214
+#: templates/addoredit.html:212
 msgid "Exclude"
 msgstr "Uitsluiten"
 
-#: scripts/services/AppUtils.js:131
+#: scripts/services/AppUtils.js:143
 msgid "Exclude directories whose names contain"
 msgstr "Sluit mappen uit waarvan de naam bevat:"
 
-#: scripts/services/AppUtils.js:187
+#: scripts/services/AppUtils.js:199
 msgid "Exclude expression"
 msgstr "Sluit uitdrukking uit"
 
-#: scripts/services/AppUtils.js:150
+#: scripts/services/AppUtils.js:162
 msgid "Exclude file"
 msgstr "Sluit bestand uit"
 
-#: scripts/services/AppUtils.js:157
+#: scripts/services/AppUtils.js:169
 msgid "Exclude file extension"
 msgstr "Sluit bestandsextensie uit"
 
-#: scripts/services/AppUtils.js:137
+#: scripts/services/AppUtils.js:149
 msgid "Exclude files whose names contain"
 msgstr "Sluit bestanden uit waarvan de naam bevat:"
 
-#: scripts/services/AppUtils.js:172
+#: scripts/services/AppUtils.js:184
 msgid "Exclude filter group"
 msgstr "Sluit filtergroep uit"
 
-#: scripts/services/AppUtils.js:143
+#: scripts/services/AppUtils.js:155
 msgid "Exclude folder"
 msgstr "Sluit map uit"
 
-#: scripts/services/AppUtils.js:162
+#: scripts/services/AppUtils.js:174
 msgid "Exclude regular expression"
 msgstr "Sluit reguliere expressie uit"
 
@@ -1328,17 +1354,17 @@ msgstr "Exporteren ..."
 msgid "External link"
 msgstr "Externe link"
 
-#: scripts/services/SystemInfo.js:52
+#: scripts/services/SystemInfo.js:61
 msgid "FTP (Alternative)"
 msgstr "FTP (Alternatief)"
 
-#: scripts/controllers/RestoreController.js:390
+#: scripts/controllers/RestoreController.js:410
 msgid "Failed to build temporary database: {{message}}"
 msgstr "Opbouwen tijdelijke database mislukt: {{message}}"
 
-#: scripts/directives/backupEditUri.js:142
-#: scripts/directives/backupEditUri.js:163
-#: scripts/directives/backupEditUri.js:197
+#: scripts/directives/backupEditUri.js:144
+#: scripts/directives/backupEditUri.js:165
+#: scripts/directives/backupEditUri.js:199
 msgid "Failed to connect:"
 msgstr "Verbinden mislukt:"
 
@@ -1346,12 +1372,12 @@ msgstr "Verbinden mislukt:"
 #: scripts/controllers/CommandlineController.js:80
 #: scripts/controllers/ExportController.js:40
 #: scripts/controllers/ExportController.js:57
-#: scripts/controllers/RestoreController.js:294
-#: scripts/controllers/RestoreController.js:332
-#: scripts/controllers/RestoreController.js:431
-#: scripts/controllers/RestoreController.js:90
-#: scripts/controllers/RestoreDirectController.js:106
-#: scripts/controllers/RestoreDirectController.js:72
+#: scripts/controllers/RestoreController.js:304
+#: scripts/controllers/RestoreController.js:347
+#: scripts/controllers/RestoreController.js:451
+#: scripts/controllers/RestoreController.js:92
+#: scripts/controllers/RestoreDirectController.js:112
+#: scripts/controllers/RestoreDirectController.js:78
 #: scripts/services/LogService.js:29
 msgid "Failed to connect: {{message}}"
 msgstr "Verbinden mislukt: {{message}}"
@@ -1360,25 +1386,29 @@ msgstr "Verbinden mislukt: {{message}}"
 msgid "Failed to delete:"
 msgstr "Verwijderen mislukt:"
 
-#: scripts/controllers/RestoreController.js:114
-#: scripts/controllers/RestoreController.js:144
+#: scripts/controllers/RestoreController.js:116
+#: scripts/controllers/RestoreController.js:146
 msgid "Failed to fetch path information: {{message}}"
 msgstr "Ophalen pad-informatie mislukt: {{message}}"
 
-#: scripts/directives/notificationArea.js:45
+#: scripts/directives/notificationArea.js:42
 msgid "Failed to find backup:"
 msgstr "Back-up kon niet worden gevonden:"
 
-#: scripts/directives/notificationArea.js:68
+#: scripts/directives/notificationArea.js:77
 msgid "Failed to get bug report URL: {{message}}"
 msgstr "Kan de URL van het bugrapport niet ophalen: {{message}}"
+
+#: scripts/directives/notificationArea.js:65
+msgid "Failed to get the download URL: {{message}}"
+msgstr "Kon de download-URL niet ophalen: {{message}}"
 
 #: scripts/controllers/ImportController.js:39
 #: scripts/controllers/ImportController.js:43
 msgid "Failed to import: {{message}}"
 msgstr "Kan niet importeren: {{message}}"
 
-#: scripts/controllers/EditBackupController.js:710
+#: scripts/controllers/EditBackupController.js:745
 msgid "Failed to read backup defaults:"
 msgstr "Standaard instellingen voor back-up inlezen mislukt:"
 
@@ -1386,7 +1416,7 @@ msgstr "Standaard instellingen voor back-up inlezen mislukt:"
 msgid "Failed to read file: {{message}}"
 msgstr "Kan bestand niet lezen: {{message}}"
 
-#: scripts/controllers/RestoreController.js:423
+#: scripts/controllers/RestoreController.js:443
 msgid "Failed to restore files: {{message}}"
 msgstr "Herstellen bestanden mislukt: {{message}}"
 
@@ -1398,20 +1428,24 @@ msgstr "Opslaan mislukt:"
 msgid "Fatal error, no statistics collected"
 msgstr "Fatale fout, geen statistieken verzameld"
 
-#: scripts/controllers/RestoreController.js:120
-#: scripts/controllers/RestoreController.js:159
+#: scripts/controllers/RestoreController.js:122
+#: scripts/controllers/RestoreController.js:161
 msgid "Fetching path information …"
 msgstr "Ophalen pad-informatie ..."
 
-#: scripts/services/AppUtils.js:80
+#: scripts/services/AppUtils.js:92
 msgid "File"
 msgstr "Bestand"
 
-#: templates/addoredit.html:237
+#: templates/backends/filejump.html:8
+msgid "Filejump API token"
+msgstr "Filejump API-token"
+
+#: templates/addoredit.html:235
 msgid "Files larger than:"
 msgstr "Bestanden groter dan:"
 
-#: templates/addoredit.html:163
+#: templates/addoredit.html:161
 msgid "Filters"
 msgstr "Filters"
 
@@ -1419,11 +1453,11 @@ msgstr "Filters"
 msgid "Finished!"
 msgstr "Klaar!"
 
-#: scripts/controllers/AppController.js:187
+#: scripts/controllers/AppController.js:211
 msgid "First run setup"
 msgstr "Instellen voor eerste gebruik"
 
-#: scripts/services/AppUtils.js:51
+#: scripts/services/AppUtils.js:63
 msgid "Folder"
 msgstr "Map"
 
@@ -1433,11 +1467,11 @@ msgstr "Map in de bucket"
 
 #: templates/backends/aliyunoss.html:30 templates/backends/b2.html:7
 #: templates/backends/cos.html:30 templates/backends/e2.html:16
-#: templates/backends/file.html:22 templates/backends/file.html:6
+#: templates/backends/file.html:20 templates/backends/file.html:4
 #: templates/backends/jottacloud.html:2 templates/backends/mega.html:2
-#: templates/backends/s3.html:60 templates/backends/sia.html:6
-#: templates/backends/storj.html:41 templates/restore.html:105
-#: templates/restore.html:89
+#: templates/backends/nextcloud.html:22 templates/backends/s3.html:60
+#: templates/backends/storj.html:41 templates/restore.html:113
+#: templates/restore.html:97
 msgid "Folder path"
 msgstr "Map-pad"
 
@@ -1445,7 +1479,7 @@ msgstr "Map-pad"
 msgid "Folder path name"
 msgstr "Map-padnaam"
 
-#: scripts/services/AppUtils.js:114
+#: scripts/services/AppUtils.js:126
 msgid "Fri"
 msgstr "Vrijdag"
 
@@ -1453,11 +1487,11 @@ msgstr "Vrijdag"
 msgid "Full destination path, including the server name, but without https"
 msgstr "Volledig bestemmingspad, inclusief de servernaam, maar zonder https"
 
-#: scripts/services/AppUtils.js:90
+#: scripts/services/AppUtils.js:102
 msgid "GByte"
 msgstr "GByte"
 
-#: scripts/services/AppUtils.js:123
+#: scripts/services/AppUtils.js:135
 msgid "GByte/s"
 msgstr "GByte/s"
 
@@ -1465,20 +1499,20 @@ msgstr "GByte/s"
 msgid "GCS Project ID"
 msgstr "GCS Project ID"
 
-#: templates/about.html:4 templates/addoredit.html:24
+#: templates/about.html:4 templates/addoredit.html:22
 #: templates/backuplog.html:6
 msgid "General"
 msgstr "Algemeen"
 
-#: templates/addoredit.html:36
+#: templates/addoredit.html:34
 msgid "General backup settings"
 msgstr "Algemene back-upinstellingen"
 
-#: templates/addoredit.html:305
+#: templates/addoredit.html:303
 msgid "General options"
 msgstr "Algemene opties"
 
-#: templates/addoredit.html:73
+#: templates/addoredit.html:71
 msgid "Generate"
 msgstr "Genereer"
 
@@ -1486,23 +1520,39 @@ msgstr "Genereer"
 msgid "Generate IAM access policy"
 msgstr "Genereer IAM toegangsbeleid"
 
-#: scripts/controllers/RestoreController.js:70
+#: scripts/controllers/RestoreController.js:72
 msgid "Getting file versions …"
 msgstr "Bestandsversies ophalen ..."
 
-#: scripts/services/EditUriBuiltins.js:1181 templates/backends/msgroup.html:2
+#: scripts/services/EditUriBuiltins.js:1159 templates/backends/msgroup.html:2
 msgid "Group email"
 msgstr "Groep e-mail"
+
+#: templates/home.html:16
+msgid "Has Scheduled"
+msgstr "Is gepland"
+
+#: templates/home.html:26
+msgid "Has Scheduled (descending)"
+msgstr "Is gepland (aflopend)"
+
+#: index.html:302
+msgid "Help"
+msgstr "Help"
 
 #: scripts/controllers/EditBackupController.js:20
 msgid "Hidden files"
 msgstr "Verborgen bestanden"
 
-#: templates/addoredit.html:68
+#: templates/addoredit.html:66
 msgid "Hide"
 msgstr "Verberg"
 
-#: index.html:208 scripts/services/AppUtils.js:62
+#: templates/backends/file.html:13 templates/restore.html:106
+msgid "Hide hidden items"
+msgstr "Verberg verborgen items"
+
+#: index.html:199 scripts/services/AppUtils.js:74
 msgid "Home"
 msgstr "Start"
 
@@ -1510,30 +1560,29 @@ msgstr "Start"
 msgid "Hostnames"
 msgstr "hostnamen"
 
-#: scripts/services/AppUtils.js:106 scripts/services/AppUtils.js:96
+#: scripts/services/AppUtils.js:108 scripts/services/AppUtils.js:118
 #: templates/settings.html:91
 msgid "Hours"
 msgstr "Uur"
 
-#: templates/restore.html:111
+#: templates/restore.html:119
 msgid "How do you want to handle existing files?"
 msgstr "Hoe wilt u omgaan met bestaande bestanden?"
 
-#: scripts/services/AppUtils.js:70
+#: scripts/services/AppUtils.js:82
 msgid "Hyper-V Machine"
 msgstr "Hyper-V Machine"
 
-#: scripts/directives/sourceFolderPicker.js:596
-msgid "Hyper-V Machine:"
-msgstr "Hyper-V Machine:"
+#: scripts/directives/sourceFolderPicker.js:287
+msgid "Hyper-V Machine: {{name}}"
+msgstr "Hyper-V Machine: {{name}}"
 
-#: scripts/directives/sourceFolderPicker.js:575
-#: scripts/services/AppUtils.js:72
+#: scripts/services/AppUtils.js:84
 msgid "Hyper-V Machines"
 msgstr "Hyper-V Machines"
 
-#: scripts/directives/sourceFolderPicker.js:65
-#: scripts/directives/sourceFolderPicker.js:71
+#: scripts/directives/sourceFolderPicker.js:73
+#: scripts/directives/sourceFolderPicker.js:79
 msgid "ID:"
 msgstr "ID:"
 
@@ -1541,38 +1590,27 @@ msgstr "ID:"
 msgid "IDrive Sync directory path"
 msgstr "IDrive Sync directory-pad"
 
-#: scripts/services/EditUriBuiltins.js:1424 templates/backends/e2.html:3
+#: scripts/services/EditUriBuiltins.js:1386 templates/backends/e2.html:3
 msgid "IDrive e2 Access Key ID"
 msgstr "IDrive e2 Toegangssleutel-ID"
 
-#: scripts/services/EditUriBuiltins.js:1425 templates/backends/e2.html:7
+#: scripts/services/EditUriBuiltins.js:1387 templates/backends/e2.html:7
 msgid "IDrive e2 Access Key Secret"
 msgstr "IDrive e2 Toegangssleutel-geheim"
 
-#: templates/addoredit.html:261
+#: templates/addoredit.html:259
 msgid "If a date was missed, the job will run as soon as possible."
 msgstr ""
 "Als een geplande taak werd overgeslagen, zal de taak zo snel mogelijk na het"
 " geplande tijdstip starten."
 
-#: templates/addoredit.html:361
+#: templates/addoredit.html:359
 msgid ""
 "If at least one newer backup is found, all backups older than this date are "
 "deleted."
 msgstr ""
 "Als tenminste één nieuwere back-up is gevonden, zullen alle back-ups die "
 "ouder zijn dan deze datum worden verwijderd."
-
-#: templates/localdatabase.html:10
-msgid ""
-"If the backup and the remote storage is out of sync, Duplicati will require "
-"that you perform a repair operation to synchronize the database. If the "
-"repair is unsuccessful, you can delete the local database and re-generate."
-msgstr ""
-"Als de back-up en de externe opslag niet volledig gesynchroniseerd zijn, "
-"vereist Duplicati dat u een reparatiebewerking uitvoert om de database te "
-"synchroniseren. Als de reparatie mislukt, kunt u de lokale database "
-"verwijderen en opnieuw genereren."
 
 #: templates/export.html:49
 msgid ""
@@ -1581,8 +1619,8 @@ msgid ""
 " as …&quot;</a>."
 msgstr ""
 "Als het back-upbestand niet automatisch is gedownload, <a "
-"href=\"{{DownloadURL}}\" target=\"_blank\">klik met rechts en kies "
-"&quot;Opslaan als ...&quot;</a>."
+"href=\"{{DownloadURL}}\" target=\"_blank\">klik met rechts en kies \"Opslaan"
+" als ...\"</a>."
 
 #: templates/notificationarea.html:7
 msgid ""
@@ -1592,9 +1630,9 @@ msgid ""
 msgstr ""
 "Als het back-upbestand niet automatisch is gedownload, <a "
 "href=\"{{item.DownloadLink}}\" target=\"_blank\">klik met rechts en kies "
-"&quot;Opslaan als ...&quot;</a>."
+"\"Opslaan als ...\"</a>."
 
-#: scripts/services/EditUriBackendConfig.js:113
+#: scripts/services/EditUriBackendConfig.js:123
 msgid ""
 "If you do not enter a path, all files will be stored in the login folder.\n"
 "Are you sure this is what you want?"
@@ -1625,11 +1663,11 @@ msgstr ""
 msgid "Import"
 msgstr "Importeer"
 
-#: templates/addoredit.html:100 templates/restoredirect.html:39
+#: templates/addoredit.html:98 templates/restoredirect.html:39
 msgid "Import Destination URL"
 msgstr "Importeer Doel URL"
 
-#: scripts/controllers/EditBackupController.js:99
+#: scripts/controllers/EditBackupController.js:103
 #: scripts/controllers/RestoreDirectController.js:24
 msgid "Import URL"
 msgstr "Import URL"
@@ -1650,15 +1688,15 @@ msgstr "Importeer metadata"
 msgid "Importing …"
 msgstr "Importeren ..."
 
-#: scripts/controllers/EditBackupController.js:167
+#: scripts/controllers/EditBackupController.js:171
 msgid "Include a file?"
 msgstr "Een bestand opnemen?"
 
-#: scripts/services/AppUtils.js:183
+#: scripts/services/AppUtils.js:195
 msgid "Include expression"
 msgstr "Uitdrukking opnemen"
 
-#: scripts/services/AppUtils.js:167
+#: scripts/services/AppUtils.js:179
 msgid "Include regular expression"
 msgstr "Reguliere expressie opnemen"
 
@@ -1677,17 +1715,13 @@ msgstr "Informatie"
 msgid "Interrupted, no statistics collected"
 msgstr "Onderbroken, geen statistieken verzameld"
 
-#: scripts/services/EditUriBuiltins.js:1345
-msgid "Invalid characters in path"
-msgstr "Ongeldige tekens in pad"
-
-#: scripts/controllers/EditBackupController.js:292
-#: scripts/controllers/EditBackupController.js:299
-#: scripts/controllers/EditBackupController.js:309
+#: scripts/controllers/EditBackupController.js:317
+#: scripts/controllers/EditBackupController.js:324
+#: scripts/controllers/EditBackupController.js:334
 msgid "Invalid retention time"
 msgstr "Ongeldige retentietijd"
 
-#: scripts/services/EditUriBuiltins.js:1115
+#: scripts/services/EditUriBuiltins.js:1095
 msgid ""
 "It is possible to connect to some FTP without a password.\n"
 "Are you sure your FTP server supports password-less logins?"
@@ -1695,19 +1729,19 @@ msgstr ""
 "Het is mogelijk te verbinden met sommige FTP servers zonder een wachtwoord.\n"
 "Weet u zeker dat uw FTP server aanmelden zonder wachtwoord ondersteunt?"
 
-#: scripts/services/AppUtils.js:88
+#: scripts/services/AppUtils.js:100
 msgid "KByte"
 msgstr "KByte"
 
-#: scripts/services/AppUtils.js:121
+#: scripts/services/AppUtils.js:133
 msgid "KByte/s"
 msgstr "KByte/s"
 
-#: templates/addoredit.html:325
+#: templates/addoredit.html:323
 msgid "Keep a specific number of backups"
 msgstr "Behoud een specifiek aantal back-ups"
 
-#: templates/addoredit.html:323
+#: templates/addoredit.html:321
 msgid "Keep all backups"
 msgstr "Behoud alle back-ups"
 
@@ -1719,7 +1753,15 @@ msgstr "Keystone API versie"
 msgid "Language in user interface"
 msgstr "Taal in gebruikersomgeving"
 
-#: scripts/controllers/RestoreController.js:38
+#: templates/home.html:13
+msgid "Last Run"
+msgstr "Laatste uitvoering"
+
+#: templates/home.html:23
+msgid "Last Run (descending)"
+msgstr "Laatste uitvoering (aflopend)"
+
+#: scripts/controllers/RestoreController.js:40
 msgid "Last month"
 msgstr "Vorige maand"
 
@@ -1733,7 +1775,11 @@ msgstr ""
 "Laatste succesvolle hersteloperatie: {{time}} (duurde {{duration || '0 "
 "seconden'}})"
 
-#: scripts/controllers/RestoreController.js:60
+#: templates/home.html:81
+msgid "Last successful sync:"
+msgstr "Laatste succesvolle sync:"
+
+#: scripts/controllers/RestoreController.js:62
 msgid "Latest"
 msgstr "Laatste"
 
@@ -1741,15 +1787,15 @@ msgstr "Laatste"
 msgid "Libraries"
 msgstr "Bibliotheken"
 
-#: scripts/controllers/RestoreDirectController.js:64
+#: scripts/controllers/RestoreDirectController.js:70
 msgid "Listing backup dates …"
 msgstr "Back-updatums weergeven ..."
 
-#: scripts/services/ServerStatus.js:66
+#: scripts/services/ServerStatus.js:88
 msgid "Listing remote files for purge …"
 msgstr "Remote bestanden tonen voor wissen ..."
 
-#: scripts/services/ServerStatus.js:64
+#: scripts/services/ServerStatus.js:86
 msgid "Listing remote files …"
 msgstr "Remote bestanden weergeven ..."
 
@@ -1775,11 +1821,11 @@ msgstr "Laad oudere gegevens"
 msgid "Loading remote storage usage …"
 msgstr "Gebruik van externe opslag laden …"
 
-#: templates/about.html:43 templates/about.html:49 templates/about.html:55
+#: templates/about.html:45 templates/about.html:51 templates/about.html:57
 #: templates/backuplog.html:12 templates/backuplog.html:22
 #: templates/backuplog.html:29 templates/backuplog.html:40
 #: templates/log.html:12 templates/log.html:23
-#: templates/updatechangelog.html:7
+#: templates/restorefilepicker.html:12 templates/updatechangelog.html:7
 msgid "Loading …"
 msgstr "Laden ..."
 
@@ -1801,7 +1847,7 @@ msgstr "Lokaal database-pad:"
 msgid "Local repository"
 msgstr "Lokale opslagplaats"
 
-#: scripts/services/SystemInfo.js:88
+#: scripts/services/SystemInfo.js:96
 msgid "Local storage"
 msgstr "Lokale opslag"
 
@@ -1821,19 +1867,19 @@ msgstr "Log gegevens voor <b>{{Backup.Backup.Name}}</b>"
 msgid "Log data from the server"
 msgstr "Log gegevens van de server"
 
-#: index.html:310
+#: index.html:301
 msgid "Log in"
 msgstr "Inloggen"
 
-#: index.html:226
+#: index.html:217
 msgid "Log out"
 msgstr "Uitloggen"
 
-#: scripts/services/AppUtils.js:89
+#: scripts/services/AppUtils.js:101
 msgid "MByte"
 msgstr "MByte"
 
-#: scripts/services/AppUtils.js:122
+#: scripts/services/AppUtils.js:134
 msgid "MByte/s"
 msgstr "MByte/s"
 
@@ -1854,15 +1900,15 @@ msgstr ""
 "Zorg ervoor vat rclone zich in uw pad bevindt, of voeg de locatie van rclone"
 " toe via de geavanceerde opties."
 
-#: index.html:259
+#: index.html:250
 msgid "Manual"
 msgstr "Handmatig"
 
-#: templates/notificationarea.html:37
+#: templates/notificationarea.html:39
 msgid "Manual update found:"
 msgstr "Handmatige update gevonden:"
 
-#: templates/backends/file.html:19 templates/restore.html:102
+#: templates/backends/file.html:17 templates/restore.html:110
 msgid "Manually type path"
 msgstr "Voer pad handmatig in"
 
@@ -1874,42 +1920,34 @@ msgstr "Max downloadsnelheid"
 msgid "Max upload speed"
 msgstr "Max Uploadsnelheid"
 
-#: index.html:144 templates/addoredit.html:127 templates/addoredit.html:169
-#: templates/addoredit.html:384 templates/addoredit.html:95
-#: templates/edituri.html:34 templates/restoredirect.html:34
+#: index.html:135 templates/addoredit.html:125 templates/addoredit.html:167
+#: templates/addoredit.html:382 templates/addoredit.html:93
+#: templates/edituri.html:35 templates/restoredirect.html:34
 msgid "Menu"
 msgstr "Menu"
 
-#: scripts/directives/sourceFolderPicker.js:629
-msgid "Microsoft SQL Database:"
-msgstr "Microsoft SQL Database"
+#: scripts/directives/sourceFolderPicker.js:331
+msgid "Microsoft SQL Database: {{name}}"
+msgstr "Microsoft SQL Database: {{name}}"
 
-#: scripts/directives/sourceFolderPicker.js:607
-msgid "Microsoft SQL Databases"
-msgstr "Microsoft SQL Databases"
+#: scripts/directives/sourceFolderPicker.js:331
+msgid "Microsoft SQL Server: {{name}}"
+msgstr "Microsoft SQL Server: {{name}}"
 
-#: templates/backends/sia.html:14
-msgid "Minimum redundancy"
-msgstr "Minimale redundantie"
-
-#: scripts/services/EditUriBuiltins.js:1349
-msgid "Minimum redundancy is 1.0"
-msgstr "Minimale redundantie is 1.0"
-
-#: scripts/services/AppUtils.js:105 scripts/services/AppUtils.js:95
+#: scripts/services/AppUtils.js:107 scripts/services/AppUtils.js:117
 #: templates/settings.html:90
 msgid "Minutes"
 msgstr "Minuten"
 
-#: scripts/controllers/EditBackupController.js:243
+#: scripts/controllers/EditBackupController.js:268
 msgid "Missing name"
 msgstr "Ontbrekende naam"
 
-#: scripts/controllers/EditBackupController.js:250
+#: scripts/controllers/EditBackupController.js:275
 msgid "Missing passphrase"
 msgstr "Ontbrekende wachtwoordzin"
 
-#: scripts/controllers/EditBackupController.js:263
+#: scripts/controllers/EditBackupController.js:288
 msgid "Missing sources"
 msgstr "Ontbrekende bronnen"
 
@@ -1917,13 +1955,21 @@ msgstr "Ontbrekende bronnen"
 msgid "Modified"
 msgstr "Gewijzigd"
 
-#: scripts/services/AppUtils.js:110
+#: scripts/services/AppUtils.js:122
 msgid "Mon"
 msgstr "Maandag"
 
-#: scripts/services/AppUtils.js:99 templates/addoredit.html:355
+#: scripts/services/AppUtils.js:111 templates/addoredit.html:353
 msgid "Months"
 msgstr "Maanden"
+
+#: scripts/services/EditUriBackendConfig.js:146
+msgid ""
+"Most servers require a username, so you will likely need to enter one.\n"
+"Are you sure want to continue without a username?"
+msgstr ""
+"De meeste servers vereisen een gebruikersnaam, dus waarschijnlijk moet deze opgegeven worden.\n"
+"Weet u zeker dat u door wilt gaan zonder een gebruikersnaam?"
 
 #: templates/localdatabase.html:31
 msgid "Move existing database"
@@ -1933,27 +1979,43 @@ msgstr "Verplaats bestaande database"
 msgid "Move failed:"
 msgstr "Verplaatsen mislukt:"
 
-#: scripts/services/AppUtils.js:54
+#: scripts/services/AppUtils.js:66
 msgid "My Documents"
 msgstr "Mijn Documenten"
 
-#: scripts/services/AppUtils.js:56
+#: scripts/services/AppUtils.js:78
+msgid "My Downloads"
+msgstr "Mijn Downloads"
+
+#: scripts/services/AppUtils.js:76
+msgid "My Movies"
+msgstr "Mijn Video's"
+
+#: scripts/services/AppUtils.js:68
 msgid "My Music"
 msgstr "Mijn Muziek"
 
-#: templates/addoredit.html:40
+#: templates/addoredit.html:38
 msgid "My Photos"
 msgstr "Mijn Foto's"
 
-#: scripts/services/AppUtils.js:58
+#: scripts/services/AppUtils.js:70
 msgid "My Pictures"
 msgstr "Mijn Afbeeldingen"
 
-#: templates/addoredit.html:39 templates/home.html:15
+#: templates/addoredit.html:37 templates/home.html:15
 msgid "Name"
 msgstr "Naam"
 
-#: templates/home.html:87
+#: templates/home.html:25
+msgid "Name (descending)"
+msgstr "Naam (aflopend)"
+
+#: templates/backends/smb.html:11
+msgid "Netbios over TCP"
+msgstr "Netbios over TCP"
+
+#: templates/home.html:95
 msgid "Never"
 msgstr "Nooit"
 
@@ -1961,13 +2023,13 @@ msgstr "Nooit"
 msgid "New Password"
 msgstr "Nieuw Wachtwoord"
 
-#: templates/notificationarea.html:24
+#: templates/notificationarea.html:26
 msgid "New update found: <a href=\"{{state.updateDownloadLink}}\">{{message}}</a>"
 msgstr ""
 "Nieuwe update gevonden: <a "
 "href=\"{{state.updateDownloadLink}}\">{{message}}</a>"
 
-#: scripts/services/EditUriBuiltins.js:141
+#: scripts/services/EditUriBuiltins.js:142
 msgid ""
 "New user name is {{user}}.\n"
 "Updated credentials to use the new limited user"
@@ -1975,49 +2037,57 @@ msgstr ""
 "Nieuwe gebruikersnaam is {{user}}.\n"
 "Gebruikersreferenties bijgewerkt om de nieuwe beperkte gebruiker te gebruiken"
 
-#: templates/addoredit.html:113 templates/addoredit.html:246
-#: templates/addoredit.html:296 templates/addoredit.html:82
+#: templates/addoredit.html:111 templates/addoredit.html:244
+#: templates/addoredit.html:294 templates/addoredit.html:80
 #: templates/addwizard.html:28 templates/restoredirect.html:52
 #: templates/restorewizard.html:36
 msgid "Next"
 msgstr "Volgende"
 
-#: templates/home.html:91
+#: templates/home.html:14
+msgid "Next Scheduled Run"
+msgstr "Volgende geplande uitvoering"
+
+#: templates/home.html:24
+msgid "Next Scheduled Run (descending)"
+msgstr "Volgende geplande uitvoering (aflopend)"
+
+#: templates/home.html:101
 msgid "Next scheduled run:"
 msgstr "Volgende geplande uitvoering:"
 
-#: index.html:183
+#: index.html:174
 msgid "Next scheduled task:"
 msgstr "Volgende geplande taak:"
 
-#: index.html:180
+#: index.html:171
 msgid "Next task:"
 msgstr "Volgende taak:"
 
-#: templates/addoredit.html:264
+#: templates/addoredit.html:262
 msgid "Next time"
 msgstr "Volgende keer"
 
-#: scripts/controllers/AppController.js:189
+#: scripts/controllers/AppController.js:213
 #: scripts/controllers/DeleteController.js:99
-#: scripts/controllers/EditBackupController.js:157
-#: scripts/controllers/EditBackupController.js:167
-#: scripts/controllers/EditBackupController.js:454
-#: scripts/controllers/HomeController.js:22
+#: scripts/controllers/EditBackupController.js:161
+#: scripts/controllers/EditBackupController.js:171
+#: scripts/controllers/EditBackupController.js:482
+#: scripts/controllers/HomeController.js:37
 #: scripts/controllers/LocalDatabaseController.js:28
 #: scripts/controllers/LocalDatabaseController.js:72
 #: scripts/controllers/LocalDatabaseController.js:88
-#: scripts/directives/backupEditUri.js:130
-#: scripts/directives/backupEditUri.js:172
-#: scripts/directives/backupEditUri.js:86
-#: scripts/services/EditUriBackendConfig.js:73
-#: scripts/services/EditUriBuiltins.js:1253
-#: scripts/services/EditUriBuiltins.js:1269
-#: scripts/services/EditUriBuiltins.js:62
+#: scripts/directives/backupEditUri.js:132
+#: scripts/directives/backupEditUri.js:174
+#: scripts/directives/backupEditUri.js:88
+#: scripts/services/EditUriBackendConfig.js:83
+#: scripts/services/EditUriBuiltins.js:1231
+#: scripts/services/EditUriBuiltins.js:1247
+#: scripts/services/EditUriBuiltins.js:63
 msgid "No"
 msgstr "Nee"
 
-#: scripts/directives/backupEditUri.js:168
+#: scripts/directives/backupEditUri.js:170
 msgid ""
 "No certificate was specified previously, please verify with the server administrator that the key is correct: {{key}} \n"
 "\n"
@@ -2029,19 +2099,17 @@ msgstr ""
 
 #: templates/edituri.html:12
 msgid "No editor found for the &quot;{{backend}}&quot; storage type"
-msgstr ""
-"Geen bewerkingsprogramma gevonden voor het &quot;{{backend}}&quot; "
-"opslagtype"
+msgstr "Geen bewerkingsprogramma gevonden voor het \"{{backend}}\" opslagtype"
 
-#: scripts/controllers/EditBackupController.js:433 templates/addoredit.html:49
+#: scripts/controllers/EditBackupController.js:458 templates/addoredit.html:47
 msgid "No encryption"
 msgstr "Geen versleuteling"
 
-#: scripts/controllers/RestoreController.js:192
+#: scripts/controllers/RestoreController.js:200
 msgid "No items selected"
 msgstr "Geen items geselecteerd"
 
-#: scripts/controllers/RestoreController.js:192
+#: scripts/controllers/RestoreController.js:200
 msgid "No items to restore, please select one or more items"
 msgstr "Geen items om te herstellen, selecteer één of meer items"
 
@@ -2049,11 +2117,11 @@ msgstr "Geen items om te herstellen, selecteer één of meer items"
 msgid "No passphrase entered"
 msgstr "Geen wachtwoordzin ingegeven"
 
-#: index.html:185
+#: index.html:176
 msgid "No scheduled tasks"
 msgstr "Geen geplande taken"
 
-#: scripts/controllers/EditBackupController.js:256
+#: scripts/controllers/EditBackupController.js:281
 msgid "Non-matching passphrase"
 msgstr "Niet-bijbehorende wachtwoordzin"
 
@@ -2076,22 +2144,22 @@ msgstr ""
 "conversie een factor 8, zodat een lijn van 8 mbit/s gelijkstaat aan 1 "
 "MByte/s."
 
-#: templates/addoredit.html:330
+#: templates/addoredit.html:328
 msgid "Nothing will be deleted. The backup size will grow with each change."
 msgstr ""
 "Er zal niets verwijderd worden. De back-upgrootte zal toenemen met iedere "
 "verandering."
 
-#: scripts/controllers/AppController.js:200
-#: scripts/controllers/AppController.js:54
-#: scripts/controllers/AppController.js:70
-#: scripts/controllers/EditBackupController.js:107
-#: scripts/controllers/EditBackupController.js:99
+#: scripts/controllers/AppController.js:105
+#: scripts/controllers/AppController.js:224
+#: scripts/controllers/AppController.js:89
+#: scripts/controllers/EditBackupController.js:103
+#: scripts/controllers/EditBackupController.js:111
 #: scripts/controllers/RestoreDirectController.js:24
 #: scripts/controllers/RestoreDirectController.js:33
 #: scripts/services/DialogService.js:28 scripts/services/DialogService.js:50
 #: scripts/services/DialogService.js:58
-#: scripts/services/EditUriBuiltins.js:141 templates/restore.html:147
+#: scripts/services/EditUriBuiltins.js:142 templates/restore.html:160
 #: templates/settings.html:206
 msgid "OK"
 msgstr "OK"
@@ -2128,7 +2196,7 @@ msgstr "OSS-Regio"
 msgid "Official releases"
 msgstr "Officiële releases"
 
-#: templates/addoredit.html:348
+#: templates/addoredit.html:346
 msgid ""
 "Once there are more backups than the specified number, the oldest backups "
 "are deleted."
@@ -2140,7 +2208,7 @@ msgstr ""
 msgid "OpenStack AuthURI"
 msgstr "OpenStack AuthURI"
 
-#: scripts/services/SystemInfo.js:50
+#: scripts/services/SystemInfo.js:59
 msgid "OpenStack Object Storage / Swift"
 msgstr "OpenStack Object Storage / Swift"
 
@@ -2148,11 +2216,11 @@ msgstr "OpenStack Object Storage / Swift"
 msgid "Opened"
 msgstr "Geopend"
 
-#: scripts/services/EditUriBuiltins.js:1217
+#: scripts/services/EditUriBuiltins.js:1195
 msgid "Openstack API key are not supported in v3 keystone API"
 msgstr "Openstack API Sleutels worden niet ondersteund in v3 keystone API"
 
-#: scripts/services/AppUtils.js:203
+#: scripts/services/AppUtils.js:215
 msgid "Operating System"
 msgstr "Besturingssysteem"
 
@@ -2168,11 +2236,11 @@ msgstr "Bewerkingen:"
 msgid "Optional API key"
 msgstr "Optionele API-sleutel"
 
-#: templates/backends/file.html:34
+#: templates/backends/file.html:32
 msgid "Optional authentication password"
 msgstr "Optioneel authenticatie wachtwoord"
 
-#: templates/backends/file.html:30
+#: templates/backends/file.html:28
 msgid "Optional authentication username"
 msgstr "Optionele authenticatie gebruikersnaam"
 
@@ -2184,7 +2252,7 @@ msgstr "Optionele regio"
 msgid "Optional tenant name"
 msgstr "Optionele tenant-naam"
 
-#: templates/addoredit.html:28 templates/edituri.html:51
+#: templates/addoredit.html:26 templates/edituri.html:52
 #: templates/settings.html:193 templates/settings.html:199
 msgid "Options"
 msgstr "Opties"
@@ -2197,15 +2265,19 @@ msgstr ""
 "Opties die hier worden toegevoegd, worden toegepast op alle back-ups, maar "
 "kunnen worden overschreven in iedere afzonderlijke back-up."
 
-#: templates/restore.html:81
+#: templates/home.html:7
+msgid "Order by"
+msgstr "Sorteren op"
+
+#: templates/restore.html:84
 msgid "Original location"
 msgstr "Originele locatie"
 
-#: scripts/services/SystemInfo.js:91
+#: scripts/services/SystemInfo.js:99
 msgid "Others"
 msgstr "Anderen"
 
-#: templates/addoredit.html:334
+#: templates/addoredit.html:332
 msgid ""
 "Over time backups will be deleted automatically. There will remain one "
 "backup for each of the last 7 days, each of the last 4 weeks, each of the "
@@ -2216,12 +2288,12 @@ msgstr ""
 "laatste 4 weken, en voor elk van de laatste 12 maanden. Er zal altijd "
 "tenminste één back-up overblijven."
 
-#: templates/restore.html:114
+#: templates/restore.html:122
 msgid "Overwrite"
 msgstr "Overschrijven"
 
-#: templates/addoredit.html:58 templates/export.html:25
-#: templates/restore.html:130 templates/restoredirect.html:60
+#: templates/addoredit.html:56 templates/export.html:25
+#: templates/restore.html:142 templates/restoredirect.html:60
 msgid "Passphrase"
 msgstr "Wachtwoordzin"
 
@@ -2229,11 +2301,11 @@ msgstr "Wachtwoordzin"
 msgid "Passphrase (if encrypted)"
 msgstr "Wachtwoordzin (indien versleuteld)"
 
-#: scripts/controllers/EditBackupController.js:397
+#: scripts/controllers/EditBackupController.js:422
 msgid "Passphrase changed"
 msgstr "Wachtwoordzin veranderd"
 
-#: scripts/controllers/EditBackupController.js:256
+#: scripts/controllers/EditBackupController.js:281
 msgid "Passphrases are not matching"
 msgstr "Wachtwoordzinnen komen niet overeen"
 
@@ -2241,25 +2313,25 @@ msgstr "Wachtwoordzinnen komen niet overeen"
 msgid "Passphrases do not match"
 msgstr "Wachtwoordzinnen komen niet overeen"
 
-#: scripts/services/EditUriBuiltins.js:1333 templates/backends/file.html:33
+#: scripts/services/EditUriBuiltins.js:1311 templates/backends/file.html:31
 #: templates/backends/filejump.html:25 templates/backends/filen.html:11
 #: templates/backends/generic.html:22 templates/backends/idrive.html:11
 #: templates/backends/idrive.html:12 templates/backends/mega.html:11
-#: templates/backends/mega.html:12 templates/backends/openstack.html:34
-#: templates/backends/smb.html:42
+#: templates/backends/mega.html:12 templates/backends/nextcloud.html:17
+#: templates/backends/openstack.html:34 templates/backends/smb.html:42
 msgid "Password"
 msgstr "Wachtwoord"
 
-#: scripts/services/ServerStatus.js:55
+#: scripts/services/ServerStatus.js:62
 msgid "Patching files with local blocks …"
 msgstr "Bestanden bijwerken met lokale blokken ..."
 
-#: scripts/services/EditUriBuiltins.js:1317
-#: scripts/services/EditUriBuiltins.js:1454
+#: scripts/services/EditUriBuiltins.js:1295
+#: scripts/services/EditUriBuiltins.js:1416
 msgid "Path"
 msgstr "Pad"
 
-#: scripts/controllers/EditBackupController.js:157
+#: scripts/controllers/EditBackupController.js:161
 msgid "Path not found"
 msgstr "Pad niet gevonden"
 
@@ -2283,15 +2355,15 @@ msgstr "Pauze"
 msgid "Pause after startup or hibernation"
 msgstr "Pauzeer na opstarten of slaapmodus"
 
-#: scripts/controllers/AppController.js:52
+#: scripts/controllers/AppController.js:87
 msgid "Pause options"
 msgstr "Pauzeer-opties"
 
-#: templates/restore.html:123
+#: templates/restore.html:135
 msgid "Permissions"
 msgstr "Permissies"
 
-#: templates/restore.html:85
+#: templates/restore.html:88
 msgid "Pick location"
 msgstr "Kies locatie"
 
@@ -2303,7 +2375,7 @@ msgstr "Selecteer een bestand om te importeren"
 msgid "Point to your backup files and restore from there"
 msgstr "Verwijs naar de back-up bestanden en herstel  daar vandaan"
 
-#: templates/backends/generic.html:9
+#: templates/backends/generic.html:9 templates/backends/nextcloud.html:9
 msgid "Port"
 msgstr "Poort"
 
@@ -2311,17 +2383,17 @@ msgstr "Poort"
 msgid "Prevent tray icon automatic log-in"
 msgstr "Voorkom automatisch inloggen door systeemvak-pictogram"
 
-#: templates/addoredit.html:114 templates/addoredit.html:247
-#: templates/addoredit.html:297 templates/addoredit.html:411
+#: templates/addoredit.html:112 templates/addoredit.html:245
+#: templates/addoredit.html:295 templates/addoredit.html:409
 #: templates/restoredirect.html:81
 msgid "Previous"
 msgstr "Vorige"
 
-#: scripts/services/ServerStatus.js:40
+#: scripts/services/ServerStatus.js:44
 msgid "Processing files to backup …"
 msgstr "Bestanden verwerken om te back-uppen …"
 
-#: templates/home.html:107
+#: templates/home.html:117
 msgid "Progress:"
 msgstr "Voortgang:"
 
@@ -2329,23 +2401,31 @@ msgstr "Voortgang:"
 msgid "ProjectID is optional if the bucket exist"
 msgstr "ProjectID is optioneel als de bucket bestaat"
 
-#: scripts/services/SystemInfo.js:90
+#: scripts/services/SystemInfo.js:98
 msgid "Proprietary"
 msgstr "Fabrikantgebonden"
+
+#: scripts/services/AppUtils.js:80
+msgid "Public"
+msgstr "Openbaar"
 
 #: templates/backup-result/phases/purge.html:3
 msgid "Purge Phase"
 msgstr "Uitwissen Subtaak"
 
-#: scripts/services/ServerStatus.js:69
+#: scripts/services/ServerStatus.js:91
 msgid "Purging files complete!"
 msgstr "Wissen van bestanden compleet!"
 
-#: scripts/services/ServerStatus.js:67
+#: scripts/services/ServerStatus.js:89
 msgid "Purging files …"
 msgstr "Bestanden wissen ..."
 
-#: scripts/services/ServerStatus.js:49
+#: templates/home.html:97
+msgid "Queued to run"
+msgstr "In de wachtrij voor uitvoering"
+
+#: scripts/services/ServerStatus.js:56
 msgid "Rebuilding local database …"
 msgstr "Opnieuw opbouwen van lokale database ..."
 
@@ -2357,7 +2437,7 @@ msgstr "Opnieuw aanmaken (verwijderen en repareren)"
 msgid "Recreate Database Phase"
 msgstr "Opnieuw aanmaken Database Subtaak"
 
-#: scripts/services/ServerStatus.js:59
+#: scripts/services/ServerStatus.js:80
 msgid "Recreating database …"
 msgstr "Opnieuw aanmaken van de database ..."
 
@@ -2389,11 +2469,11 @@ msgstr "Registratie-URL"
 msgid "Registration failed"
 msgstr "Registratie mislukt"
 
-#: scripts/controllers/EditBackupController.js:142
+#: scripts/controllers/EditBackupController.js:146
 msgid "Relative paths not allowed"
 msgstr "Relatieve paden zijn  niet toegestaan"
 
-#: index.html:309
+#: index.html:300
 msgid "Reload"
 msgstr "Andere code"
 
@@ -2401,11 +2481,11 @@ msgstr "Andere code"
 msgid "Remote"
 msgstr "Remote"
 
-#: scripts/services/EditUriBuiltins.js:1392
+#: scripts/services/EditUriBuiltins.js:1354
 msgid "Remote Path"
 msgstr "Remote Pad"
 
-#: scripts/services/EditUriBuiltins.js:1391
+#: scripts/services/EditUriBuiltins.js:1353
 msgid "Remote Repository"
 msgstr "Remote Opslagplaats"
 
@@ -2437,11 +2517,11 @@ msgstr "Remote pad"
 msgid "Remote repository"
 msgstr "Remote opslagplaats"
 
-#: templates/addoredit.html:307
+#: templates/addoredit.html:305
 msgid "Remote volume size"
 msgstr "Remote volume grootte"
 
-#: templates/addoredit.html:203
+#: templates/addoredit.html:201
 msgid "Remove"
 msgstr "Verwijderen"
 
@@ -2461,11 +2541,7 @@ msgstr "Repareren"
 msgid "Repair Phase"
 msgstr "Repareren Subtaak"
 
-#: scripts/services/ServerStatus.js:61
-msgid "Repairing database …"
-msgstr "Database repareren ..."
-
-#: templates/addoredit.html:62
+#: templates/addoredit.html:60
 msgid "Repeat Passphrase"
 msgstr "Herhaal wachtwoordzin"
 
@@ -2477,19 +2553,19 @@ msgstr "Rapportage:"
 msgid "Reset"
 msgstr "Reset"
 
-#: index.html:214 templates/restore.html:137
+#: index.html:205 templates/restore.html:149
 msgid "Restore"
 msgstr "Herstellen"
 
-#: scripts/services/ServerStatus.js:58
+#: scripts/services/ServerStatus.js:66
 msgid "Restore complete!"
 msgstr "Herstellen compleet!"
 
-#: templates/restore.html:45
+#: templates/restore.html:43
 msgid "Restore files"
 msgstr "Herstel bestanden"
 
-#: templates/restore.html:46
+#: templates/restore.html:44
 msgid "Restore files from:"
 msgstr "Herstel bestanden van:"
 
@@ -2497,7 +2573,7 @@ msgstr "Herstel bestanden van:"
 msgid "Restore files …"
 msgstr "Bestanden herstellen ..."
 
-#: templates/restore.html:48
+#: templates/restore.html:46
 msgid "Restore from"
 msgstr "Herstellen vanaf"
 
@@ -2509,12 +2585,12 @@ msgstr "Herstel vanuit back-up configuratie"
 msgid "Restore from configuration …"
 msgstr "Herstellen vanuit configuratie …"
 
-#: templates/restore.html:24 templates/restore.html:39
-#: templates/restore.html:76 templates/restoredirect.html:24
+#: templates/restore.html:22 templates/restore.html:37
+#: templates/restore.html:79 templates/restoredirect.html:24
 msgid "Restore options"
 msgstr "Herstelopties"
 
-#: templates/restore.html:126
+#: templates/restore.html:138
 msgid "Restore read/write permissions"
 msgstr "Herstel lees/schrijfpermissies"
 
@@ -2530,12 +2606,12 @@ msgstr "Herstelde Mappen"
 msgid "Restored Symlinks"
 msgstr "Herstelde Symbolische Links"
 
-#: scripts/controllers/RestoreController.js:383
-#: scripts/controllers/RestoreController.js:405
+#: scripts/controllers/RestoreController.js:403
+#: scripts/controllers/RestoreController.js:425
 msgid "Restoring files …"
 msgstr "Bestanden worden hersteld ..."
 
-#: index.html:217
+#: index.html:208
 msgid "Resume"
 msgstr "Hervat"
 
@@ -2543,19 +2619,27 @@ msgstr "Hervat"
 msgid "Rewritten File Lists"
 msgstr "Herschreven bestandslijsten"
 
-#: templates/addoredit.html:269
+#: templates/addoredit.html:267
 msgid "Run again every"
 msgstr "Voer opnieuw uit iedere"
 
-#: templates/home.html:52 templates/home.html:87
+#: templates/home.html:52 templates/home.html:95
 msgid "Run now"
 msgstr "Nu uitvoeren"
+
+#: templates/home.html:96
+msgid "Running"
+msgstr "In uitvoering"
 
 #: templates/commandline.html:44
 msgid "Running commandline entry"
 msgstr "Opdrachtregelinvoer in uitvoering"
 
-#: index.html:172
+#: scripts/services/ServerStatus.js:85
+msgid "Running script …"
+msgstr "Script uitvoeren …"
+
+#: index.html:163
 msgid "Running task:"
 msgstr "Taak in uitvoering:"
 
@@ -2569,15 +2653,19 @@ msgstr ""
 "In uitvoering … <a href ng-click=\"Abort()\" ng-hide=\"RawFinished\">nu "
 "stoppen</a>"
 
-#: scripts/services/SystemInfo.js:51
+#: scripts/services/SystemInfo.js:60
 msgid "S3 Compatible"
 msgstr "S3 Compatible"
+
+#: scripts/services/SystemInfo.js:62
+msgid "SMB / CIFS"
+msgstr "SMB / CIFS"
 
 #: templates/settings.html:130
 msgid "Same as the base install version: {{channelname}}"
 msgstr "Zelfde als de basis installatie versie: {{channelname}}"
 
-#: scripts/services/AppUtils.js:115
+#: scripts/services/AppUtils.js:127
 msgid "Sat"
 msgstr "Zaterdag"
 
@@ -2585,7 +2673,7 @@ msgstr "Zaterdag"
 msgid "Satellite"
 msgstr "Satellite"
 
-#: templates/addoredit.html:410 templates/localdatabase.html:29
+#: templates/addoredit.html:408 templates/localdatabase.html:29
 msgid "Save"
 msgstr "Opslaan"
 
@@ -2593,7 +2681,7 @@ msgstr "Opslaan"
 msgid "Save and repair"
 msgstr "Opslaan en repareren"
 
-#: templates/restore.html:118
+#: templates/restore.html:126
 msgid "Save different versions with timestamp in file name"
 msgstr "Sla verschillende versies op met tijdstempel in de bestandsnaam"
 
@@ -2601,27 +2689,27 @@ msgstr "Sla verschillende versies op met tijdstempel in de bestandsnaam"
 msgid "Save immediately"
 msgstr "Onmiddellijk opslaan"
 
-#: scripts/services/ServerStatus.js:53
+#: scripts/services/ServerStatus.js:60
 msgid "Scanning existing files …"
 msgstr "Scannen bestaande bestanden ..."
 
-#: scripts/services/ServerStatus.js:54
+#: scripts/services/ServerStatus.js:61
 msgid "Scanning for local blocks …"
 msgstr "Scannen op lokale blokken ..."
 
-#: templates/addoredit.html:255 templates/addoredit.html:27
+#: templates/addoredit.html:25 templates/addoredit.html:253
 msgid "Schedule"
 msgstr "Planning"
 
-#: templates/restore.html:60
+#: templates/restore.html:58
 msgid "Search"
 msgstr "Zoek"
 
-#: templates/restore.html:56
+#: templates/restore.html:54
 msgid "Search for files"
 msgstr "Zoek bestanden"
 
-#: scripts/services/AppUtils.js:104 templates/settings.html:89
+#: scripts/services/AppUtils.js:116 templates/settings.html:89
 msgid "Seconds"
 msgstr "Seconden"
 
@@ -2629,22 +2717,22 @@ msgstr "Seconden"
 msgid "Select a log level and see messages as they happen:"
 msgstr "Selecteer een logniveau en bekijk meldingen zodra ze zich voordoen:"
 
-#: templates/restore.html:23 templates/restore.html:38
+#: templates/restore.html:21 templates/restore.html:36
 #: templates/restoredirect.html:23
 msgid "Select files"
 msgstr "Selecteer bestanden"
 
-#: scripts/services/EditUriBuiltins.js:1341 templates/backends/pcloud.html:2
-#: templates/backends/s3.html:8 templates/backends/sia.html:2
+#: templates/backends/pcloud.html:2 templates/backends/s3.html:8
 #: templates/backends/smb.html:17
 msgid "Server"
 msgstr "Server"
 
-#: templates/backends/generic.html:7
+#: templates/backends/generic.html:7 templates/backends/nextcloud.html:7
 msgid "Server and port"
 msgstr "Server en poort"
 
-#: templates/backends/generic.html:8 templates/backends/smb.html:18
+#: templates/backends/generic.html:8 templates/backends/nextcloud.html:8
+#: templates/backends/smb.html:18
 msgid "Server hostname or IP"
 msgstr "Server hostnaam of IP"
 
@@ -2660,19 +2748,15 @@ msgstr ""
 "Server is momenteel gepauzeerd, <a style=\"cursor: pointer\" ng-"
 "click=\"ServerStatus.resume()\">nu hervatten</a>"
 
-#: scripts/controllers/HomeController.js:22
+#: scripts/controllers/HomeController.js:37
 msgid "Server is currently paused, do you want to resume now?"
 msgstr "Server is momenteel gepauzeerd, wilt u nu hervatten?"
 
-#: templates/backends/sia.html:10
-msgid "Server password"
-msgstr "Server wachtwoord"
-
-#: scripts/controllers/HomeController.js:22
+#: scripts/controllers/HomeController.js:37
 msgid "Server paused"
 msgstr "Server gepauzeerd"
 
-#: templates/about.html:71
+#: templates/about.html:73
 msgid "Server state properties"
 msgstr "Server status eigenschappen"
 
@@ -2680,18 +2764,35 @@ msgstr "Server status eigenschappen"
 msgid "Set timezone to default"
 msgstr "Stel tijdzone in op standaardwaarde"
 
-#: index.html:220 templates/settings.html:2
+#: index.html:211 templates/settings.html:2
 msgid "Settings"
 msgstr "Instellingen"
 
-#: templates/addoredit.html:69 templates/notificationarea.html:12
-#: templates/notificationarea.html:31 templates/notificationarea.html:41
+#: templates/backends/smb.html:23
+msgid "Share Name"
+msgstr "Naam gedeelde map"
+
+#: scripts/services/EditUriBuiltins.js:1056 templates/backends/smb.html:24
+msgid "Share name"
+msgstr "Naam gedeelde map"
+
+#: templates/addoredit.html:67 templates/notificationarea.html:12
+#: templates/notificationarea.html:33 templates/notificationarea.html:43
 msgid "Show"
 msgstr "Tonen"
 
-#: templates/addoredit.html:132
+#: templates/addoredit.html:130
 msgid "Show advanced editor"
 msgstr "Toon geavanceerde editor"
+
+#: templates/notificationarea.html:20 templates/notificationarea.html:21
+msgid "Show help"
+msgstr "Hulp tonen"
+
+#: templates/addoredit.html:141 templates/backends/file.html:14
+#: templates/restore.html:107
+msgid "Show hidden items"
+msgstr "Toon verborgen items"
 
 #: templates/about.html:8
 msgid "Show log"
@@ -2701,15 +2802,11 @@ msgstr "Log weergeven"
 msgid "Show log …"
 msgstr "Log weergeven ..."
 
-#: templates/addoredit.html:135
+#: templates/addoredit.html:133
 msgid "Show treeview"
 msgstr "Toon boomstructuur"
 
-#: templates/backends/sia.html:11
-msgid "Sia server password"
-msgstr "Sia server wachtwoord"
-
-#: templates/addoredit.html:326
+#: templates/addoredit.html:324
 msgid "Smart backup retention"
 msgstr "Slimme back-up retentie"
 
@@ -2728,7 +2825,7 @@ msgstr ""
 "Sommige S3 providers zouden alleen compatible kunnen zijn met een specifieke"
 " client-bibliotheek"
 
-#: templates/addoredit.html:26
+#: templates/addoredit.html:24
 msgid "Source Data"
 msgstr "Bron"
 
@@ -2736,15 +2833,23 @@ msgstr "Bron"
 msgid "Source Files"
 msgstr "Bronbestanden"
 
-#: scripts/directives/sourceFolderPicker.js:545 templates/addoredit.html:124
+#: scripts/directives/sourceFolderPicker.js:597 templates/addoredit.html:122
 msgid "Source data"
 msgstr "Brongegevens"
 
-#: templates/addoredit.html:149
+#: templates/addoredit.html:147
 msgid "Source folders"
 msgstr "Bronmappen"
 
-#: templates/home.html:96
+#: templates/home.html:17
+msgid "Source size"
+msgstr "Brongrootte"
+
+#: templates/home.html:27
+msgid "Source size (descending)"
+msgstr "Brongrootte (aflopend)"
+
+#: templates/home.html:106
 msgid "Source:"
 msgstr "Bron:"
 
@@ -2758,7 +2863,7 @@ msgstr ""
 msgid "Stable"
 msgstr "Stabiel"
 
-#: scripts/services/SystemInfo.js:89
+#: scripts/services/SystemInfo.js:97
 msgid "Standard protocols"
 msgstr "Standaard protocollen"
 
@@ -2772,16 +2877,16 @@ msgstr "Standaard protocollen"
 msgid "Start"
 msgstr "Start"
 
-#: scripts/services/ServerStatus.js:36
+#: scripts/services/ServerStatus.js:39
 msgid "Starting backup …"
 msgstr "Back-up wordt gestart ..."
 
-#: scripts/services/ServerStatus.js:48
+#: scripts/services/ServerStatus.js:55
 msgid "Starting restore …"
 msgstr "Herstellen wordt gestart ..."
 
-#: scripts/controllers/RestoreController.js:379
-#: scripts/controllers/RestoreController.js:403
+#: scripts/controllers/RestoreController.js:399
+#: scripts/controllers/RestoreController.js:423
 msgid "Starting the restore process …"
 msgstr "Starten van het herstelproces ..."
 
@@ -2789,24 +2894,23 @@ msgstr "Starten van het herstelproces ..."
 msgid "Status: {{getRemoteControlStatusText()}}"
 msgstr "Status: {{getRemoteControlStatusText()}}"
 
-#: scripts/controllers/StateController.js:108
-#: scripts/controllers/StateController.js:117
+#: scripts/controllers/StateController.js:123
 msgid "Stop after the current file"
 msgstr "Stop na het huidige bestand"
 
-#: scripts/controllers/StateController.js:106
+#: scripts/controllers/StateController.js:135
 msgid "Stop running backup"
 msgstr "Stop de back-up in uitvoering"
 
-#: scripts/controllers/StateController.js:115
+#: scripts/controllers/StateController.js:144
 msgid "Stop running task"
 msgstr "Stop de taak in uitvoering"
 
-#: index.html:168
+#: index.html:159
 msgid "Stopping after the current file:"
 msgstr "Stoppen na het huidige bestand:"
 
-#: index.html:173
+#: index.html:164
 msgid "Stopping task:"
 msgstr "Taak wordt gestopt:"
 
@@ -2826,24 +2930,40 @@ msgstr "Opslagklasse voor het aanmaken van een bucket"
 msgid "Stored"
 msgstr "Opgeslagen"
 
+#: templates/addoredit.html:74
+msgid "Strength:"
+msgstr "Sterkte:"
+
 #: scripts/controllers/EditBackupController.js:34
 msgid "Strong"
 msgstr "Sterk"
 
-#: scripts/directives/backupEditUri.js:50
-#: scripts/directives/backupEditUri.js:53
+#: scripts/directives/backupEditUri.js:52
+#: scripts/directives/backupEditUri.js:55
 msgid "Success"
 msgstr "Succes"
 
-#: scripts/services/AppUtils.js:116
+#: scripts/services/AppUtils.js:128
 msgid "Sun"
 msgstr "Zondag"
 
-#: scripts/services/AppUtils.js:78
+#: scripts/services/AppUtils.js:90
 msgid "Symbolic link"
 msgstr "Symbolische link"
 
-#: scripts/services/AppUtils.js:200
+#: scripts/controllers/StateController.js:82
+msgid ""
+"Synchronizing remote destination: {{files}} files ({{size}}) to "
+"go{{speed_txt}}"
+msgstr ""
+"Externe bestemming synchroniseren: {{files}} bestanden ({{size}}) te "
+"gaan{{speed_txt}}"
+
+#: scripts/services/ServerStatus.js:53
+msgid "Synchronizing secondary destination …"
+msgstr "Secundaire bestemming synchroniseren ..."
+
+#: scripts/services/AppUtils.js:212
 msgid "System Files"
 msgstr "Systeembestanden"
 
@@ -2859,15 +2979,15 @@ msgstr "Systeembestanden"
 msgid "System info"
 msgstr "Systeeminformatie"
 
-#: templates/about.html:63
+#: templates/about.html:65
 msgid "System properties"
 msgstr "Systeemeigenschappen"
 
-#: scripts/services/AppUtils.js:91
+#: scripts/services/AppUtils.js:103
 msgid "TByte"
 msgstr "TByte"
 
-#: scripts/services/AppUtils.js:124
+#: scripts/services/AppUtils.js:136
 msgid "TByte/s"
 msgstr "TByte/s"
 
@@ -2875,15 +2995,11 @@ msgstr "TByte/s"
 msgid "Target URL &gt;"
 msgstr "Doel-URL &gt;"
 
-#: templates/backends/sia.html:7
-msgid "Target path. Example: /backup"
-msgstr "Doelpad. Voorbeeld: /backup"
-
 #: templates/waitarea.html:5
 msgid "Task is running"
 msgstr "Taak is in uitvoering"
 
-#: scripts/services/AppUtils.js:209
+#: scripts/services/AppUtils.js:221
 msgid "Temporary Files"
 msgstr "Tijdelijke bestanden"
 
@@ -2903,8 +3019,7 @@ msgstr "Tencent Cloud Account APPID"
 msgid "Tencent Cloud COS documents and resources"
 msgstr "Tencent Cloud COS documenten en bronnen"
 
-#: scripts/controllers/StateController.js:108
-#: scripts/controllers/StateController.js:117
+#: scripts/controllers/StateController.js:123
 msgid "Terminate"
 msgstr "Beëindigen"
 
@@ -2912,26 +3027,26 @@ msgstr "Beëindigen"
 msgid "Test Phase"
 msgstr "Testen Subtaak"
 
-#: templates/edituri.html:21
+#: templates/edituri.html:22
 msgid "Test connection"
 msgstr "Test verbinding"
 
-#: scripts/directives/backupEditUri.js:43
+#: scripts/directives/backupEditUri.js:45
 msgid "Testing connection …"
 msgstr "Testen van de verbinding …"
 
-#: scripts/services/EditUriBuiltins.js:53
+#: scripts/services/EditUriBuiltins.js:54
 msgid "Testing permissions …"
 msgstr "Testen van de permissies ..."
 
-#: scripts/directives/backupEditUri.js:43 templates/edituri.html:22
+#: scripts/directives/backupEditUri.js:45 templates/edituri.html:23
 msgid "Testing …"
 msgstr "Testen ..."
 
-#: scripts/services/EditUriBuiltins.js:1297
-#: scripts/services/EditUriBuiltins.js:1313
-#: scripts/services/EditUriBuiltins.js:1434
-#: scripts/services/EditUriBuiltins.js:1450
+#: scripts/services/EditUriBuiltins.js:1275
+#: scripts/services/EditUriBuiltins.js:1291
+#: scripts/services/EditUriBuiltins.js:1396
+#: scripts/services/EditUriBuiltins.js:1412
 msgid ""
 "The '{{fieldname}}' field contains an invalid character: {{character}} "
 "(value: {{value}}, index: {{pos}})"
@@ -2939,21 +3054,29 @@ msgstr ""
 "Het '{{fieldname}}' veld bevat een ongeldig teken: {{character}} (value: "
 "{{value}}, index: {{pos}})"
 
-#: scripts/directives/notificationArea.js:43
+#: scripts/directives/notificationArea.js:40
 msgid "The backup is missing, has it been deleted?"
 msgstr "De back-up ontbreekt, is deze verwijderd?"
 
-#: scripts/directives/notificationArea.js:41
+#: scripts/directives/notificationArea.js:38
 msgid ""
 "The backup was temporary and does not exist anymore, so the log data is lost"
 msgstr ""
 "De back-up was tijdelijk en bestaat niet meer, waardoor de log-gegevens "
 "verloren zijn gegaan"
 
-#: scripts/services/EditUriBuiltins.js:1269
+#: scripts/services/EditUriBuiltins.js:1247
 msgid "The bucket name should be all lower-case, convert automatically?"
 msgstr ""
 "De bucket-naam hoort in kleine letters te zijn, automatisch converteren?"
+
+#: templates/addoredit.html:311
+msgid ""
+"The chosen size is outside the recommended range. This may cause performance"
+" issues, excessively large temporary files or other problems."
+msgstr ""
+"De gekozen grootte is buiten de aanbevolen reeks. Dit kan prestatieproblemen"
+" veroorzaken, reusachtig grote tijdelijke bestanden of andere problemen."
 
 #: scripts/controllers/ExportController.js:13
 msgid ""
@@ -2963,7 +3086,7 @@ msgstr ""
 "De configuratie moet op een veilige plaats bewaard worden. Weet u zeker dat "
 "u een onversleuteld bestand wilt opslaan dat uw wachtwoorden bevat?"
 
-#: index.html:302
+#: index.html:293
 msgid "The connection to the server is lost, attempting again in {{time}} …"
 msgstr ""
 "De verbinding met de server is verbroken, opnieuw proberen over {{time}} …"
@@ -2976,11 +3099,11 @@ msgstr "Het donkere thema (door Michal)"
 msgid "The default blue on white theme (by Alex)"
 msgstr "Het standaard blauw op wit thema (door Alex)"
 
-#: scripts/services/EditUriBuiltins.js:1378
+#: scripts/services/EditUriBuiltins.js:1340
 msgid "The encryption passphrases do not match"
 msgstr "De coderings-wachtwoordzinnen komen niet overeen"
 
-#: scripts/directives/sourceFolderPicker.js:416
+#: scripts/directives/sourceFolderPicker.js:470
 msgid ""
 "The file size is {{size}}, larger than the maximum specified size. If the "
 "file size decreases, it will be included in future backups."
@@ -2989,7 +3112,18 @@ msgstr ""
 "Als de bestandsgrootte afneemt, zal het worden opgenomen in toekomstige "
 "back-ups."
 
-#: scripts/directives/backupEditUri.js:130
+#: templates/restore.html:94
+msgid ""
+"The files are restored to a temporary folder on the server, packed into one "
+"file, and offered in a notification. Use it for a few files, as a large "
+"restore needs the space twice."
+msgstr ""
+"De bestanden worden teruggezet naar een tijdelijke map op de server, "
+"samengevoegd tot één bestand en met een notificatie aangeboden. Gebruik dit "
+"voor een beperkt aantal bestanden; omdat bij een omvangrijke herstelactie "
+"dubbele opslagruimte is vereist."
+
+#: scripts/directives/backupEditUri.js:132
 msgid ""
 "The folder {{folder}} does not exist.\n"
 "Create it now?"
@@ -2997,7 +3131,7 @@ msgstr ""
 "De map {{folder}} bestaat niet.\n"
 "Nu aanmaken?"
 
-#: scripts/directives/backupEditUri.js:170
+#: scripts/directives/backupEditUri.js:172
 msgid ""
 "The host key has changed, please check with the server administrator if this is correct, otherwise you could be the victim of a MAN-IN-THE-MIDDLE attack.\n"
 "\n"
@@ -3012,11 +3146,11 @@ msgstr ""
 msgid "The passwords do not match"
 msgstr "De wachtwoorden komen niet overeen"
 
-#: scripts/controllers/EditBackupController.js:157
+#: scripts/controllers/EditBackupController.js:161
 msgid "The path does not appear to exist, do you want to add it anyway?"
 msgstr "Het pad lijkt niet te bestaan, wilt u het desondanks toevoegen?"
 
-#: scripts/controllers/EditBackupController.js:167
+#: scripts/controllers/EditBackupController.js:171
 msgid ""
 "The path does not end with a '{{dirsep}}' character, which means that you include a file, not a folder.\n"
 "\n"
@@ -3026,7 +3160,7 @@ msgstr ""
 "\n"
 "Wilt u het aangegeven bestand opnemen?"
 
-#: scripts/controllers/EditBackupController.js:142
+#: scripts/controllers/EditBackupController.js:146
 msgid ""
 "The path must be an absolute path, i.e. it must start with a forward slash "
 "'/'"
@@ -3044,7 +3178,7 @@ msgid "The region parameter is only used when creating a bucket"
 msgstr ""
 "De regio parameter wordt alleen gebruikt bij het aanmaken van een bucket"
 
-#: scripts/directives/backupEditUri.js:86
+#: scripts/directives/backupEditUri.js:88
 msgid ""
 "The server certificate could not be validated.\n"
 "Do you want to approve the SSL certificate with the hash: {{hash}}?"
@@ -3058,13 +3192,13 @@ msgstr ""
 "De opslagklasse beïnvloedt de beschikbaarheid en prijs van een opgeslagen "
 "bestand"
 
-#: scripts/controllers/RestoreDirectController.js:102
+#: scripts/controllers/RestoreDirectController.js:108
 msgid ""
 "The target folder contains encrypted files, please supply the passphrase"
 msgstr ""
 "De doelmap bevat versleutelde bestanden, geef alstublieft de wachtwoordzin"
 
-#: scripts/services/EditUriBuiltins.js:62
+#: scripts/services/EditUriBuiltins.js:63
 msgid ""
 "The user has too many permissions. Do you want to create a new limited user,"
 " with only permissions to the selected path?"
@@ -3072,7 +3206,7 @@ msgstr ""
 "De gebruiker heeft teveel permmissies. Wilt u een nieuwe beperkte gebruiker "
 "aanmaken, met enkel permissies tot het aangegeven pad?"
 
-#: scripts/controllers/RestoreController.js:308
+#: scripts/controllers/RestoreController.js:323
 msgid ""
 "This backup was created on another operating system. Restoring files without"
 " specifying a destination folder can cause files to be restored in "
@@ -3084,19 +3218,19 @@ msgstr ""
 "bestanden worden teruggezet naar onverwachte plaatsen. Bent u er zeker van "
 "dat u wilt doorgaan zonder een doelmap te kiezen?"
 
-#: scripts/controllers/RestoreController.js:37
+#: scripts/controllers/RestoreController.js:39
 msgid "This month"
 msgstr "Afgelopen maand"
 
-#: scripts/controllers/RestoreController.js:36
+#: scripts/controllers/RestoreController.js:38
 msgid "This week"
 msgstr "Afgelopen week"
 
-#: scripts/controllers/AppController.js:68
+#: scripts/controllers/AppController.js:103
 msgid "Throttle settings"
 msgstr "Bandbreedte-instellingen"
 
-#: scripts/services/AppUtils.js:113
+#: scripts/services/AppUtils.js:125
 msgid "Thu"
 msgstr "Donderdag"
 
@@ -3113,13 +3247,22 @@ msgstr "Tijdzone"
 msgid "To File"
 msgstr "Naar Bestand"
 
+#: templates/confirmdelete.html:3
+msgid ""
+"To confirm you want to delete all remote files for\n"
+"      <span class=\"backupname\">\"{{selection.backupname}}\"</span>, please enter\n"
+"      this phrase:"
+msgstr ""
+"Om verwijdering van elle externe bestanden te bevestigen voor\n"
+"      <span class=\"backupname\">\"{{selection.backupname}}\"</span>, voer deze zin in:"
+
 #: scripts/controllers/ExportController.js:67
 msgid "To export without a passphrase, uncheck the \"Encrypt file\" box"
 msgstr ""
 "Om te exporteren zonder een wachtwoordzin, deselecteer het \"Versleutel "
 "bestand\" vakje"
 
-#: scripts/services/EditUriBuiltins.js:1253
+#: scripts/services/EditUriBuiltins.js:1231
 msgid ""
 "To prevent bucket naming conflicts, it is recommended to prepend your "
 "account ID to the bucket name. Prepend automatically?"
@@ -3128,44 +3271,39 @@ msgstr ""
 "account-ID vooraf te laten gaan door de bucketnaam. Automatisch vooraf laten"
 " gaan?"
 
-#: templates/settings.html:26
-msgid ""
-"To prevent various DNS based attacks, Duplicati limits the allowed hostnames"
-" to the ones listed here. Direct IP access and localhost is always allowed. "
-"Multiple hostnames can be supplied with a semicolon separator. If any of the"
-" allowed hostnames is an asterisk (*), all hostnames are allowed and this "
-"feature is disabled. If the field is empty, only IP address and localhost "
-"access is allowed."
-msgstr ""
-"Om verschillende op DNS gebaseerde aanvallen te voorkomen, beperkt Duplicati"
-" de toegestane hostnamen tot de hier genoemde. Directe IP-toegang en "
-"localhost zijn altijd toegestaan. Meerdere hostnamen kunnen worden opgegeven"
-" met een puntkomma als scheidingsteken. Als één van de toegestane hostnamen "
-"een asterisk (*) is, zijn alle hostnamen toegestaan en is deze functie "
-"uitgeschakeld. Als het veld leeg is, is toegang alleen toegestaan via het IP"
-" adres en localhost."
-
-#: scripts/controllers/RestoreController.js:34
+#: scripts/controllers/RestoreController.js:36
 msgid "Today"
 msgstr "Vandaag"
 
-#: scripts/directives/backupEditUri.js:172
+#: templates/backends/smb.html:3
+msgid "Transport"
+msgstr "Transport"
+
+#: scripts/directives/backupEditUri.js:174
 msgid "Trust host certificate?"
 msgstr "Vertrouw host certificaat?"
 
-#: scripts/directives/backupEditUri.js:86
+#: scripts/directives/backupEditUri.js:88
 msgid "Trust server certificate?"
 msgstr "Vertrouw server certificaat?"
 
-#: scripts/services/AppUtils.js:111
+#: templates/settings.html:141
+msgid ""
+"Try out the new features that we are working on. Test Backup &amp; Restore "
+"before using this in production environments."
+msgstr ""
+"Probeer de nieuwe functies waaraan we werken. Test Back-up en Herstel "
+"voordat u het in productieomgevingen gebruikt."
+
+#: scripts/services/AppUtils.js:123
 msgid "Tue"
 msgstr "Dinsdag"
 
-#: templates/restore.html:133
+#: templates/restore.html:145
 msgid "Type passphrase here."
 msgstr "Type hier de wachtwoordzin."
 
-#: templates/restore.html:57
+#: templates/restore.html:55
 msgid "Type to highlight files"
 msgstr "Typ om bestanden uit te lichten"
 
@@ -3203,7 +3341,7 @@ msgstr "Updaten met bestaande database"
 msgid "Uploaded files"
 msgstr "Geüploade bestanden"
 
-#: scripts/services/ServerStatus.js:45
+#: scripts/services/ServerStatus.js:50
 msgid "Uploading verification file …"
 msgstr "Uploaden controlebestand ..."
 
@@ -3226,15 +3364,32 @@ msgstr "Gebruikstatistieken"
 msgid "Usage statistics, warnings, errors, and crashes"
 msgstr "Gebruikstatistieken, waarschuwingen, fouten en crashes"
 
-#: templates/backends/generic.html:2 templates/backends/s3.html:2
+#: templates/backends/filejump.html:32
+msgid "Use API token authentication (recommended)"
+msgstr "Gebruik API-token voor authenticatie (aanbevolen)"
+
+#: templates/backends/generic.html:2 templates/backends/nextcloud.html:2
+#: templates/backends/s3.html:2
 msgid "Use SSL"
 msgstr "Gebruik SSL"
 
-#: scripts/controllers/EditBackupController.js:454
+#: scripts/controllers/EditBackupController.js:482
 msgid "Use existing database?"
 msgstr "Gebruik bestaande database?"
 
-#: scripts/controllers/EditBackupController.js:348
+#: index.html:254
+msgid "Use new UI"
+msgstr "Gebruik de nieuwe gebruikersinterface"
+
+#: templates/restore.html:157
+msgid "Use the Download button in the notification to get them."
+msgstr "Gebruik de downloadknop in de melding om ze op te halen."
+
+#: templates/backends/filejump.html:31
+msgid "Use username and password authentication"
+msgstr "Gebruik gebruikersnaam en wachtwoord voor authenticatie"
+
+#: scripts/controllers/EditBackupController.js:373
 msgid "Use weak passphrase"
 msgstr "Gebruik zwakke wachtwoordzin"
 
@@ -3242,7 +3397,7 @@ msgstr "Gebruik zwakke wachtwoordzin"
 msgid "Useless"
 msgstr "Waardeloos"
 
-#: scripts/directives/sourceFolderPicker.js:532
+#: scripts/directives/sourceFolderPicker.js:584
 msgid "User data"
 msgstr "Gebruikersgegevens"
 
@@ -3250,7 +3405,7 @@ msgstr "Gebruikersgegevens"
 msgid "User domain name"
 msgstr "Gebruikers domeinnaam"
 
-#: scripts/services/EditUriBuiltins.js:62
+#: scripts/services/EditUriBuiltins.js:63
 msgid "User has too many permissions"
 msgstr "Gebruiker heeft teveel permissies"
 
@@ -3258,22 +3413,30 @@ msgstr "Gebruiker heeft teveel permissies"
 msgid "User interface settings"
 msgstr "Gebruikersomgeving-instellingen"
 
-#: scripts/services/EditUriBuiltins.js:1110
-#: scripts/services/EditUriBuiltins.js:1200
-#: scripts/services/EditUriBuiltins.js:1332 templates/backends/file.html:29
+#: scripts/services/EditUriBuiltins.js:1090
+#: scripts/services/EditUriBuiltins.js:1178
+#: scripts/services/EditUriBuiltins.js:1310 templates/backends/file.html:27
 #: templates/backends/filejump.html:21 templates/backends/filen.html:7
 #: templates/backends/generic.html:18 templates/backends/idrive.html:7
 #: templates/backends/idrive.html:8 templates/backends/mega.html:7
-#: templates/backends/mega.html:8 templates/backends/openstack.html:30
-#: templates/backends/smb.html:38
+#: templates/backends/mega.html:8 templates/backends/nextcloud.html:13
+#: templates/backends/openstack.html:30 templates/backends/smb.html:38
 msgid "Username"
 msgstr "Gebruikersnaam"
 
-#: scripts/services/ServerStatus.js:60
+#: templates/backends/filejump.html:14
+msgid ""
+"Username and password authentication is not recommended and does not work with MFA/2FA enabled accounts.\n"
+"        Use the API token if possible."
+msgstr ""
+"Gebruikersnaam en wachtwoord voor authenticatie is niet aanbevolen en werkt niet met accounts waarbij MFA/2FA is ingeschakeld.\n"
+"        Gebruik indien mogelijk het API-token."
+
+#: scripts/services/ServerStatus.js:82
 msgid "Vacuuming database …"
 msgstr "Database opschonen ..."
 
-#: templates/addoredit.html:155
+#: templates/addoredit.html:153
 msgid "Validating …"
 msgstr "Valideren ..."
 
@@ -3290,19 +3453,23 @@ msgstr "Verifieer coderings-wachtwoordzin"
 msgid "Verify files"
 msgstr "Bestanden controleren"
 
-#: scripts/services/ServerStatus.js:37 scripts/services/ServerStatus.js:46
+#: scripts/services/ServerStatus.js:41 scripts/services/ServerStatus.js:51
 msgid "Verifying backend data …"
 msgstr "Controleren van backend gegevens ..."
 
-#: scripts/services/ServerStatus.js:62
+#: scripts/services/ServerStatus.js:83
 msgid "Verifying files …"
 msgstr "Controleren bestanden ..."
 
-#: scripts/services/ServerStatus.js:38 scripts/services/ServerStatus.js:50
+#: scripts/services/ServerStatus.js:40
+msgid "Verifying local database …"
+msgstr "Lokale database verifiëren ..."
+
+#: scripts/services/ServerStatus.js:42 scripts/services/ServerStatus.js:57
 msgid "Verifying remote data …"
 msgstr "Controleren remote gegevens ..."
 
-#: scripts/services/ServerStatus.js:57
+#: scripts/services/ServerStatus.js:64 scripts/services/ServerStatus.js:71
 msgid "Verifying restored files …"
 msgstr "Controleren herstelde bestanden ..."
 
@@ -3318,7 +3485,7 @@ msgstr "Erg sterk"
 msgid "Very weak"
 msgstr "Erg zwak"
 
-#: index.html:245
+#: index.html:236
 msgid "Visit us on"
 msgstr "Bezoek ons op"
 
@@ -3344,7 +3511,7 @@ msgstr "Wachten op het starten van de taak"
 msgid "Waiting for task to start …"
 msgstr "Wachten tot een taak begint …"
 
-#: scripts/services/ServerStatus.js:42
+#: scripts/services/ServerStatus.js:46 scripts/services/ServerStatus.js:78
 msgid "Waiting for upload to finish …"
 msgstr "Wachten op voltooien van upload ..."
 
@@ -3352,7 +3519,7 @@ msgstr "Wachten op voltooien van upload ..."
 msgid "Warnings, errors and crashes"
 msgstr "Waarschuwingen, fouten en crashes"
 
-#: templates/addoredit.html:54
+#: templates/addoredit.html:52
 msgid "We recommend that you encrypt all backups stored outside your system"
 msgstr ""
 "We raden aan dat u alle back-ups die buiten uw systeem worden opgeslagen "
@@ -3362,15 +3529,15 @@ msgstr ""
 msgid "Weak"
 msgstr "Zwak"
 
-#: scripts/controllers/EditBackupController.js:348
+#: scripts/controllers/EditBackupController.js:373
 msgid "Weak passphrase"
 msgstr "Zwakke wachtwoordzin"
 
-#: scripts/services/AppUtils.js:112
+#: scripts/services/AppUtils.js:124
 msgid "Wed"
 msgstr "Woensdag"
 
-#: scripts/services/AppUtils.js:98 templates/addoredit.html:354
+#: scripts/services/AppUtils.js:110 templates/addoredit.html:352
 msgid "Weeks"
 msgstr "Weken"
 
@@ -3378,34 +3545,34 @@ msgstr "Weken"
 msgid "Where do you want to restore from?"
 msgstr "Waar vandaan wilt u herstellen?"
 
-#: templates/restore.html:78
+#: templates/restore.html:81
 msgid "Where do you want to restore the files to?"
 msgstr "Waarheen wilt u de bestanden herstellen?"
 
-#: scripts/services/AppUtils.js:100 templates/addoredit.html:356
+#: scripts/services/AppUtils.js:112 templates/addoredit.html:354
 msgid "Years"
 msgstr "Jaren"
 
-#: scripts/controllers/AppController.js:189
+#: scripts/controllers/AppController.js:213
 #: scripts/controllers/DeleteController.js:99
-#: scripts/controllers/EditBackupController.js:157
-#: scripts/controllers/EditBackupController.js:167
-#: scripts/controllers/EditBackupController.js:454
-#: scripts/controllers/HomeController.js:22
+#: scripts/controllers/EditBackupController.js:161
+#: scripts/controllers/EditBackupController.js:171
+#: scripts/controllers/EditBackupController.js:482
+#: scripts/controllers/HomeController.js:37
 #: scripts/controllers/LocalDatabaseController.js:28
 #: scripts/controllers/LocalDatabaseController.js:72
 #: scripts/controllers/LocalDatabaseController.js:88
-#: scripts/directives/backupEditUri.js:130
-#: scripts/directives/backupEditUri.js:172
-#: scripts/directives/backupEditUri.js:86
-#: scripts/services/EditUriBackendConfig.js:73
-#: scripts/services/EditUriBuiltins.js:1253
-#: scripts/services/EditUriBuiltins.js:1269
-#: scripts/services/EditUriBuiltins.js:62
+#: scripts/directives/backupEditUri.js:132
+#: scripts/directives/backupEditUri.js:174
+#: scripts/directives/backupEditUri.js:88
+#: scripts/services/EditUriBackendConfig.js:83
+#: scripts/services/EditUriBuiltins.js:1231
+#: scripts/services/EditUriBuiltins.js:1247
+#: scripts/services/EditUriBuiltins.js:63
 msgid "Yes"
 msgstr "Ja"
 
-#: scripts/controllers/EditBackupController.js:363
+#: scripts/controllers/EditBackupController.js:388
 msgid "Yes, I have stored the passphrase safely"
 msgstr "Ja, ik heb de wachtwoordzin op een veilige plaats opgeborgen"
 
@@ -3413,15 +3580,15 @@ msgstr "Ja, ik heb de wachtwoordzin op een veilige plaats opgeborgen"
 msgid "Yes, I understand the risk"
 msgstr "Ja, ik begrijp het risico"
 
-#: scripts/controllers/EditBackupController.js:406
+#: scripts/controllers/EditBackupController.js:431
 msgid "Yes, I'm brave!"
 msgstr "Ja, ik ben dapper!"
 
-#: scripts/controllers/EditBackupController.js:397
+#: scripts/controllers/EditBackupController.js:422
 msgid "Yes, please break my backup!"
 msgstr "Ja, help mijn back-up om zeep!"
 
-#: scripts/controllers/RestoreController.js:35
+#: scripts/controllers/RestoreController.js:37
 msgid "Yesterday"
 msgstr "Gisteren"
 
@@ -3437,7 +3604,11 @@ msgstr ""
 msgid "You are currently running {{appname}} {{version}}"
 msgstr "U werkt momenteel met {{appname}} {{version}}"
 
-#: scripts/controllers/StateController.js:107
+#: templates/about.html:37
+msgid "You are running the latest version"
+msgstr "U gebruikt de nieuwste versie"
+
+#: scripts/controllers/StateController.js:136
 msgid ""
 "You can stop the backup after any file uploads currently in progress have "
 "finished. If you terminate the backup, the next run will need to recover "
@@ -3447,7 +3618,7 @@ msgstr ""
 "zijn, zijn voltooid. Als u de back-up beëindigt, zal de volgende uitvoering "
 "moeten herstellen van een mislukte back-up."
 
-#: scripts/controllers/StateController.js:116
+#: scripts/controllers/StateController.js:145
 msgid ""
 "You can stop the task immediately, or allow the process to continue its "
 "current file and then stop. If you terminate the task, the backup could be "
@@ -3457,7 +3628,7 @@ msgstr ""
 " voortzetten en dan stoppen. Als u de taak beëindigt, kan de back-up in een "
 "inconsistente staat achterblijven."
 
-#: scripts/controllers/EditBackupController.js:406
+#: scripts/controllers/EditBackupController.js:431
 msgid ""
 "You have changed the encryption mode. This may break stuff. You are "
 "encouraged to create a new backup instead"
@@ -3465,7 +3636,7 @@ msgstr ""
 "U hebt de versleutelingsmodus veranderd. Dit kan dingen kapotmaken. U wordt "
 "daarom aangemoedigd een nieuwe back-up aan te maken"
 
-#: scripts/controllers/EditBackupController.js:397
+#: scripts/controllers/EditBackupController.js:422
 msgid ""
 "You have changed the passphrase, which is not supported. You are encouraged "
 "to create a new backup instead."
@@ -3473,7 +3644,7 @@ msgstr ""
 "U hebt de wachtwoordzin aangepast, wat niet wordt ondersteund. U wordt "
 "daarom aangemoedigd een nieuwe back-up aan te maken."
 
-#: scripts/controllers/EditBackupController.js:433
+#: scripts/controllers/EditBackupController.js:458
 msgid ""
 "You have chosen not to encrypt the backup. Encryption is recommended for all"
 " data stored on a remote server."
@@ -3481,13 +3652,13 @@ msgstr ""
 "U hebt ervoor gekozen de back-up niet te versleutelen. Encryptie is "
 "aanbevolen voor alle gegevens die worden opgeslagen op een remote server."
 
-#: scripts/controllers/RestoreController.js:302
+#: scripts/controllers/RestoreController.js:317
 msgid "You have chosen to restore to a new location, but not entered one"
 msgstr ""
 "U koos voor terugzetten naar een nieuwe locatie, maar hebt geen locatie "
 "opgegeven"
 
-#: scripts/controllers/EditBackupController.js:363
+#: scripts/controllers/EditBackupController.js:388
 msgid ""
 "You have generated a strong passphrase. Make sure you have made a safe copy "
 "of the passphrase, as the data cannot be recovered if you lose the "
@@ -3497,97 +3668,97 @@ msgstr ""
 "veilige kopie heeft van de wachtwoordzin, omdat de gegevens niet hersteld "
 "kunnen worden als u de wachtwoordzin verliest."
 
-#: scripts/controllers/EditBackupController.js:263
+#: scripts/controllers/EditBackupController.js:288
 msgid "You must choose at least one source folder"
 msgstr "U moet tenminste één bronmap kiezen"
 
-#: scripts/services/EditUriBuiltins.js:1211
+#: scripts/services/EditUriBuiltins.js:1189
 msgid "You must enter a domain name to use v3 API"
 msgstr "Een domeinnaam moet worden opgegeven om v3 API te gebruiken"
 
-#: scripts/controllers/EditBackupController.js:243
+#: scripts/controllers/EditBackupController.js:268
 msgid "You must enter a name for the backup"
 msgstr "U moet een naam ingeven voor de back-up"
 
-#: scripts/controllers/EditBackupController.js:250
+#: scripts/controllers/EditBackupController.js:275
 msgid "You must enter a passphrase or disable encryption"
 msgstr "U moet een wachtwoordzin ingeven of versleuteling uitschakelen"
 
-#: scripts/services/EditUriBuiltins.js:1208
+#: scripts/services/EditUriBuiltins.js:1186
 msgid "You must enter a password to use v3 API"
 msgstr "Een wachtwoord moet worden opgegeven om v3 API te gebruiken"
 
-#: scripts/controllers/EditBackupController.js:299
+#: scripts/controllers/EditBackupController.js:324
 msgid "You must enter a positive number of backups to keep"
 msgstr ""
 "U moet een positief getal opgeven voor de hoeveelheid te bewaren back-ups"
 
-#: scripts/services/EditUriBuiltins.js:1214
+#: scripts/services/EditUriBuiltins.js:1192
 msgid "You must enter a tenant (aka project) name to use v3 API"
 msgstr ""
 "Een tenant (ofwel project) naam moet worden opgegeven om v3 API te gebruiken"
 " "
 
-#: scripts/services/EditUriBuiltins.js:1228
+#: scripts/services/EditUriBuiltins.js:1206
 msgid "You must enter a tenant name if you do not provide an API key"
 msgstr "U moet een tenant naam ingeven als u de API sleutel niet verstrekt"
 
-#: scripts/controllers/EditBackupController.js:292
+#: scripts/controllers/EditBackupController.js:317
 msgid "You must enter a valid duration for the time to keep backups"
 msgstr ""
 "U moet een geldige tijdsduur ingeven voor de tijd dat back-ups bewaard "
 "moeten worden"
 
-#: scripts/controllers/EditBackupController.js:309
+#: scripts/controllers/EditBackupController.js:334
 msgid "You must enter a valid retention policy string"
 msgstr "Er moet een geldige waarde voor retentiebeleid worden opgegeven"
 
-#: scripts/services/EditUriBuiltins.js:1225
+#: scripts/services/EditUriBuiltins.js:1203
 msgid "You must enter either a password or an API key"
 msgstr "U moet òf een wachtwoord, òf een API sleutel ingeven"
 
-#: scripts/services/EditUriBuiltins.js:1232
+#: scripts/services/EditUriBuiltins.js:1210
 msgid "You must enter either a password or an API key, not both"
 msgstr "U moet òf een wachtwoord, òf een API sleutel ingeven, niet beide"
 
-#: scripts/services/EditUriBackendConfig.js:122
+#: scripts/services/EditUriBackendConfig.js:132
 msgid "You must fill in the password"
 msgstr "U moet het wachtwoord invullen"
 
-#: scripts/services/EditUriBackendConfig.js:99
+#: scripts/services/EditUriBackendConfig.js:109
 msgid "You must fill in the server name or address"
 msgstr "U moet de servernaam of -adres invullen"
 
-#: scripts/services/EditUriBackendConfig.js:120
-#: scripts/services/EditUriBackendConfig.js:129
+#: scripts/services/EditUriBackendConfig.js:130
+#: scripts/services/EditUriBackendConfig.js:139
 msgid "You must fill in the username"
 msgstr "U moet de gebruikersnaam invullen"
 
-#: scripts/services/EditUriBackendConfig.js:85
+#: scripts/services/EditUriBackendConfig.js:95
 msgid "You must fill in {{field}}"
 msgstr "U moet {{field}} invullen"
 
-#: scripts/services/EditUriBuiltins.js:1204
+#: scripts/services/EditUriBuiltins.js:1182
 msgid "You must select or fill in the AuthURI"
 msgstr "U moet de AuthURI selecteren of invullen"
 
-#: scripts/services/EditUriBuiltins.js:1246
+#: scripts/services/EditUriBuiltins.js:1224
 msgid "You must select or fill in the server"
 msgstr "U moet de server selecteren of invullen"
 
-#: scripts/services/EditUriBackendConfig.js:106
+#: scripts/services/EditUriBackendConfig.js:116
 msgid "You must specify a path"
 msgstr "U moet een pad opgeven"
 
-#: scripts/services/EditUriBackendConfig.js:92
+#: scripts/services/EditUriBackendConfig.js:102
 msgid "You should fill in {{field}} {{reason}}"
 msgstr "U moet {{field}} {{reason}} invullen"
 
-#: templates/restore.html:144
+#: templates/restore.html:156
 msgid "Your files and folders have been restored successfully."
 msgstr "Uw bestanden en mappen zijn succesvol hersteld"
 
-#: scripts/controllers/EditBackupController.js:348
+#: scripts/controllers/EditBackupController.js:373
 msgid "Your passphrase is easy to guess. Consider changing passphrase."
 msgstr ""
 "Uw wachtwoordzin is eenvoudig te raden. Overweeg de wachtwoordzin te "
@@ -3597,35 +3768,35 @@ msgstr ""
 msgid "bucket/folder/subfolder"
 msgstr "bucket/map/submap"
 
-#: scripts/services/AppUtils.js:87
+#: scripts/services/AppUtils.js:99
 msgid "byte"
 msgstr "byte"
 
-#: scripts/services/AppUtils.js:120
+#: scripts/services/AppUtils.js:132
 msgid "byte/s"
 msgstr "byte/s"
 
-#: scripts/services/EditUriBuiltins.js:1400
+#: scripts/services/EditUriBuiltins.js:1362
 msgid "cos_app_id"
 msgstr "cos_app_id"
 
-#: scripts/services/EditUriBuiltins.js:1404
+#: scripts/services/EditUriBuiltins.js:1366
 msgid "cos_bucket"
 msgstr "cos_bucket"
 
-#: scripts/services/EditUriBuiltins.js:1403
+#: scripts/services/EditUriBuiltins.js:1365
 msgid "cos_region"
 msgstr "cos_region"
 
-#: scripts/services/EditUriBuiltins.js:1401
+#: scripts/services/EditUriBuiltins.js:1363
 msgid "cos_secret_id"
 msgstr "cos_secret_id"
 
-#: scripts/services/EditUriBuiltins.js:1402
+#: scripts/services/EditUriBuiltins.js:1364
 msgid "cos_secret_key"
 msgstr "cos_secret_key"
 
-#: templates/addoredit.html:272 templates/addoredit.html:357
+#: templates/addoredit.html:270 templates/addoredit.html:355
 #: templates/advancedoptionseditor.html:29
 #: templates/advancedoptionseditor.html:36
 msgid "custom"
@@ -3639,23 +3810,23 @@ msgstr "mislukt"
 msgid "local repository, leave empty for local"
 msgstr "lokale opslagplaats, laat leeg voor local"
 
-#: scripts/services/EditUriBuiltins.js:1413
+#: scripts/services/EditUriBuiltins.js:1375
 msgid "oss_access_key_id"
 msgstr "oss_access_key_id"
 
-#: scripts/services/EditUriBuiltins.js:1414
+#: scripts/services/EditUriBuiltins.js:1376
 msgid "oss_access_key_secret"
 msgstr "oss_access_key_secret"
 
-#: scripts/services/EditUriBuiltins.js:1416
+#: scripts/services/EditUriBuiltins.js:1378
 msgid "oss_bucket_name"
 msgstr "oss_bucket_name"
 
-#: scripts/services/EditUriBuiltins.js:1412
+#: scripts/services/EditUriBuiltins.js:1374
 msgid "oss_endpoint"
 msgstr "oss_endpoint"
 
-#: scripts/services/EditUriBuiltins.js:1415
+#: scripts/services/EditUriBuiltins.js:1377
 msgid "oss_region"
 msgstr "oss_region"
 
@@ -3679,11 +3850,11 @@ msgstr "externe opslagplaats, bijv. remote"
 msgid "resume now"
 msgstr "nu hervatten"
 
-#: scripts/services/EditUriBuiltins.js:1363
+#: scripts/services/EditUriBuiltins.js:1325
 msgid "storj_shared_access"
 msgstr "storj_shared_access"
 
-#: scripts/services/EditUriBuiltins.js:1181
+#: scripts/services/EditUriBuiltins.js:1159
 msgid "unless you are explicitly specifying --group-id"
 msgstr "tenzij u expliciet --group-id opgeeft"
 
@@ -3700,17 +3871,17 @@ msgstr ""
 "href=\"{{websitelink}}\">{{websitename}}</a>. {{appname}} is gelicenseerd "
 "onder de <a href=\"{{licenselink}}\">{{licensename}}</a>."
 
-#: templates/about.html:53
+#: templates/about.html:55
 msgid ""
 "{{brandingService.appName}} is using the following third party libraries:"
 msgstr ""
 "{{brandingService.appName}} gebruikt de volgende bibliotheken van derden:"
 
-#: scripts/controllers/StateController.js:53
+#: scripts/controllers/StateController.js:55
 msgid "{{files}} files ({{size}}) to go {{speed_txt}}"
 msgstr "{{files}} bestanden ({{size}}) te gaan {{speed_txt}}"
 
-#: templates/home.html:101 templates/restorewizard.html:23
+#: templates/home.html:111 templates/restorewizard.html:23
 msgid "{{item.Backup.Metadata.TargetSizeString}} / {{$count}} Version"
 msgid_plural "{{item.Backup.Metadata.TargetSizeString}} / {{$count}} Versions"
 msgstr[0] "{{item.Backup.Metadata.TargetSizeString}} / {{$count}} Versie"
@@ -3729,6 +3900,6 @@ msgstr "{{number}} Uur"
 msgid "{{number}} Minutes"
 msgstr "{{number}} Minuten"
 
-#: templates/home.html:81
+#: templates/home.html:82 templates/home.html:88
 msgid "{{time}} (took {{duration}})"
 msgstr "{{time}} (duurde {{duration}})"

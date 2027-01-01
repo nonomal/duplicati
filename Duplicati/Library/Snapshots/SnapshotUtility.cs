@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -25,6 +25,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.Versioning;
 using Duplicati.Library.Common.IO;
+using Duplicati.Library.Interface;
+using Duplicati.Library.Snapshots.MacOS;
 
 namespace Duplicati.Library.Snapshots
 {
@@ -36,19 +38,25 @@ namespace Duplicati.Library.Snapshots
         /// <summary>
         /// Loads a snapshot implementation for the current OS
         /// </summary>
-        /// <param name="paths">The list of paths to create snapshots of</param>
+        /// <param name="paths">The list of source paths to create snapshots of</param>
+        /// <param name="extraSnapshotPaths">Paths that are not sources, but must be readable through the snapshot (e.g. the files a source provider reads); they only decide which volumes are snapshotted</param>
         /// <param name="options">A set of commandline options</param>
         /// <param name="followSymlinks">Whether to follow symlinks</param>
         /// <returns>The ISnapshotService implementation</returns>
-        public static ISnapshotService CreateSnapshot(IEnumerable<string> paths, Dictionary<string, string> options, bool followSymlinks)
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static ISnapshotService CreateSnapshot(IEnumerable<string> paths, IEnumerable<string> extraSnapshotPaths, Dictionary<string, string?> options, bool followSymlinks)
         {
             if (OperatingSystem.IsLinux())
             {
-                return CreateLinuxSnapshot(paths, followSymlinks);
+                return CreateLinuxSnapshot(paths, extraSnapshotPaths, followSymlinks);
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                return CreateMacOSSnapshot(paths, extraSnapshotPaths, followSymlinks);
             }
             else if (OperatingSystem.IsWindows())
             {
-                return CreateWindowsSnapshot(paths, options, followSymlinks);
+                return CreateWindowsSnapshot(paths, extraSnapshotPaths, options, followSymlinks);
             }
             else
             {
@@ -62,13 +70,22 @@ namespace Duplicati.Library.Snapshots
         /// <param name="paths">The list of paths to create snapshots of</param>
         /// <param name="ignoreAdvisoryLocking">Flag to ignore advisory locking</param>
         /// <param name="followSymlinks">Whether to follow symlinks</param>
+        /// <param name="useSeBackup">Whether to use SeBackupPrivilege on Windows</param>
+        /// <param name="macOSPhotosHandling">Whether to handle MacOS Photos libraries specially</param>
+        /// <param name="photosLibraryPath">The user specified MacOS Photos library path</param>
+        /// <param name="enableAdsBackup">Whether to backup alternate data streams on Windows</param>
         /// <returns>The ISnapshotService implementation</returns>
-        public static ISnapshotService CreateNoSnapshot(IEnumerable<string> paths, bool ignoreAdvisoryLocking, bool followSymlinks)
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static ISnapshotService CreateNoSnapshot(IEnumerable<string> paths, bool ignoreAdvisoryLocking, bool followSymlinks, bool useSeBackup, bool enableAdsBackup, MacOSPhotosHandling macOSPhotosHandling, string? photosLibraryPath)
         {
-            if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+            // MacOS implementation only handles photo libraries specially if requested
+            // Otherwise, it behaves like the Linux implementation
+            if (OperatingSystem.IsMacOS())
+                return new NoSnapshotMacOS(paths, ignoreAdvisoryLocking, followSymlinks, macOSPhotosHandling, photosLibraryPath);
+            else if (OperatingSystem.IsLinux())
                 return new NoSnapshotLinux(paths, ignoreAdvisoryLocking, followSymlinks);
             else if (OperatingSystem.IsWindows())
-                return new NoSnapshotWindows(paths, followSymlinks);
+                return new NoSnapshotWindows(paths, followSymlinks, useSeBackup, enableAdsBackup);
             else
                 throw new NotSupportedException("Unsupported Operating System");
 
@@ -76,34 +93,49 @@ namespace Duplicati.Library.Snapshots
 
         // The two loader methods below guard against the type system attempting to load types
         // related to the OS specific implementations which may not be present for
-        // the operation system we are not running on (i.e. prevent loading AlphaVSS on Linux)
+        // the operation system we are not running on (i.e. prevent loading the Windows modules on Linux)
 
         /// <summary>
         /// Loads a snapshot implementation for Linux
         /// </summary>
         /// <param name="folders">The list of folders to create snapshots of</param>
+        /// <param name="extraSnapshotPaths">Paths that are not sources, but must be readable through the snapshot (e.g. the files a source provider reads); they only decide which volumes are snapshotted</param>
         /// <param name="followSymlinks">Whether to follow symlinks</param>
         /// <returns>The ISnapshotService implementation</returns>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         [SupportedOSPlatform("linux")]
-        [SupportedOSPlatform("macOS")]
-        private static ISnapshotService CreateLinuxSnapshot(IEnumerable<string> folders, bool followSymlinks)
+        private static ISnapshotService CreateLinuxSnapshot(IEnumerable<string> folders, IEnumerable<string> extraSnapshotPaths, bool followSymlinks)
         {
-            return new LinuxSnapshot(folders, followSymlinks);
+            return new LinuxSnapshot(folders, extraSnapshotPaths, followSymlinks);
+        }
+
+        /// <summary>
+        /// Loads a snapshot implementation for macOS
+        /// </summary>
+        /// <param name="folders">The list of folders to create snapshots of</param>
+        /// <param name="extraSnapshotPaths">Paths that are not sources, but must be readable through the snapshot (e.g. the files a source provider reads); they only decide which volumes are snapshotted</param>
+        /// <param name="followSymlinks">Whether to follow symlinks</param>
+        /// <returns>The ISnapshotService implementation</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        [SupportedOSPlatform("macOS")]
+        private static ISnapshotService CreateMacOSSnapshot(IEnumerable<string> folders, IEnumerable<string> extraSnapshotPaths, bool followSymlinks)
+        {
+            return new MacOSSnapshot(folders, extraSnapshotPaths, followSymlinks);
         }
 
         /// <summary>
         /// Loads a snapshot implementation for Windows
         /// </summary>
         /// <param name="folders">The list of folders to create snapshots of</param>
+        /// <param name="extraSnapshotPaths">Paths that are not sources, but must be readable through the snapshot (e.g. the files a source provider reads); they only decide which volumes are snapshotted</param>
         /// <param name="options">A set of commandline options</param>
         /// <param name="followSymlinks">Whether to follow symlinks</param>
         /// <returns>The ISnapshotService implementation</returns>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         [SupportedOSPlatform("windows")]
-        private static ISnapshotService CreateWindowsSnapshot(IEnumerable<string> folders, Dictionary<string, string> options, bool followSymlinks)
+        private static ISnapshotService CreateWindowsSnapshot(IEnumerable<string> folders, IEnumerable<string> extraSnapshotPaths, Dictionary<string, string?> options, bool followSymlinks)
         {
-            return new WindowsSnapshot(folders, options, followSymlinks);
+            return new WindowsSnapshot(folders, extraSnapshotPaths, options, followSymlinks);
         }
 
         /// <summary>
@@ -130,7 +162,7 @@ namespace Duplicati.Library.Snapshots
         /// <returns>Whether the path is a symlink</returns>
         public static bool IsSymlink(this ISystemIO systemIO, string path)
         {
-            return systemIO.IsSymlink(path, systemIO.GetFileAttributes(path));
+            return systemIO.IsSymlink(path, systemIO.GetFileAttributes(new PathString(path)));
         }
 
         /// <summary>
@@ -146,7 +178,7 @@ namespace Duplicati.Library.Snapshots
             // For example, on Windows 10 Fall Creator's Update, the OneDrive folder (and all subfolders)
             // are reparse points, which allows the folder to hook into the OneDrive service and download things on-demand.
             // If we can't find a symlink target for the current path, we won't treat it as a symlink.
-            return (attributes & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint && !string.IsNullOrEmpty(systemIO.GetSymlinkTarget(path));
+            return (attributes & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint && !string.IsNullOrEmpty(systemIO.GetSymlinkTarget(new PathString(path)));
         }
     }
 }

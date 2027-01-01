@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -66,7 +66,7 @@ namespace ZipFileDebugger
                     using (var filestream = System.IO.File.Open(file, FileMode.Open, FileAccess.Read,
                         FileShare.None))
                     {
-                        using (var zr = new Duplicati.Library.Compression.FileArchiveZip(filestream, ArchiveMode.Read, opts))
+                        using (var zr = new Duplicati.Library.Compression.ZipCompression.FileArchiveZip(filestream, ArchiveMode.Read, opts))
                         {
                             var files = zr.ListFilesWithSize(null).ToArray();
                             Console.WriteLine("Found {0} files in archive, testing read-ability for each",

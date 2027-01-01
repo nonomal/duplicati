@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2025, The Duplicati Team
+﻿// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -32,11 +32,11 @@ namespace Duplicati.Library.Localization
         /// <summary>
         /// The current culture, using an async local to keep the call context
         /// </summary>
-        private static readonly AsyncLocal<string> _currentCulture = new();
+        private static readonly AsyncLocal<string?> _currentCulture = new();
         /// <summary>
         /// The previous context
         /// </summary>
-        private readonly string m_prev;
+        private readonly string? m_prev;
 
         /// <summary>
         /// Flag to prevent double dispose
@@ -58,7 +58,7 @@ namespace Duplicati.Library.Localization
         /// <summary>
         /// Returns the current culture value for the call context
         /// </summary>
-        public static string Current => _currentCulture.Value;
+        public static string? Current => _currentCulture.Value;
 
         /// <summary>
         /// Releases all resource used by the <see cref="T:Duplicati.Library.Localization.LocalizationContext"/> object.

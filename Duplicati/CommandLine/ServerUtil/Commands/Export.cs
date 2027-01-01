@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,35 +20,70 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System.CommandLine;
-using System.CommandLine.NamingConventionBinder;
 
 namespace Duplicati.CommandLine.ServerUtil.Commands;
 
 public static class Export
 {
-    public static Command Create() =>
-        new Command("export", "Export a backup configuration")
+    public static Command Create()
+    {
+        var backupsArgument = new Argument<string[]>("backups")
         {
-            new Argument<string[]>("backups", "The backup id or name to export, use 'all' to export all backups") {
-                Arity = ArgumentArity.OneOrMore
-            },
+            Description = "The backup id or name to export, use 'all' to export all backups",
+            Arity = ArgumentArity.OneOrMore
+        };
+        var encryptionPassphraseOption = new Option<string?>("--encryption-passphrase")
+        {
+            Description = "The passphrase to use for encrypting the backup configuration",
+            DefaultValueFactory = _ => null
+        };
+        var exportPasswordsOption = new Option<bool?>("--export-passwords")
+        {
+            Description = "Flag toggling the inclusion of sensitive values, such as passwords, defaults to true if a passphrase is supplied",
+            DefaultValueFactory = _ => null
+        };
+        var overwriteOption = new Option<bool>("--overwrite")
+        {
+            Description = "Flag toggling the overwriting of existing files"
+        };
+        var unencryptedOption = new Option<bool>("--unencrypted")
+        {
+            Description = "Flag toggling unencrypted export of configurations"
+        };
+        var destinationOption = new Option<DirectoryInfo>("--destination")
+        {
+            Description = "The folder where the backup configuration should be exported to",
+            DefaultValueFactory = _ => new DirectoryInfo(Directory.GetCurrentDirectory())
+        };
 
-            new Option<string?>(name: "--encryption-passphrase", description: "The passphrase to use for encrypting the backup configuration", getDefaultValue: () => null),
-            new Option<bool?>(name: "--export-passwords", description: "Flag toggling the inclusion of sensitive values, such as passwords, defaults to true if a passphrase is supplied", getDefaultValue: () => null),
-            new Option<bool>(name: "--overwrite", description: "Flag toggling the overwriting of existing files", getDefaultValue: () => false),
-            new Option<bool>(name: "--unencrypted", description: "Flag toggling unencrypted export of configurations", getDefaultValue: () => false),
-            new Option<DirectoryInfo>(name: "--destination", description: "The folder where the backup configuration should be exported to", getDefaultValue: () => new DirectoryInfo(Directory.GetCurrentDirectory()))
-        }
-        .WithHandler(CommandHandler.Create<Settings, OutputInterceptor, string[], string?, bool?, bool, bool, DirectoryInfo>(async (settings, output, backups, encryptionPassphrase, exportPasswords, overwrite, unencrypted, destination) =>
+        var cmd = new Command("export", "Export a backup configuration")
         {
+            backupsArgument,
+            encryptionPassphraseOption,
+            exportPasswordsOption,
+            overwriteOption,
+            unencryptedOption,
+            destinationOption
+        };
+        cmd.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var settings = SettingsBinder.GetSettings(parseResult);
+            var output = OutputInterceptorBinder.GetConsoleInterceptor(parseResult);
+            var backups = parseResult.GetValue(backupsArgument) ?? [];
+            var encryptionPassphrase = parseResult.GetValue(encryptionPassphraseOption);
+            var exportPasswords = parseResult.GetValue(exportPasswordsOption);
+            var overwrite = parseResult.GetValue(overwriteOption);
+            var unencrypted = parseResult.GetValue(unencryptedOption);
+            var destination = parseResult.GetValue(destinationOption)!;
+
             if (!destination.Exists)
             {
                 output.AppendConsoleMessage($"Creating destination folder {destination.FullName}");
                 destination.Create();
             }
 
-            var connection = await settings.GetConnection(output);
-            var serverbackups = await connection.ListBackups();
+            var connection = await settings.GetConnectionAsync(output);
+            var serverbackups = await connection.ListBackupsAsync();
             var includeAllBackups = backups.Any(x => string.Equals(x, "all", StringComparison.OrdinalIgnoreCase));
             var targetbackups = serverbackups.Where(b => includeAllBackups || backups.Any(x => b.Name.Contains(x, StringComparison.OrdinalIgnoreCase)) || backups.Contains(b.ID.ToString())).ToArray();
             if (targetbackups.Length == 0)
@@ -75,7 +110,7 @@ public static class Export
                 {
                     if (output.JsonOutputMode)
                         throw new UserReportedException("No passphrase provided in json mode, cannot proceed");
-                    encryptionPassphrase = HelperMethods.ReadPasswordFromConsole("Please provide a passphrase to encrypt the backup configuration: ");
+                    encryptionPassphrase = Library.Utility.Utility.ReadSecretFromConsole("Please provide a passphrase to encrypt the backup configuration: ");
                     if (string.IsNullOrWhiteSpace(encryptionPassphrase))
                         throw new UserReportedException("No passphrase provided, use --unencrypted to export unencrypted configurations");
                 }
@@ -83,7 +118,7 @@ public static class Export
                 if (settings.SecretProvider != null)
                 {
                     var opts = new Dictionary<string, string?> { { "password", encryptionPassphrase } };
-                    await settings.ReplaceSecrets(opts).ConfigureAwait(false);
+                    await settings.ReplaceSecretsAsync(opts).ConfigureAwait(false);
                     encryptionPassphrase = opts["password"]!;
                 }
 
@@ -93,21 +128,21 @@ public static class Export
             output.AppendConsoleMessage($"Exporting {targetbackups.Length} backup{(targetbackups.Length == 1 ? "" : "s")} to {destination.FullName}");
 
             List<dynamic> exportedBackups = [];
-            
+
             foreach (var backup in targetbackups)
             {
                 var name = backup.Name;
                 foreach (var c in Path.GetInvalidFileNameChars())
                     name = name.Replace(c, '_');
 
-                var file = new FileInfo(Path.Combine(destination.FullName, $"{backup.ID}-{backup.Name}.json{(unencrypted ? "" : ".aes")}"));
+                var file = new FileInfo(Path.Combine(destination.FullName, $"{backup.ID}-{name}.json{(unencrypted ? "" : ".aes")}"));
                 if (file.Exists && !overwrite)
                 {
                     output.AppendConsoleMessage($"Skipping existing file {file.FullName}, use --overwrite to force");
                     continue;
                 }
 
-                await using (var s = await connection.ExportBackup(backup.ID, encryptionPassphrase, exportPasswords.Value))
+                await using (var s = await connection.ExportBackupAsync(backup.ID, encryptionPassphrase, exportPasswords.Value))
                 await using (var fs = file.Create())
                     await s.CopyToAsync(fs);
                 exportedBackups.Add(new { Id = backup.ID, Name = backup.Name, File = file.FullName });
@@ -115,6 +150,7 @@ public static class Export
             }
             output.AppendCustomObject("ExportedBackups", exportedBackups);
             output.SetResult(true);
-            
-        }));
+        });
+        return cmd;
+    }
 }

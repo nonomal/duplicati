@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -22,6 +22,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.Versioning;
@@ -48,35 +49,44 @@ namespace Duplicati.Library.Snapshots
         public static readonly string LOGTAG = Logging.Log.LogTagFromType(typeof(WindowsSnapshot));
 
         /// <summary>
-        /// This is a lookup, mapping each source folder to the corresponding snapshot
+        /// This is a lookup, mapping each source folder, and each extra snapshot path, to the corresponding snapshot
         /// </summary>
         private readonly List<KeyValuePair<string, SnapShot>> m_entries;
 
         /// <summary>
+        /// The source folders, which are the entries that are enumerated
+        /// </summary>
+        private readonly List<string> m_sourceEntries;
+
+        /// <summary>
         /// This is the list of the snapshots we have created, which must be disposed
         /// </summary>
-        private List<SnapShot> m_snapShots;
+        private List<SnapShot>? m_snapShots;
 
         /// <summary>
         /// Constructs a new snapshot module using LVM
         /// </summary>
         /// <param name="sources">The list of folders to create snapshots for</param>
+        /// <param name="extraSnapshotPaths">Paths that are not sources, but must be readable through the snapshot</param>
         /// <param name="followSymlinks">A flag indicating if symlinks should be followed</param>
-        public LinuxSnapshot(IEnumerable<string> sources, bool followSymlinks)
+        public LinuxSnapshot(IEnumerable<string> sources, IEnumerable<string> extraSnapshotPaths, bool followSymlinks)
             : base(followSymlinks)
         {
             try
             {
                 m_entries = new List<KeyValuePair<string, SnapShot>>();
+                m_sourceEntries = sources.ToList();
 
                 // Make sure we do not create more snapshots than we have to
                 var snaps = new Dictionary<string, SnapShot>();
-                foreach (var path in sources)
+                foreach (var path in m_sourceEntries.Concat(extraSnapshotPaths))
                 {
                     var tmp = new SnapShot(path);
-                    if (!snaps.TryGetValue(tmp.DeviceName, out var snap))
+                    // The constructor finds the device or throws
+                    var device = tmp.DeviceName ?? throw new InvalidOperationException();
+                    if (!snaps.TryGetValue(device, out var snap))
                     {
-                        snaps.Add(tmp.DeviceName, tmp);
+                        snaps.Add(device, tmp);
                         snap = tmp;
                     }
 
@@ -110,7 +120,7 @@ namespace Duplicati.Library.Snapshots
         /// <summary>
         /// Gets the source folders
         /// </summary>
-        public override IEnumerable<string> SourceEntries => m_entries.Select(x => x.Key);
+        public override IEnumerable<string> SourceEntries => m_sourceEntries;
 
         /// <summary>
         /// Enumerates the root source files and folders
@@ -121,9 +131,9 @@ namespace Duplicati.Library.Snapshots
             foreach (var sourceEntry in SourceEntries)
             {
                 if (DirectoryExists(sourceEntry) || sourceEntry.EndsWith(System.IO.Path.DirectorySeparatorChar))
-                    yield return new SnapshotSourceFileEntry(this, Util.AppendDirSeparator(sourceEntry), true, true);
+                    yield return new SnapshotSourceFileEntry(this, Util.AppendDirSeparator(sourceEntry), true, true, false, null);
                 else
-                    yield return new SnapshotSourceFileEntry(this, sourceEntry, false, true);
+                    yield return new SnapshotSourceFileEntry(this, sourceEntry, false, true, false, null);
             }
         }
 
@@ -178,12 +188,12 @@ namespace Duplicati.Library.Snapshots
             /// <summary>
             /// Gets a value representing the volume on which the folder resides
             /// </summary>
-            public string DeviceName { get; private set; }
+            public string? DeviceName { get; private set; }
 
             /// <summary>
             /// Gets the path where the snapshot is mounted
             /// </summary>
-            public string SnapshotPath { get; private set; }
+            public string? SnapshotPath { get; private set; }
 
             /// <summary>
             /// Gets the path the source disk is originally mounted
@@ -230,7 +240,7 @@ namespace Duplicati.Library.Snapshots
             /// <returns>The local path</returns>
             public string ConvertToLocalPath(string snapshotPath)
             {
-                if (!snapshotPath.StartsWith(SnapshotPath, StringComparison.Ordinal))
+                if (SnapshotPath == null || !snapshotPath.StartsWith(SnapshotPath, StringComparison.Ordinal))
                     throw new InvalidOperationException();
 
                 return MountPoint + snapshotPath.Substring(SnapshotPath.Length);
@@ -258,7 +268,7 @@ namespace Duplicati.Library.Snapshots
 
                 try
                 {
-                    var p = Process.Start(inf);
+                    var p = Process.Start(inf) ?? throw new InvalidOperationException("The process was not started");
 
                     //Allow up 20 seconds for the execution
                     if (!p.WaitForExit(30 * 1000))
@@ -288,6 +298,7 @@ namespace Duplicati.Library.Snapshots
             /// <summary>
             /// Finds the LVM id of the volume id where the folder is placed
             /// </summary>
+            [MemberNotNull(nameof(MountPoint), nameof(DeviceName))]
             private void Initialize(string folder)
             {
                 //Figure out what logical volume the path is located on
@@ -359,7 +370,7 @@ namespace Duplicati.Library.Snapshots
         {
             var snap = FindSnapshotByLocalPath(localFolderPath);
 
-            var tmp = System.IO.Directory.GetDirectories(snap.ConvertToSnapshotPath(localFolderPath));
+            var tmp = RawPathIO.GetDirectories(snap.ConvertToSnapshotPath(localFolderPath));
             for (var i = 0; i < tmp.Length; i++)
                 tmp[i] = snap.ConvertToLocalPath(tmp[i]);
 
@@ -377,7 +388,7 @@ namespace Duplicati.Library.Snapshots
         {
             var snap = FindSnapshotByLocalPath(localFolderPath);
 
-            var tmp = System.IO.Directory.GetFiles(snap.ConvertToSnapshotPath(localFolderPath));
+            var tmp = RawPathIO.GetFiles(snap.ConvertToSnapshotPath(localFolderPath));
             for (var i = 0; i < tmp.Length; i++)
                 tmp[i] = snap.ConvertToLocalPath(tmp[i]);
             return tmp;
@@ -390,17 +401,9 @@ namespace Duplicati.Library.Snapshots
         /// <returns>The matching snapshot</returns>
         private SnapShot FindSnapshotByLocalPath(string localPath)
         {
-            KeyValuePair<string, SnapShot>? best = null;
-            foreach (var s in m_entries)
-            {
-                if (localPath.StartsWith(s.Key, StringComparison.Ordinal) && (best == null || s.Key.Length > best.Value.Key.Length))
-                {
-                    best = s;
-                }
-            }
-
-            if (best != null)
-                return best.Value.Value;
+            var match = SnapshotLookup.FindByLocalPath(m_entries, localPath);
+            if (match != null)
+                return match;
 
             var sb = new StringBuilder();
             sb.Append(Environment.NewLine);
@@ -420,9 +423,9 @@ namespace Duplicati.Library.Snapshots
         /// <returns>Snapshot containing snapshotPath</returns>
         private SnapShot FindSnapshotBySnapshotPath(string snapshotPath)
         {
-            foreach (var snap in m_snapShots)
+            foreach (var snap in m_snapShots ?? throw new ObjectDisposedException(GetType().Name))
             {
-                if (snapshotPath.StartsWith(snap.SnapshotPath, StringComparison.Ordinal))
+                if (snap.SnapshotPath != null && snapshotPath.StartsWith(snap.SnapshotPath, StringComparison.Ordinal))
                     return snap;
             }
 
@@ -440,7 +443,7 @@ namespace Duplicati.Library.Snapshots
         /// <returns>The last write time of the file</returns>
         public override DateTime GetLastWriteTimeUtc(string localPath)
         {
-            return System.IO.File.GetLastWriteTimeUtc(ConvertToSnapshotPath(localPath));
+            return SystemIO.IO_OS.FileGetLastWriteTimeUtc(new PathString(ConvertToSnapshotPath(localPath)));
         }
 
         /// <summary>
@@ -450,7 +453,7 @@ namespace Duplicati.Library.Snapshots
         /// <returns>The last write time of the file</returns>
         public override DateTime GetCreationTimeUtc(string localPath)
         {
-            return System.IO.File.GetLastWriteTimeUtc(ConvertToSnapshotPath(localPath));
+            return SystemIO.IO_OS.FileGetLastWriteTimeUtc(new PathString(ConvertToSnapshotPath(localPath)));
         }
 
         /// <summary>
@@ -460,7 +463,7 @@ namespace Duplicati.Library.Snapshots
         /// <returns>An open filestream that can be read</returns>
         public override System.IO.Stream OpenRead(string localPath)
         {
-            return System.IO.File.OpenRead(ConvertToSnapshotPath(localPath));
+            return SystemIO.IO_OS.FileOpenRead(new PathString(ConvertToSnapshotPath(localPath)));
         }
 
         /// <summary>
@@ -470,7 +473,7 @@ namespace Duplicati.Library.Snapshots
         /// <returns>The length of the file</returns>
         public override long GetFileSize(string localPath)
         {
-            return new System.IO.FileInfo(ConvertToSnapshotPath(localPath)).Length;
+            return SystemIO.IO_OS.FileLength(new PathString(ConvertToSnapshotPath(localPath)));
         }
 
         /// <summary>
@@ -480,7 +483,7 @@ namespace Duplicati.Library.Snapshots
         /// <param name="localPath">The file or folder to examine</param>
         public override System.IO.FileAttributes GetAttributes(string localPath)
         {
-            return System.IO.File.GetAttributes(ConvertToSnapshotPath(localPath));
+            return SystemIO.IO_OS.GetFileAttributes(new PathString(ConvertToSnapshotPath(localPath)));
         }
 
         /// <summary>
@@ -488,10 +491,14 @@ namespace Duplicati.Library.Snapshots
         /// </summary>
         /// <param name="localPath">The file or folder to examine</param>
         /// <returns>The symlink target</returns>
-        public override string GetSymlinkTarget(string localPath)
+        public override string? GetSymlinkTarget(string localPath)
         {
-            return SystemIO.IO_OS.GetSymlinkTarget(ConvertToSnapshotPath(localPath));
+            return SystemIO.IO_OS.GetSymlinkTarget(new PathString(ConvertToSnapshotPath(localPath)));
         }
+
+        /// <inheritdoc />
+        public override IReadOnlyCollection<string>? GetExtendedAttributeKeys(string localPath, bool isSymlink)
+            => SystemIOLinux.GetExtendedAttributeKeys(new PathString(ConvertToSnapshotPath(localPath)), isSymlink, FollowSymlinks);
 
         /// <summary>
         /// Gets the metadata for the given file or folder
@@ -499,21 +506,22 @@ namespace Duplicati.Library.Snapshots
         /// <returns>The metadata for the given file or folder</returns>
         /// <param name="localPath">The file or folder to examine</param>
         /// <param name="isSymlink">A flag indicating if the target is a symlink</param>
-        public override Dictionary<string, string> GetMetadata(string localPath, bool isSymlink)
+        public override Dictionary<string, string?> GetMetadata(string localPath, bool isSymlink)
         {
-            return SystemIO.IO_OS.GetMetadata(ConvertToSnapshotPath(localPath), isSymlink, FollowSymlinks);
+            return SystemIO.IO_OS.GetMetadata(new PathString(ConvertToSnapshotPath(localPath)), isSymlink, FollowSymlinks)!;
         }
 
         /// <summary>
-        /// Gets a value indicating if the path points to a block device
+        /// Gets a value indicating if the path points to a special file: anything that is not a
+        /// regular file, a folder or a symlink, so block and character devices, FIFOs and sockets
         /// </summary>
-        /// <returns><c>true</c> if this instance is a block device; otherwise, <c>false</c>.</returns>
+        /// <returns><c>true</c> if the path is a special file; otherwise, <c>false</c>.</returns>
         /// <param name="localPath">The file or folder to examine</param>
-        public override bool IsBlockDevice(string localPath)
+        public override bool IsSpecialFile(string localPath)
         {
             try
             {
-                var n = PosixFile.GetFileType(SystemIOLinux.NormalizePath(localPath));
+                var n = PosixFile.GetFileType(new PathString(SystemIOLinux.NormalizePath(localPath)));
                 switch (n)
                 {
                     case PosixFile.FileType.Directory:
@@ -526,7 +534,7 @@ namespace Duplicati.Library.Snapshots
             }
             catch
             {
-                if (!System.IO.File.Exists(SystemIOLinux.NormalizePath(localPath)))
+                if (!SystemIO.IO_OS.FileExists(new PathString(SystemIOLinux.NormalizePath(localPath))))
                     return false;
 
                 throw;
@@ -538,17 +546,24 @@ namespace Duplicati.Library.Snapshots
         /// </summary>
         /// <returns>The hardlink ID</returns>
         /// <param name="localPath">The file or folder to examine</param>
-        public override string HardlinkTargetID(string localPath)
+        public override string? HardlinkTargetID(string localPath)
         {
             var snapshotPath = ConvertToSnapshotPath(localPath);
 
-            if (PosixFile.GetHardlinkCount(snapshotPath) <= 1)
+            if (PosixFile.GetHardlinkCount(new PathString(snapshotPath)) <= 1)
                 return null;
 
-            return PosixFile.GetInodeTargetID(snapshotPath);
+            return PosixFile.GetInodeTargetID(new PathString(snapshotPath));
         }
 
-        /// <inheritdoc />
+        /// <inheritdoc/>
+        public override bool FileExists(string localFilePath)
+            => SystemIO.IO_OS.FileExists(new PathString(ConvertToSnapshotPath(localFilePath)));
+
+        /// <inheritdoc/>
+        public override bool DirectoryExists(string localFolderPath)
+            => SystemIO.IO_OS.DirectoryExists(new PathString(ConvertToSnapshotPath(localFolderPath)));
+
         public override string ConvertToLocalPath(string snapshotPath)
         {
             return FindSnapshotBySnapshotPath(snapshotPath).ConvertToLocalPath(snapshotPath);

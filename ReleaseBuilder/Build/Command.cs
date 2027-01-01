@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,7 +19,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 using System.CommandLine;
-using System.CommandLine.NamingConventionBinder;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -51,7 +50,11 @@ public static partial class Command
     /// <summary>
     /// Projects that only makes sense for Windows
     /// </summary>
-    private static readonly IReadOnlySet<string> WindowsOnlyProjects = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase) { "Duplicati.WindowsService.csproj" };
+    private static readonly IReadOnlySet<string> WindowsOnlyProjects = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase) {
+        "Duplicati.WindowsService.csproj",
+        "Duplicati.WindowsModulesLoader.csproj",
+        "Duplicati.ShellExtension.csproj"
+    };
 
     /// <summary>
     /// Projects the pull in GUI dependencies
@@ -64,12 +67,59 @@ public static partial class Command
     private static readonly IReadOnlySet<string> AgentOnlyProjects = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase) { "Duplicati.Agent.csproj" };
 
     /// <summary>
+    /// Projects that are built for support reasons but where ouput is not used in the final build
+    /// </summary>
+    private static readonly IReadOnlySet<string> EphemeralProjects = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase) {
+        "Duplicati.WindowsModulesLoader.csproj", 
+        // Shell extensions are not ephemeral, but does not produce an .exe output
+        "Duplicati.ShellExtension.csproj"
+    };
+
+    /// <summary>
+    /// Projects that are always excluded from builds
+    /// </summary>
+    private static readonly IReadOnlySet<string> ExcludedProjects = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase) { };
+
+    /// <summary>
     /// The projects that are part of the agent builds
     /// </summary>
     private static readonly IReadOnlySet<string> AgentProjects = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase) {
         "Duplicati.Agent.csproj",
         "Duplicati.Service.csproj",
+        "Duplicati.WindowsModulesLoader.csproj",
         "Duplicati.WindowsService.csproj"
+    };
+
+    /// <summary>
+    /// The project that builds the update helper; published separately as a self-contained single file
+    /// </summary>
+    private const string UpdateHelperProject = "Duplicati.UpdateHelper.csproj";
+
+    /// <summary>
+    /// Executables that are support tools, not user-facing commands; no symlinks or launcher entries are made for them
+    /// </summary>
+    private static readonly IReadOnlySet<string> HelperExecutables = new HashSet<string>(StringComparer.InvariantCultureIgnoreCase) { "duplicati-update-helper" };
+
+    /// <summary>
+    /// The largest size the published update helper may have, in bytes
+    /// </summary>
+    private const long UpdateHelperMaxSize = 20 * 1024 * 1024;
+
+    /// <summary>
+    /// Returns true if the project is the update helper project
+    /// </summary>
+    private static bool IsUpdateHelperProject(string projectPath)
+        => string.Equals(Path.GetFileName(projectPath), UpdateHelperProject, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The packages that require Docker to build
+    /// </summary>
+    private static readonly IReadOnlySet<PackageType> DockerDependingTargets = new HashSet<PackageType> {
+        PackageType.Docker,
+        PackageType.Deb,
+        PackageType.RPM,
+        PackageType.AppImage,
+        PackageType.QnapQpkg
     };
 
     /// <summary>
@@ -89,7 +139,10 @@ public static partial class Command
         { "Duplicati.CommandLine.SyncTool", "duplicati-sync-tool" },
         { "Duplicati.CommandLine.SourceTool", "duplicati-source-tool" },
         { "Duplicati.CommandLine.DatabaseTool", "duplicati-database-tool" },
+        { "Duplicati.CommandLine.ConfigureTool", "duplicati-configure" },
+        { "Duplicati.CommandLine.AutoTuneTool", "duplicati-autotune-tool" },
         { "Duplicati.Service", "duplicati-service" },
+        { "Duplicati.UpdateHelper", "duplicati-update-helper" },
         { "Duplicati.Agent", "duplicati-agent" },
         { "Duplicati.CommandLine", "duplicati-cli" },
         { "Duplicati.Server", "duplicati-server"},
@@ -100,28 +153,32 @@ public static partial class Command
     /// The supported versions of libicu for Debian
     /// </summary>
     private static string DebianLibIcuVersions => "libicu | " + string.Join(" | ",
-        "78;77;76;75;74;73;72;71;70;69;68;67;66;65;63;60;57;55;52"
+        "80;79;78;77;76;75;74;73;72;71;70;69;68;67"
         .Split(";", StringSplitOptions.RemoveEmptyEntries)
         .Select(x => $"libicu{x}"));
 
     /// <summary>
     /// The supported versions of libssl for Debian
     /// </summary>
-    private static string DebianLibSslVersions => "libssl3 | libssl1.1";
+    private static string DebianLibSslVersions => "libssl3 | libssl1.1 | libssl3t64";
 
     /// <summary>
     /// The packages that are required for GUI builds
     /// </summary>
-    private static readonly IReadOnlyList<string> DebianGUIDepends = ["libice6", "libsm6", "libfontconfig1", DebianLibIcuVersions, DebianLibSslVersions];
+    private static readonly IReadOnlyList<string> DebianGUIDepends = ["libice6", "libsm6", "libfontconfig1", DebianLibSslVersions];
     /// <summary>
     /// The packages that are required for CLI builds
     /// </summary>
-    private static readonly IReadOnlyList<string> DebianCLIDepends = [DebianLibIcuVersions, DebianLibSslVersions];
+    private static readonly IReadOnlyList<string> DebianCLIDepends = [DebianLibSslVersions];
+    /// <summary>
+    /// The packages that are recommended for Debian builds
+    /// </summary>
+    private static readonly IReadOnlyList<string> DebianRecommends = [DebianLibIcuVersions];
 
     /// <summary>
     /// The packages that are required for GUI builds
     /// </summary>
-    private static readonly IReadOnlyList<string> FedoraGUIDepends = ["libICE", "libSM", "fontconfig", "libicu", "desktop-file-utils"];
+    private static readonly IReadOnlyList<string> FedoraGUIDepends = ["fontconfig", "libicu", "desktop-file-utils"];
     /// <summary>
     /// The packages that are required for CLI builds
     /// </summary>
@@ -145,11 +202,12 @@ public static partial class Command
         /// Create a new release info
         /// </summary>
         /// <param name="type">The release type</param>
+        /// <param name="date">The release date</param>
         /// <param name="version">The version</param>
         /// <param name="increment">The build version increment</param>
         /// <returns>The release info</returns>
-        public static ReleaseInfo Create(ReleaseChannel type, Version version, int increment)
-            => new ReleaseInfo(new Version(version.Major, version.Minor, version.Build, version.Revision + increment), type, DateTime.Today);
+        public static ReleaseInfo Create(ReleaseChannel type, DateTime date, Version version, int increment)
+            => new ReleaseInfo(new Version(version.Major, version.Minor, version.Build, version.Revision + increment), type, date);
     }
 
     /// <summary>
@@ -158,173 +216,186 @@ public static partial class Command
     /// <returns>The command</returns>
     public static System.CommandLine.Command Create()
     {
-        var releaseChannelArgument = new Argument<ReleaseChannel>(
-            name: "channel",
-            description: "The release channel",
-            getDefaultValue: () => ReleaseChannel.Canary
-        );
+        var releaseChannelArgument = new Argument<ReleaseChannel>("channel")
+        {
+            Description = "The release channel",
+            DefaultValueFactory = _ => ReleaseChannel.Canary
+        };
 
-        var buildTargetOption = new Option<PackageTarget[]>(
-            name: "--targets",
-            description: "The possible build targets, multiple arguments supported. Use the format os-arch.package, example: x64-win.msi.",
-            parseArgument: arg =>
+        var buildTargetOption = new Option<PackageTarget[]>("--targets")
+        {
+            Description = "The possible build targets, multiple arguments supported. Use the format os-arch.package, example: x64-win.msi.",
+            CustomParser = result =>
             {
-                if (!arg.Tokens.Any())
-                    return Program.SupportedPackageTargets.ToArray();
+                if (!result.Tokens.Any())
+                    return Program.DefaultPackageTargets.ToArray();
 
-                var requested = arg.Tokens.Select(x => PackageTarget.ParsePackageId(x.Value)).Distinct().ToArray();
+                var requested = result.Tokens.Select(x => PackageTarget.ParsePackageId(x.Value)).Distinct().ToArray();
                 var invalid = requested.Where(x => !Program.SupportedPackageTargets.Contains(x)).ToList();
                 if (invalid.Any())
                     throw new Exception($"Following targets are not supported: {string.Join(", ", invalid.Select(x => x.PackageTargetString))}");
 
                 return requested;
-            });
+            }
+        };
 
-        var gitStashPushOption = new Option<bool>(
-            name: "--git-stash-push",
-            description: "Performs a git stash command before running the build, and a git commit after updating files",
-            getDefaultValue: () => true
-        );
+        var gitStashPushOption = new Option<bool>("--git-stash-push")
+        {
+            Description = "Performs a git stash command before running the build, and a git commit after updating files",
+            DefaultValueFactory = _ => true
+        };
 
-        var keepBuildsOption = new Option<bool>(
-            name: "--keep-builds",
-            description: "Do not delete the build folders if they already exist (re-use build)",
-            getDefaultValue: () => false
-        );
+        var keepBuildsOption = new Option<bool>("--keep-builds")
+        {
+            Description = "Do not delete the build folders if they already exist (re-use build)",
+            DefaultValueFactory = _ => false
+        };
 
-        var compileOnlyOption = new Option<bool>(
-            name: "--compile-only",
-            description: "Only build the binaries, do not create packages",
-            getDefaultValue: () => false
-        );
+        var compileOnlyOption = new Option<bool>("--compile-only")
+        {
+            Description = "Only build the binaries, do not create packages",
+            DefaultValueFactory = _ => false
+        };
 
-        var buildTempOption = new Option<DirectoryInfo>(
-            name: "--build-path",
-            description: "The path to the temporary folder used for builds; will be deleted on startup",
-            getDefaultValue: () => new DirectoryInfo(Path.GetFullPath("build-temp"))
-        );
+        var buildTempOption = new Option<DirectoryInfo>("--build-path")
+        {
+            Description = "The path to the temporary folder used for builds; will be deleted on startup",
+            DefaultValueFactory = _ => new DirectoryInfo(Path.GetFullPath("build-temp"))
+        };
 
-        var solutionFileOption = new Option<FileInfo>(
-            name: "--solution-file",
-            description: "Path to the Duplicati.sln file",
-            getDefaultValue: () => new FileInfo(Path.GetFullPath(Path.Combine("..", "Duplicati.sln")))
-        );
+        var solutionFileOption = new Option<FileInfo>("--solution-file")
+        {
+            Description = "Path to the Duplicati.slnx file",
+            DefaultValueFactory = _ => new FileInfo(Path.GetFullPath(Path.Combine("..", "Duplicati.slnx")))
+        };
 
-        var disableAuthenticodeOption = new Option<bool>(
-            name: "--disable-authenticode",
-            description: "Disables authenticode signing",
-            getDefaultValue: () => false
-        );
+        var disableAuthenticodeOption = new Option<bool>("--disable-authenticode")
+        {
+            Description = "Disables authenticode signing",
+            DefaultValueFactory = _ => false
+        };
 
-        var disableCodeSignOption = new Option<bool>(
-            name: "--disable-signcode",
-            description: "Disables Apple signcode signing",
-            getDefaultValue: () => false
-        );
+        var disableCodeSignOption = new Option<bool>("--disable-signcode")
+        {
+            Description = "Disables Apple signcode signing",
+            DefaultValueFactory = _ => false
+        };
 
         var passwordOption = SharedOptions.passwordOption;
 
-        var signkeyPinOption = new Option<string>(
-            name: "--signkey-pin",
-            description: "The pin to use for the signing key",
-            getDefaultValue: () => string.Empty
-        );
+        var signkeyPinOption = new Option<string>("--signkey-pin")
+        {
+            Description = "The pin to use for the signing key",
+            DefaultValueFactory = _ => string.Empty
+        };
 
-        var disableDockerPushOption = new Option<bool>(
-            name: "--disable-docker-push",
-            description: "Disables pushing the docker image to the repository",
-            getDefaultValue: () => false
-        );
+        var disableDockerPushOption = new Option<bool>("--disable-docker-push")
+        {
+            Description = "Disables pushing the docker image to the repository",
+            DefaultValueFactory = _ => false
+        };
 
-        var macOsAppNameOption = new Option<string>(
-            name: "--macos-app-name",
-            description: "The name of the MacOS app bundle",
-            getDefaultValue: () => "Duplicati.app"
-        );
+        var macOsAppNameOption = new Option<string>("--macos-app-name")
+        {
+            Description = "The name of the MacOS app bundle",
+            DefaultValueFactory = _ => "Duplicati.app"
+        };
 
-        var dockerRepoOption = new Option<string>(
-            name: "--docker-repo",
-            description: "The docker repository to push to",
-            getDefaultValue: () => "duplicati/duplicati"
-        );
+        var dockerRepoOption = new Option<string>("--docker-repo")
+        {
+            Description = "The docker repository to push to",
+            DefaultValueFactory = _ => "duplicati/duplicati"
+        };
 
-        var changelogFileOption = new Option<FileInfo>(
-            name: "--changelog-news-file",
-            description: "The path to the changelog news file. Contents from this file are prepended to the changelog.",
-            getDefaultValue: () => new FileInfo(Path.GetFullPath("changelog-news.txt"))
-        );
+        var changelogFileOption = new Option<FileInfo>("--changelog-news-file")
+        {
+            Description = "The path to the changelog news file. Contents from this file are prepended to the changelog.",
+            DefaultValueFactory = _ => new FileInfo(Path.GetFullPath("changelog-news.txt"))
+        };
 
-        var disableNotarizeSigningOption = new Option<bool>(
-            name: "--disable-notarize-signing",
-            description: "Disables notarize signing for MacOS packages",
-            getDefaultValue: () => false
-        );
+        var disableNotarizeSigningOption = new Option<bool>("--disable-notarize-signing")
+        {
+            Description = "Disables notarize signing for MacOS packages",
+            DefaultValueFactory = _ => false
+        };
 
-        var disableGpgSigningOption = new Option<bool>(
-            name: "--disable-gpg-signing",
-            description: "Disables GPG signing of packages",
-            getDefaultValue: () => false
-        );
+        var disableGpgSigningOption = new Option<bool>("--disable-gpg-signing")
+        {
+            Description = "Disables GPG signing of packages",
+            DefaultValueFactory = _ => false
+        };
 
-        var versionOverrideOption = new Option<string?>(
-            name: "--version",
-            description: "Sets a custom version to use",
-            getDefaultValue: () => null
-        );
+        var versionOverrideOption = new Option<string?>("--version")
+        {
+            Description = "Sets a custom version to use",
+            DefaultValueFactory = _ => null
+        };
 
-        var disableS3UploadOption = new Option<bool>(
-            name: "--disable-s3-upload",
-            description: "Disables uploading to S3",
-            getDefaultValue: () => false
-        );
+        var dateOverrideOption = new Option<string?>("--date")
+        {
+            Description = "Sets a custom date to use for the release, in the format yyyy-MM-dd",
+            DefaultValueFactory = _ => null
+        };
 
-        var disableGithubUploadOption = new Option<bool>(
-            name: "--disable-github-upload",
-            description: "Disables uploading to Github",
-            getDefaultValue: () => false
-        );
+        var disableS3UploadOption = new Option<bool>("--disable-s3-upload")
+        {
+            Description = "Disables uploading to S3",
+            DefaultValueFactory = _ => false
+        };
 
-        var disableUpdateServerReloadOption = new Option<bool>(
-            name: "--disable-update-server-reload",
-            description: "Disables reloading the update server",
-            getDefaultValue: () => false
-        );
+        var disableGithubUploadOption = new Option<bool>("--disable-github-upload")
+        {
+            Description = "Disables uploading to Github",
+            DefaultValueFactory = _ => false
+        };
 
-        var disableDiscordAnnounceOption = new Option<bool>(
-            name: "--disable-discourse-announce",
-            description: "Disables posting to the forum",
-            getDefaultValue: () => false
-        );
+        var disableGithubPullRequestMergeOption = new Option<bool>("--disable-github-pr-merge")
+        {
+            Description = "Disables creating and merging a Github pull request for the release branch (only done for debug and canary builds)",
+            DefaultValueFactory = _ => false
+        };
 
-        var useHostedBuildsOption = new Option<bool>(
-            name: "--use-hosted-builds",
-            description: "Create hosted builds that require .NET installed, instead of self-contained builds with no .NET dependency",
-            getDefaultValue: () => false
-        );
+        var disableUpdateServerReloadOption = new Option<bool>("--disable-update-server-reload")
+        {
+            Description = "Disables reloading the update server",
+            DefaultValueFactory = _ => false
+        };
 
-        var resumeFromUploadOption = new Option<bool>(
-            name: "--resume-from-upload",
-            description: "Resumes the build process from the upload step",
-            getDefaultValue: () => false
-        );
+        var disableDiscourseAnnounceOption = new Option<bool>("--disable-discourse-announce")
+        {
+            Description = "Disables posting to the forum",
+            DefaultValueFactory = _ => false
+        };
 
-        var propagateReleaseOption = new Option<bool>(
-            name: "--propagate-release",
-            description: "Propagate the release to the next channel",
-            getDefaultValue: () => false
-        );
+        var useHostedBuildsOption = new Option<bool>("--use-hosted-builds")
+        {
+            Description = "Create hosted builds that require .NET installed, instead of self-contained builds with no .NET dependency",
+            DefaultValueFactory = _ => false
+        };
 
-        var disableCleanSourceOption = new Option<bool>(
-            name: "--disable-clean-source",
-            description: "Do not clean the source tree before the build",
-            getDefaultValue: () => false
-        );
+        var resumeFromUploadOption = new Option<bool>("--resume-from-upload")
+        {
+            Description = "Resumes the build process from the upload step",
+            DefaultValueFactory = _ => false
+        };
 
-        var allowAssemblyMismatchOption = new Option<bool>(
-            name: "--allow-assembly-mismatch",
-            description: "Allow mismatched assembly versions",
-            getDefaultValue: () => false
-        );
+        var propagateReleaseOption = new Option<bool>("--propagate-release")
+        {
+            Description = "Propagate the release to the next channel",
+            DefaultValueFactory = _ => false
+        };
+
+        var disableCleanSourceOption = new Option<bool>("--disable-clean-source")
+        {
+            Description = "Do not clean the source tree before the build",
+            DefaultValueFactory = _ => false
+        };
+
+        var allowAssemblyMismatchOption = new Option<bool>("--allow-assembly-mismatch")
+        {
+            Description = "Allow mismatched assembly versions",
+            DefaultValueFactory = _ => false
+        };
 
         var command = new System.CommandLine.Command("build", "Builds the packages for a release") {
             gitStashPushOption,
@@ -345,10 +416,12 @@ public static partial class Command
             disableNotarizeSigningOption,
             disableGpgSigningOption,
             versionOverrideOption,
+            dateOverrideOption,
             disableS3UploadOption,
             disableGithubUploadOption,
+            disableGithubPullRequestMergeOption,
             disableUpdateServerReloadOption,
-            disableDiscordAnnounceOption,
+            disableDiscourseAnnounceOption,
             useHostedBuildsOption,
             resumeFromUploadOption,
             propagateReleaseOption,
@@ -356,7 +429,42 @@ public static partial class Command
             allowAssemblyMismatchOption
         };
 
-        command.Handler = CommandHandler.Create<CommandInput>(DoBuild);
+        command.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var input = new CommandInput(
+                Targets: parseResult.GetValue(buildTargetOption)!,
+                BuildPath: parseResult.GetValue(buildTempOption)!,
+                SolutionFile: parseResult.GetValue(solutionFileOption)!,
+                GitStashPush: parseResult.GetValue(gitStashPushOption),
+                Channel: parseResult.GetValue(releaseChannelArgument),
+                Version: parseResult.GetValue(versionOverrideOption),
+                Date: parseResult.GetValue(dateOverrideOption),
+                KeepBuilds: parseResult.GetValue(keepBuildsOption),
+                CompileOnly: parseResult.GetValue(compileOnlyOption),
+                DisableAuthenticode: parseResult.GetValue(disableAuthenticodeOption),
+                DisableSignCode: parseResult.GetValue(disableCodeSignOption),
+                Password: parseResult.GetValue(passwordOption)!,
+                SignkeyPin: parseResult.GetValue(signkeyPinOption)!,
+                DisableDockerPush: parseResult.GetValue(disableDockerPushOption),
+                MacOSAppName: parseResult.GetValue(macOsAppNameOption)!,
+                DockerRepo: parseResult.GetValue(dockerRepoOption)!,
+                ChangelogNewsFile: parseResult.GetValue(changelogFileOption)!,
+                DisableNotarizeSigning: parseResult.GetValue(disableNotarizeSigningOption),
+                DisableGpgSigning: parseResult.GetValue(disableGpgSigningOption),
+                DisableS3Upload: parseResult.GetValue(disableS3UploadOption),
+                DisableGithubUpload: parseResult.GetValue(disableGithubUploadOption),
+                DisableGithubPullRequestMerge: parseResult.GetValue(disableGithubPullRequestMergeOption),
+                DisableUpdateServerReload: parseResult.GetValue(disableUpdateServerReloadOption),
+                DisableDiscourseAnnounce: parseResult.GetValue(disableDiscourseAnnounceOption),
+                UseHostedBuilds: parseResult.GetValue(useHostedBuildsOption),
+                ResumeFromUpload: parseResult.GetValue(resumeFromUploadOption),
+                PropagateRelease: parseResult.GetValue(propagateReleaseOption),
+                DisableCleanSource: parseResult.GetValue(disableCleanSourceOption),
+                AllowAssemblyMismatch: parseResult.GetValue(allowAssemblyMismatchOption)
+            );
+            await DoBuild(input);
+            return Program.ReturnCode ?? 0;
+        });
         return command;
     }
 
@@ -369,6 +477,7 @@ public static partial class Command
     /// <param name="GitStashPush">If the git stash should be performed</param>
     /// <param name="Channel">The release channel</param>
     /// <param name="Version">The version override to use</param>
+    /// <param name="Date">The date override to use</param>
     /// <param name="KeepBuilds">If the builds should be kept</param>
     /// <param name="CompileOnly">If only the build should be performed</param>
     /// <param name="DisableAuthenticode">If authenticode signing should be disabled</param>
@@ -383,8 +492,9 @@ public static partial class Command
     /// <param name="DisableGpgSigning">If GPG signing should be disabled</param>
     /// <param name="DisableS3Upload">If S3 upload should be disabled</param>
     /// <param name="DisableGithubUpload">If Github upload should be disabled</param>
+    /// <param name="DisableGithubPullRequestMerge">If creating and merging a Github pull request for the release branch should be disabled</param>
     /// <param name="DisableUpdateServerReload">If the update server should not be reloaded</param>
-    /// <param name="DisableDiscordAnnounce">If forum posting should be disabled</param>
+    /// <param name="DisableDiscourseAnnounce">If forum posting should be disabled</param>
     /// <param name="UseHostedBuilds">If hosted builds should be used</param>
     /// <param name="ResumeFromUpload">If the process should resume from the upload step</param>
     /// <param name="PropagateRelease">If the release should be propagated to the next channel</param>
@@ -397,6 +507,7 @@ public static partial class Command
         bool GitStashPush,
         ReleaseChannel Channel,
         string? Version,
+        string? Date,
         bool KeepBuilds,
         bool CompileOnly,
         bool DisableAuthenticode,
@@ -411,8 +522,9 @@ public static partial class Command
         bool DisableGpgSigning,
         bool DisableS3Upload,
         bool DisableGithubUpload,
+        bool DisableGithubPullRequestMerge,
         bool DisableUpdateServerReload,
-        bool DisableDiscordAnnounce,
+        bool DisableDiscourseAnnounce,
         bool UseHostedBuilds,
         bool ResumeFromUpload,
         bool PropagateRelease,
@@ -422,13 +534,16 @@ public static partial class Command
 
     static async Task DoBuild(CommandInput input)
     {
+        if (input.ResumeFromUpload)
+            input = input with { KeepBuilds = true };
+
         Console.WriteLine($"Building {input.Channel} release ...");
         var configuration = Configuration.Create(input.Channel);
 
         var buildTargets = input.Targets;
 
         if (!buildTargets.Any())
-            buildTargets = Program.SupportedPackageTargets.ToArray();
+            buildTargets = Program.DefaultPackageTargets.ToArray();
 
         if (!input.SolutionFile.Exists)
             throw new FileNotFoundException($"Solution file not found: {input.SolutionFile.FullName}");
@@ -437,9 +552,8 @@ public static partial class Command
         if (buildTargets.Any(x => x.Package == PackageType.MSI) && !configuration.IsMSIBuildPossible() && !input.CompileOnly)
             throw new Exception("WiX toolset not configured, cannot build MSI files");
 
-        // This will be fixed in the future, but requires a new http-interface for Synology DSM
         if (buildTargets.Any(x => x.Package == PackageType.SynologySpk) && !configuration.IsSynologyPkgPossible())
-            throw new Exception("Synology SPK files are currently not supported");
+            throw new Exception("Synology SPK files cannot be built with the current configuration");
 
         // This will not work, so to make it easier for non-MacOS developers, we will remove the MacOS packages
         if (buildTargets.Any(x => x.Package == PackageType.MacPkg || x.Package == PackageType.DMG) && !configuration.IsMacPkgBuildPossible() && !input.CompileOnly)
@@ -453,8 +567,10 @@ public static partial class Command
         if (!File.Exists(versionFilePath))
             throw new FileNotFoundException($"Version file not found: {versionFilePath}");
 
-        var sourceProjects = Directory.EnumerateDirectories(Path.Combine(baseDir, "Executables", "net8"), "*", SearchOption.TopDirectoryOnly)
+        var sourceProjects = Directory.EnumerateDirectories(Path.Combine(baseDir, "Executables"), "*", SearchOption.TopDirectoryOnly)
+            .Append(Path.Combine(baseDir, "Duplicati", "ShellExtension"))
             .SelectMany(x => Directory.EnumerateFiles(x, "*.csproj", SearchOption.TopDirectoryOnly))
+            .Where(x => !ExcludedProjects.Contains(Path.GetFileName(x)))
             .ToList();
 
         var primaryGUI = sourceProjects.FirstOrDefault(x => string.Equals(Path.GetFileName(x), PrimaryGUIProject, StringComparison.OrdinalIgnoreCase)) ?? throw new Exception("Failed to find tray icon executable");
@@ -463,6 +579,7 @@ public static partial class Command
         var windowsOnly = sourceProjects.Where(x => WindowsOnlyProjects.Contains(Path.GetFileName(x))).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var guiOnlyProjects = sourceProjects.Where(x => GUIOnlyProjects.Contains(Path.GetFileName(x))).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var agentOnlyProjects = sourceProjects.Where(x => AgentOnlyProjects.Contains(Path.GetFileName(x))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ephemeralProjects = sourceProjects.Where(x => EphemeralProjects.Contains(Path.GetFileName(x))).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // Put primary at the end
         sourceProjects.Remove(primaryGUI);
@@ -499,17 +616,50 @@ public static partial class Command
         }
 
         var changelogNews = File.ReadAllText(input.ChangelogNewsFile.FullName);
+        var buildDate = DateTime.Today;
+        var buildDatePath = Path.Combine(input.BuildPath.FullName, "build-date.txt");
+        if (!string.IsNullOrWhiteSpace(input.Date))
+        {
+            if (!DateTime.TryParse(input.Date, out buildDate))
+                throw new Exception($"Invalid date format: {input.Date}. Expected format is yyyy-MM-dd");
+        }
+        else if (input.KeepBuilds && File.Exists(buildDatePath))
+        {
+            // If the build path already exists, use the existing date
+            buildDate = DateTime.Parse(File.ReadAllText(buildDatePath));
+            Console.WriteLine($"Using existing build date: {buildDate:yyyy-MM-dd}");
+        }
 
         var releaseInfo = string.IsNullOrWhiteSpace(input.Version)
-            ? ReleaseInfo.Create(input.Channel, Version.Parse(File.ReadAllText(versionFilePath)), 1)
-            : ReleaseInfo.Create(input.Channel, Version.Parse(input.Version), 0);
+            ? ReleaseInfo.Create(input.Channel, buildDate, Version.Parse(File.ReadAllText(versionFilePath)), 1)
+            : ReleaseInfo.Create(input.Channel, buildDate, Version.Parse(input.Version), 0);
         Console.WriteLine($"Building {releaseInfo.ReleaseName} ...");
+
+        // Refuse to re-use a version number that is already published.
+        // Resuming from upload is a retry of the same release, so the tag is expected to exist
+        if (!input.ResumeFromUpload && !input.CompileOnly)
+        {
+            // If the tag is pushed, the remote must be reachable anyway
+            var existingTags = await GitPush.FindTagsForVersion(baseDir, releaseInfo.Version, input.GitStashPush);
+            if (existingTags.Count > 0)
+            {
+                Console.WriteLine($"Version {releaseInfo.Version} is already published as: {string.Join(", ", existingTags)}");
+                if (string.IsNullOrWhiteSpace(input.Version))
+                    Console.WriteLine($"The version is {versionFilePath} plus one, check that the version bump from the previous release is merged into this branch");
+                else
+                    Console.WriteLine("Choose a different version with --version");
+                Console.WriteLine("Use --resume-from-upload to retry the upload of an existing build");
+
+                Program.ReturnCode = 1;
+                return;
+            }
+        }
 
         var keyfilePassword = input.Password;
         if (string.IsNullOrWhiteSpace(keyfilePassword))
             keyfilePassword = EnvHelper.GetEnvKey("KEYFILE_PASSWORD", "");
         if (string.IsNullOrWhiteSpace(keyfilePassword))
-            keyfilePassword = ConsoleHelper.ReadPassword("Enter keyfile password");
+            keyfilePassword = ConsoleHelper.ReadPassword("Enter keyfile password: ");
 
         var primarySignKey = LoadKeyFile(configuration.ConfigFiles.UpdaterKeyfile.FirstOrDefault(), keyfilePassword, false);
         var additionalKeys = configuration.ConfigFiles.UpdaterKeyfile
@@ -525,12 +675,25 @@ public static partial class Command
             changelogNews,
             input);
 
-        rtcfg.ToggleAuthenticodeSigning();
-        rtcfg.ToggleSignCodeSigning();
-        rtcfg.ToggleNotarizeSigning();
+        if (buildTargets.Any(x => x.OS == OSType.Windows))
+            rtcfg.ToggleAuthenticodeSigning();
+        else
+            rtcfg.DisableAuthenticodeSigning();
+        if (buildTargets.Any(x => x.OS == OSType.MacOS))
+        {
+            rtcfg.ToggleSignCodeSigning();
+            rtcfg.ToggleNotarizeSigning();
+        }
+        else
+        {
+            rtcfg.DisableSignCodeSigning();
+            rtcfg.DisableNotarizeSigning();
+        }
         rtcfg.ToggleGpgSigning();
+        rtcfg.PreloadSigningSecrets();
         rtcfg.ToggleS3Upload();
         rtcfg.ToggleGithubUpload(rtcfg.ReleaseInfo.Channel);
+        rtcfg.ToggleGithubPullRequestMerge(rtcfg.ReleaseInfo.Channel);
         rtcfg.ToogleDiscourseAnnounce(rtcfg.ReleaseInfo.Channel);
         rtcfg.ToggleUpdateServerReload();
         if (input.CompileOnly)
@@ -543,7 +706,7 @@ public static partial class Command
 
             if (!rtcfg.UseDockerBuild)
             {
-                var unsupportedBuilds = buildTargets.Where(x => x.Package == PackageType.Docker || x.Package == PackageType.Deb || x.Package == PackageType.RPM).ToList();
+                var unsupportedBuilds = buildTargets.Where(x => DockerDependingTargets.Contains(x.Package)).ToList();
                 if (unsupportedBuilds.Any())
                     throw new Exception($"The following packages cannot be built without Docker: {string.Join(", ", unsupportedBuilds.Select(x => x.PackageTargetString))}");
             }
@@ -551,6 +714,10 @@ public static partial class Command
 
         // Prevent the system from going to sleep during the build
         using var _ = new KeepAliveAssertion();
+
+        // Preload assemblies before we delete the bin folders
+        var __ = typeof(Amazon.S3.AmazonS3Client);
+        var ___ = Duplicati.Library.Utility.Utility.FormatSizeString(0);
 
         if (rtcfg.UseGithubUpload && !input.GitStashPush)
         {
@@ -566,6 +733,9 @@ public static partial class Command
 
         if (!Directory.Exists(input.BuildPath.FullName))
             Directory.CreateDirectory(input.BuildPath.FullName);
+
+        // Write the build date to the build path, to support resuming builds
+        File.WriteAllText(buildDatePath, buildDate.ToString("yyyy-MM-dd"));
 
         // Generally, the builds should happen with a clean source tree, 
         // but this can be disabled for debugging
@@ -594,7 +764,19 @@ public static partial class Command
             }
         };
 
-        await Compile.BuildProjects(baseDir, input.BuildPath.FullName, sourceBuildMap, windowsOnly, buildTargets, releaseInfo, input.KeepBuilds, rtcfg, input.UseHostedBuilds, input.DisableCleanSource, input.AllowAssemblyMismatch);
+        await Compile.BuildProjects(
+            baseDir,
+            input.BuildPath.FullName,
+            sourceBuildMap,
+            windowsOnly,
+            ephemeralProjects,
+            buildTargets,
+            releaseInfo,
+            input.KeepBuilds,
+            rtcfg,
+            input.UseHostedBuilds,
+            input.DisableCleanSource,
+            input.AllowAssemblyMismatch);
 
         if (input.CompileOnly)
         {
@@ -605,6 +787,12 @@ public static partial class Command
         // Create the packages
         var builtPackages = await CreatePackage.BuildPackages(baseDir, input.BuildPath.FullName, buildTargets, input.KeepBuilds, rtcfg);
         var files = builtPackages.Select(x => x.CreatedFile).ToList();
+
+        // Include the AppImage zsync update files in the upload set
+        files.AddRange(builtPackages
+            .Where(x => x.Target.Package == PackageType.AppImage)
+            .Select(x => Path.Combine(input.BuildPath.FullName, "packages", $"latest-{x.Target.ArchString}.zsync"))
+            .Where(File.Exists));
 
 
         // Build the signed manifest to be uploaded to remote storage
@@ -631,17 +819,23 @@ public static partial class Command
                 incompatibleUpdateUrl: ReplaceVersionPlaceholders(configuration.ExtraSettings.UpdateFromIncompatibleVersionUrl, releaseInfo),
                 genericUpdatePageUrl: ReplaceVersionPlaceholders(configuration.ExtraSettings.GenericUpdatePageUrl, releaseInfo),
                 releaseType: releaseInfo.Channel.ToString().ToLowerInvariant(),
-                packages: builtPackages.Select(x => new PackageEntry(
-                    RemoteUrls: configuration.ExtraSettings.PackageUrls
-                        .Select(u =>
-                            ReplaceVersionPlaceholders(u, releaseInfo)
-                            .Replace("${FILENAME}", HttpUtility.UrlEncode(Path.GetFileName(x.CreatedFile)))
-                        ).ToArray(),
-                    PackageTypeId: x.Target.PackageTargetString,
-                    Length: new FileInfo(Path.Combine(input.BuildPath.FullName, x.CreatedFile)).Length,
-                    MD5: CalculateHash(Path.Combine(input.BuildPath.FullName, x.CreatedFile), "md5"),
-                    SHA256: CalculateHash(Path.Combine(input.BuildPath.FullName, x.CreatedFile), "sha256")
-                ))
+                // A package can be listed under more than one id, so older clients find it under the id they know
+                packages: builtPackages.SelectMany(x =>
+                {
+                    var entry = new PackageEntry(
+                        RemoteUrls: configuration.ExtraSettings.PackageUrls
+                            .Select(u =>
+                                ReplaceVersionPlaceholders(u, releaseInfo)
+                                .Replace("${FILENAME}", HttpUtility.UrlEncode(Path.GetFileName(x.CreatedFile)))
+                            ).ToArray(),
+                        PackageTypeId: x.Target.PackageTargetString,
+                        Length: new FileInfo(Path.Combine(input.BuildPath.FullName, x.CreatedFile)).Length,
+                        MD5: CalculateHash(Path.Combine(input.BuildPath.FullName, x.CreatedFile), "md5"),
+                        SHA256: CalculateHash(Path.Combine(input.BuildPath.FullName, x.CreatedFile), "sha256")
+                    );
+
+                    return x.Target.ManifestPackageTypeIds.Select(id => entry with { PackageTypeId = id });
+                })
             );
         }
 
@@ -665,7 +859,7 @@ public static partial class Command
         // Ensure the tag is pushed before uploading, so the uploaded files
         // are associated with the release tag
         if (input.GitStashPush && !input.ResumeFromUpload)
-            await GitPush.TagAndPush(baseDir, releaseInfo);
+            await GitPush.TagAndPush(baseDir, releaseInfo, rtcfg);
 
         // Propagate the release to the next channel, if selected
         var nextChannels = new[] { ReleaseChannel.Experimental, ReleaseChannel.Beta, ReleaseChannel.Stable }
@@ -721,6 +915,21 @@ public static partial class Command
             await Upload.PostToForum(rtcfg);
         }
 
+        // Merge the release branch back, once the release is published.
+        // A failure here does not invalidate the release, so only warn
+        if (rtcfg.UseGithubPullRequestMerge)
+        {
+            Console.WriteLine("Release completed, merging release branch ...");
+            try
+            {
+                await GitPush.CreateAndMergePullRequest(baseDir, releaseInfo, rtcfg);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Warning: Failed to merge the release branch, merge it manually: {ex.Message}");
+            }
+        }
+
         if (input.GitStashPush)
         {
             // Contents are added to changelog, so we can remove the file
@@ -728,17 +937,9 @@ public static partial class Command
         }
 
         // Clean up the source tree
-        foreach (var folder in foldersToRemove)
-            if (Directory.Exists(folder))
-                Directory.Delete(folder, true);
-
-        // This often fails and should be fixed
         try
         {
-            await ProcessHelper.Execute(new[] {
-                "git", "checkout",
-            }.Concat(revertableFiles.Select(x => Path.GetRelativePath(baseDir, x)))
-             , workingDirectory: baseDir);
+            await RestoreSourceDirectory(baseDir, revertableFiles, foldersToRemove);
         }
         catch (Exception ex)
         {
@@ -746,6 +947,50 @@ public static partial class Command
         }
 
         Console.WriteLine("All done!");
+    }
+
+    /// <summary>
+    /// Reverts the changes made to the source tree during the build
+    /// </summary>
+    /// <param name="baseDir">The base directory</param>
+    /// <param name="revertableFiles">The files that were modified or deleted</param>
+    /// <param name="foldersToRemove">The folders that were replaced by npm packages</param>
+    /// <returns>An awaitable task</returns>
+    static async Task RestoreSourceDirectory(string baseDir, IEnumerable<string> revertableFiles, IEnumerable<string> foldersToRemove)
+    {
+        var tracked = (await ProcessHelper.ExecuteWithOutput(["git", "ls-files", "-z"], workingDirectory: baseDir))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .ToHashSet(StringComparer.Ordinal);
+
+        string ToGitPath(string path)
+            => Path.GetRelativePath(baseDir, path).Replace(Path.DirectorySeparatorChar, '/');
+
+        // A resumed build finds the npm package already in place from the previous run,
+        // so the folders are also found by the package-lock.json file tracked in git
+        var webroot = Path.Combine(baseDir, "Duplicati", "Server", "webroot");
+        var npmFolders = Directory.EnumerateDirectories(webroot, "*", SearchOption.TopDirectoryOnly)
+            .Where(x => tracked.Contains(ToGitPath(Path.Combine(x, "package-lock.json"))))
+            .Concat(foldersToRemove)
+            .Select(Path.GetFullPath)
+            .Distinct()
+            .ToList();
+
+        foreach (var folder in npmFolders)
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, true);
+
+        // Files that are not tracked, such as npm build output, would make git reject the whole checkout
+        var pathspecs = revertableFiles
+            .Select(ToGitPath)
+            .Where(tracked.Contains)
+            .Concat(npmFolders.Select(ToGitPath))
+            .Distinct()
+            .ToList();
+
+        if (pathspecs.Count == 0)
+            return;
+
+        await ProcessHelper.Execute(new[] { "git", "checkout", "--" }.Concat(pathspecs), workingDirectory: baseDir);
     }
 
     /// <summary>
@@ -972,20 +1217,20 @@ public static partial class Command
         {
             using var ms = new MemoryStream();
             using var fs = File.OpenRead(keyfile);
-            SharpAESCrypt.SharpAESCrypt.Decrypt(password, fs, ms);
+            SharpAESCrypt.AESCrypt.Decrypt(password, fs, ms);
 
             var rsa = RSA.Create();
             rsa.FromXmlString(System.Text.Encoding.UTF8.GetString(ms.ToArray()));
 
             return rsa;
         }
-        catch (SharpAESCrypt.SharpAESCrypt.WrongPasswordException)
+        catch (SharpAESCrypt.WrongPasswordException)
         {
             if (!askForNewPassword)
                 throw;
         }
 
-        password = ConsoleHelper.ReadPassword($"Enter password for {keyfile}");
+        password = ConsoleHelper.ReadPassword($"Enter password for {keyfile}: ");
         return LoadKeyFile(keyfile, password, false);
     }
 

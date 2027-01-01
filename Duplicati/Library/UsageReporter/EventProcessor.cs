@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -22,7 +22,8 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
-using Newtonsoft.Json;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.IO;
 using CoCoL;
 using System.Text.RegularExpressions;
@@ -71,6 +72,14 @@ namespace Duplicati.Library.UsageReporter
         /// The regular expression that matches a filename
         /// </summary>
         private static readonly Regex FILNAME_MATCHER = new Regex(string.Format(FILENAME_TEMPLATE, "(?<id>[0-9]+)", "(?<time>[0-9]+)"));
+
+        /// <summary>
+        /// The options used to serialize a report set
+        /// </summary>
+        private static readonly JsonSerializerOptions JSON_OPTIONS = new JsonSerializerOptions
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
 
         /// <summary>
         /// Runs the report processor
@@ -125,7 +134,7 @@ namespace Duplicati.Library.UsageReporter
                             
                                 forceSend = item.Type == ReportType.Crash;
                                 rs.Items.Add(item);
-                                File.WriteAllText(tf, JsonConvert.SerializeObject(rs));
+                                File.WriteAllText(tf, SerializeReport(rs));
                             }
                         }
                         catch (TimeoutException)
@@ -136,7 +145,7 @@ namespace Duplicati.Library.UsageReporter
                         if ((forceSend && rs.Items.Count > 0) || (rs.Items.Count > MAX_ITEMS_IN_SET))
                         {
                             var nextFilename = GetTempFilename(instanceid);
-                            self.Output.WriteNoWait(tf);
+                            Reporter.QueueBestEffort(self.Output, tf);
                             rs = new ReportSet();
 
                             await ProcessAbandonedFiles(self.Output, self.Input, null).ConfigureAwait(false);
@@ -152,13 +161,21 @@ namespace Duplicati.Library.UsageReporter
 
 
         /// <summary>
+        /// Serializes a report set to the format the server expects
+        /// </summary>
+        /// <param name="reportSet">The report set to serialize.</param>
+        /// <returns>The JSON text.</returns>
+        internal static string SerializeReport(ReportSet reportSet)
+            => JsonSerializer.Serialize(reportSet, JSON_OPTIONS);
+
+        /// <summary>
         /// Transmits abandoned files to the server, and enforces discard rules
         /// </summary>
         /// <returns>An awaitable task.</returns>
         /// <param name="target">The target channel.</param>
         /// <param name="source">The source channel, used to check for stopping conditions</param>
         /// <param name="current">The current file, which should not be uploaded.</param>
-        private static async Task ProcessAbandonedFiles(IWriteChannel<string> target, IReadChannel<ReportItem> source, string current)
+        private static async Task ProcessAbandonedFiles(IWriteChannel<string> target, IReadChannel<ReportItem> source, string? current)
         {
             var abandonLeft = MAX_BACKLOG;
             var abandonCutOff = long.Parse(DateTime.UtcNow.Add(-MAX_BACKLOG_AGE).ToString("yyyyMMddHHmmss"));
@@ -170,7 +187,7 @@ namespace Duplicati.Library.UsageReporter
                 if (abandonLeft > 0 && f.Value > abandonCutOff)
                 {
                     abandonLeft--;
-                    target.WriteNoWait(f.Key);
+                    Reporter.QueueBestEffort(target, f.Key);
                 }
                 else
                 {
@@ -187,7 +204,7 @@ namespace Duplicati.Library.UsageReporter
         /// </summary>
         /// <returns>The abandoned files, value is the timestamp, key is the filename.</returns>
         /// <param name="current">The current file, which is excluded from the results.</param>
-        private static IEnumerable<KeyValuePair<string, long>> GetAbandonedFiles(string current)
+        private static IEnumerable<KeyValuePair<string, long>> GetAbandonedFiles(string? current)
         {
             return
                 GetAbandonedMatches(current)
@@ -199,7 +216,7 @@ namespace Duplicati.Library.UsageReporter
         /// </summary>
         /// <returns>The abandoned matches.</returns>
         /// <param name="current">The current file, which is excluded from the results.</param>
-        private static IEnumerable<KeyValuePair<string, long>> GetAbandonedMatches(string current)
+        private static IEnumerable<KeyValuePair<string, long>> GetAbandonedMatches(string? current)
         {
             foreach(var f in Directory.EnumerateFiles(Duplicati.Library.Utility.TempFolder.SystemTempPath, FILENAME_PREFIX + "*", SearchOption.TopDirectoryOnly))
             {

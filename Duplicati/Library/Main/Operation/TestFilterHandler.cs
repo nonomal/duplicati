@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -18,8 +18,6 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
-
-#nullable enable
 
 using System;
 using System.IO;
@@ -44,17 +42,20 @@ namespace Duplicati.Library.Main.Operation
             m_result = results;
         }
 
-        public async Task RunAsync(string[] sources, Library.Utility.IFilter filter)
+        public async Task RunAsync(string[] sources, Library.Utility.IFilter? filter)
         {
             var stopToken = m_result.TaskControl.ProgressToken;
+            var skipModifiedBefore = m_options.SkipFilesModifiedBefore;
+            var skipModifiedAfter = m_options.SkipFilesModifiedAfter;
+            var skipSmallerThan = m_options.SkipFilesSmallerThan;
 
-            using (var provider = await BackupHandler.GetSourceProvider(sources, m_options, stopToken).ConfigureAwait(false))
+            using (var provider = await Common.SourceProviderFactory.GetSourceProviderAsync(sources, m_options, stopToken).ConfigureAwait(false))
             {
                 Backup.Channels channels = new();
-                var source = Backup.FileEnumerationProcess.Run(channels, provider, null,
+                var source = Backup.FileEnumerationProcess.RunAsync(channels, provider, null,
                     m_options.FileAttributeFilter, filter, m_options.SymlinkPolicy,
-                    m_options.HardlinkPolicy, m_options.ExcludeEmptyFolders, m_options.IgnoreFilenames,
-                    BackupHandler.GetBlacklistedPaths(m_options), null, m_result.TaskControl, null, stopToken);
+                    m_options.HardlinkPolicy, m_options.DisableBackupExclusionXattr, m_options.ExcludeEmptyFolders, null, m_options.IgnoreFilenames, m_options.ExclusionFileName,
+                    BackupHandler.GetBlacklistedPaths(m_options, sources), null, null, m_result.TaskControl, null, stopToken);
 
                 var sink = CoCoL.AutomationExtensions.RunTask(new
                 {
@@ -62,9 +63,9 @@ namespace Duplicati.Library.Main.Operation
                 },
                     async self =>
                     {
-                        while (await m_result.TaskControl.ProgressRendevouz().ConfigureAwait(false))
+                        while (await m_result.TaskControl.ProgressRendevouzAsync().ConfigureAwait(false))
+                        foreach (var entry in await self.source.ReadAsync())
                         {
-                            var entry = await self.source.ReadAsync();
                             var fa = entry.IsFolder
                                 ? FileAttributes.Directory
                                 : FileAttributes.Normal;
@@ -86,7 +87,7 @@ namespace Duplicati.Library.Main.Operation
                             // Go for the symlink target, as we know we follow symlinks
                             if (!string.IsNullOrWhiteSpace(symlinkTarget))
                             {
-                                var targetEntry = await provider.GetEntry(symlinkTarget, false, stopToken).ConfigureAwait(false);
+                                var targetEntry = await provider.GetEntryAsync(symlinkTarget, false, stopToken).ConfigureAwait(false);
                                 fa = FileAttributes.Normal;
 
                                 try { fa = targetEntry!.Attributes; }
@@ -94,7 +95,7 @@ namespace Duplicati.Library.Main.Operation
 
                                 // If we guessed wrong and the symlink target is a folder, we need to fetch it with the correct flag
                                 if (fa.HasFlag(FileAttributes.Directory))
-                                    targetEntry = await provider.GetEntry(symlinkTarget, true, stopToken).ConfigureAwait(false);
+                                    targetEntry = await provider.GetEntryAsync(symlinkTarget, true, stopToken).ConfigureAwait(false);
 
                                 // No such target
                                 if (targetEntry == null)
@@ -107,21 +108,45 @@ namespace Duplicati.Library.Main.Operation
                             // Proceed with non-folders
                             if (!entry.IsFolder)
                             {
-                                m_result.FileCount++;
                                 var size = -1L;
 
                                 try
                                 {
                                     size = entry.Size;
-                                    m_result.FileSize += size;
                                 }
                                 catch (Exception ex)
                                 {
                                     Logging.Log.WriteVerboseMessage(LOGTAG, "SizeReadFailed", "Failed to read length of file {0}: {1}", entry.Path, ex.Message);
                                 }
 
-                                if (m_options.SkipFilesLargerThan == long.MaxValue || m_options.SkipFilesLargerThan == 0 || size < m_options.SkipFilesLargerThan)
+                                var lastWrite = new DateTime(0, DateTimeKind.Utc);
+                                try
+                                {
+                                    lastWrite = entry.LastModificationUtc;
+                                }
+                                catch (Exception ex)
+                                {
+                                    Logging.Log.WriteVerboseMessage(LOGTAG, "TimestampReadFailed", "Failed to read timestamp of file {0}: {1}", entry.Path, ex.Message);
+                                }
+
+                                // As the backup does, a file without a modification time is kept
+                                var skippedByTime = lastWrite.Ticks != 0
+                                    && ((skipModifiedBefore.HasValue && lastWrite < skipModifiedBefore.Value)
+                                        || (skipModifiedAfter.HasValue && lastWrite > skipModifiedAfter.Value));
+
+                                if (skippedByTime)
+                                    Logging.Log.WriteVerboseMessage(LOGTAG, "ExcludeFileByModifiedTime", "Excluding file due to modification time: {0} ({1})", entry.Path, lastWrite.ToLocalTime());
+                                else if (skipSmallerThan > 0 && size >= 0 && size < skipSmallerThan)
+                                    Logging.Log.WriteVerboseMessage(LOGTAG, "ExcludeSmallFile", "Excluding file due to size: {0} ({1})", entry.Path, Duplicati.Library.Utility.Utility.FormatSizeString(size));
+                                else if (m_options.SkipFilesLargerThan == long.MaxValue || m_options.SkipFilesLargerThan == 0 || size < m_options.SkipFilesLargerThan)
+                                {
+                                    // Only the files the backup would take are counted
+                                    m_result.FileCount++;
+                                    if (size > 0)
+                                        m_result.FileSize += size;
+                                    m_result.AddFileExtension(entry.Path, size);
                                     Logging.Log.WriteVerboseMessage(LOGTAG, "IncludeFile", "Including file: {0} ({1})", entry.Path, size < 0 ? "unknown" : Duplicati.Library.Utility.Utility.FormatSizeString(size));
+                                }
                                 else
                                     Logging.Log.WriteVerboseMessage(LOGTAG, "ExcludeLargeFile", "Excluding file due to size: {0} ({1})", entry.Path, size < 0 ? "unknown" : Duplicati.Library.Utility.Utility.FormatSizeString(size));
                             }

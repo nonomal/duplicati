@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,6 +19,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 using System.Text;
+using Duplicati.Library.Utility;
 using Duplicati.Server;
 using Duplicati.WebserverCore.Abstractions;
 
@@ -98,7 +99,6 @@ public class CommandlineRunService(IQueueRunnerService queueRunnerService, ILogW
         public bool Finished { get; set; } = false;
         public bool Started { get; set; } = false;
         public bool IsLogDisposed { get; set; } = false;
-        public Thread? Thread;
 
         public IEnumerable<string> GetLog() => Log;
 
@@ -106,11 +106,7 @@ public class CommandlineRunService(IQueueRunnerService queueRunnerService, ILogW
         {
             var tt = this.Task;
             if (tt != null)
-                tt.Abort();
-
-            var tr = this.Thread;
-            if (tr != null)
-                tr.Interrupt();
+                tt.AbortAsync().Await();
         }
     }
 
@@ -138,17 +134,57 @@ public class CommandlineRunService(IQueueRunnerService queueRunnerService, ILogW
         m_activeItems[k.ID] = k;
         StartCleanupTask();
 
+        // The command waits in the queue, and a backup that runs first moves every version
+        // number by one, so the versions it names are pinned now rather than looked up when it runs
+        CommandlineVersionPinning.PinnedVersions? pinned = null;
+        Exception? pinFailure = null;
+        try
+        {
+            pinned = CommandlineVersionPinning.Pin(args);
+        }
+        catch (Exception ex)
+        {
+            pinFailure = ex;
+        }
+
         k.Task = Runner.CreateCustomTask((sink) =>
         {
             try
             {
-                k.Thread = Thread.CurrentThread;
                 k.Started = true;
+
+                // Running on other versions than the ones named is worse than not running
+                if (pinFailure != null)
+                    throw new Library.Interface.UserInformationException($"Could not read the backup versions that --version named when this command was sent, so the command was not run: {pinFailure.Message}", "CommandlineVersionPinFailed", pinFailure);
+                if (pinned != null)
+                    args = CommandlineVersionPinning.Apply(args, pinned);
+
+                // Expand sources for supporting %DOCUMENTS% and similar
+                if (args.Length > 2 && args[0].Equals("backup", StringComparison.OrdinalIgnoreCase))
+                {
+                    var options = args.Skip(1).Where(x => x.StartsWith("--", StringComparison.OrdinalIgnoreCase))
+                        .ToArray();
+
+                    var allargs =
+                        args.Skip(1)
+                        .Where(x => !x.StartsWith("--", StringComparison.OrdinalIgnoreCase));
+
+                    if (allargs.Count() > 1)
+                    {
+                        var sources = allargs
+                            .Skip(1)
+                            .Select(SpecialFolders.ExpandEnvironmentVariables)
+                            .WhereNotNullOrWhiteSpace()
+                            .ToArray();
+
+                        args = [args[0], allargs.First(), .. sources, .. options];
+                    }
+                }
 
                 var code = CommandLine.Program.RunCommandLine(k.Writer, k.Writer, c =>
                 {
                     k.Task!.SetController(c);
-                    c.AppendSink(sink);
+                    c.AppendSinkAsync(sink).Await();
                 }, args);
                 k.Writer.WriteLine("Return code: {0}", code);
             }
@@ -168,7 +204,6 @@ public class CommandlineRunService(IQueueRunnerService queueRunnerService, ILogW
             finally
             {
                 k.Finished = true;
-                k.Thread = null;
             }
         });
 

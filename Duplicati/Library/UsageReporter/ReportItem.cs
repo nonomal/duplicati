@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,8 +20,7 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Converters;
+using System.Text.Json.Serialization;
 
 namespace Duplicati.Library.UsageReporter
 {
@@ -30,24 +29,27 @@ namespace Duplicati.Library.UsageReporter
     /// </summary>
     internal class ReportItem
     {
-        [JsonProperty("timestamp")]
+        [JsonPropertyName("timestamp")]
         public long TimeStamp { get; set; }
-        [JsonProperty("type")]
-        [JsonConverter(typeof(StringEnumConverter))]
+        [JsonPropertyName("type")]
+        [JsonConverter(typeof(JsonStringEnumConverter<ReportType>))]
         public ReportType Type { get; set; }
-        [JsonProperty("count", NullValueHandling = NullValueHandling.Ignore)]
+        [JsonPropertyName("count")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public long? Count { get; set; }
-        [JsonProperty("name", NullValueHandling = NullValueHandling.Ignore)]
-        public string EventName { get; set; }
-        [JsonProperty("data", NullValueHandling = NullValueHandling.Ignore)]
-        public string Data { get; set; }
+        [JsonPropertyName("name")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? EventName { get; set; }
+        [JsonPropertyName("data")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Data { get; set; }
 
         public ReportItem()
         {
             this.TimeStamp = (long)(DateTime.UtcNow - Library.Utility.Utility.EPOCH).TotalSeconds;
         }
 
-        public ReportItem(ReportType type, long? count, string eventname, string data)
+        public ReportItem(ReportType type, long? count, string? eventname, string? data)
             : this()
         {
             this.Type = type;

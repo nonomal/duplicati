@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -37,7 +37,7 @@ namespace Duplicati.License
         /// <summary>
         /// The homepage of the component
         /// </summary>
-        public string Url;
+        public string? Url;
         /// <summary>
         /// The license for the component
         /// </summary>
@@ -45,7 +45,7 @@ namespace Duplicati.License
         /// <summary>
         /// The json data
         /// </summary>
-        public string Jsondata;
+        public string? Jsondata;
 
         /// <summary>
         /// Constructs a new license entry
@@ -53,7 +53,7 @@ namespace Duplicati.License
         /// <param name="title">The component title</param>
         /// <param name="urlfile">The homepage of the component</param>
         /// <param name="licensefile">The license for the component</param>
-        public LicenseEntry(string title, string urlfile, string licensefile, string jsonfile)
+        public LicenseEntry(string title, string? urlfile, string licensefile, string? jsonfile)
         {
             Title = title;
             if (!string.IsNullOrEmpty(urlfile) && System.IO.File.Exists(urlfile))

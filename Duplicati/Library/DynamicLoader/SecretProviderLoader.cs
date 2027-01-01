@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,11 +19,12 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
 
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Duplicati.Library.Interface;
 using Duplicati.Library.SecretProvider;
 
@@ -43,11 +44,6 @@ public class SecretProviderLoader
         /// <returns>The key</returns>
         protected override string GetInterfaceKey(ISecretProvider item)
             => item.Key;
-
-        /// <summary>
-        /// Returns the subfolders searched for secret providers
-        /// </summary>
-        protected override string[] Subfolders => ["secretproviders"];
 
         /// <summary>
         /// The built-in modules
@@ -102,21 +98,23 @@ public class SecretProviderLoader
     /// </summary>
     /// <param name="key">The key to get metadata for</param>
     /// <returns>The key, description, and supported commands</returns>
-    public static (string Key, string DisplayName, string Description, IReadOnlyList<ICommandLineArgument> SupportedCommands) GetProviderMetadata(string key)
+    public static async Task<(string Key, string DisplayName, string Description, IReadOnlyList<ICommandLineArgument> SupportedCommands, bool IsSupported)> GetProviderMetadata(string key, CancellationToken cancellationToken)
     {
         var provider = _loader.Value.Interfaces.FirstOrDefault(p => p.Key == key);
         if (provider == null)
             throw new ArgumentException($"No secret provider found for key {key}");
 
-        return (provider.Key, provider.DisplayName, provider.Description, provider.SupportedCommands.AsReadOnly());
+        return (provider.Key, provider.DisplayName, provider.Description, provider.SupportedCommands.AsReadOnly(), await provider.IsSupported(cancellationToken));
     }
 
     /// <summary>
     /// Creates an instance of a secret provider
     /// </summary>
     /// <param name="config">The configuration string</param>
+    /// <param name="initialize">Whether to initialize the provider</param>
+    /// <param name="cancellationToken">The cancellation token</param>
     /// <returns>The secret provider instance</returns>
-    public static ISecretProvider CreateInstance(string config)
+    public static async Task<ISecretProvider> CreateInstanceAsync(string config, bool initialize, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(config))
             throw new ArgumentNullException(nameof(config));
@@ -143,6 +141,15 @@ public class SecretProviderLoader
             config = result;
         }
 
+        if (string.Equals(config, "default://", StringComparison.OrdinalIgnoreCase))
+        {
+            var defaultProvider = await GetDefaultSecretProviderForOperatingSystem(initialize, cancellationToken).ConfigureAwait(false);
+            if (defaultProvider == null)
+                throw new InvalidOperationException("No default secret provider is available for this system");
+
+            return defaultProvider;
+        }
+
         var uri = new Uri(config);
         var key = uri.Scheme;
 
@@ -152,6 +159,47 @@ public class SecretProviderLoader
         if (Activator.CreateInstance(providerType.GetType()) is not ISecretProvider provider)
             throw new InvalidOperationException($"Failed to create an instance of {providerType}");
 
+        if (initialize)
+            await provider.InitializeAsync(uri, cancellationToken).ConfigureAwait(false);
+
         return provider;
+    }
+
+    /// <summary>
+    /// Gets the default secret provider for the current operating system
+    /// </summary>
+    /// <returns>The secret provider or null if none is available</returns>
+    public static async Task<ISecretProvider?> GetDefaultSecretProviderForOperatingSystem(bool initialize, CancellationToken cancellationToken)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var res = new WindowsCredentialManagerProvider();
+            if (initialize)
+                await res.InitializeAsync(new Uri("wincred://"), cancellationToken).ConfigureAwait(false);
+            return res;
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            var res = new MacOSKeyChainProvider();
+            if (initialize)
+                await res.InitializeAsync(new Uri("keychain://"), cancellationToken).ConfigureAwait(false);
+            return res;
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            var res = new LibSecretLinuxProvider();
+            if (await res.IsSupported(cancellationToken).ConfigureAwait(false))
+            {
+                if (!initialize)
+                    return res;
+
+                await res.InitializeAsync(new Uri("libsecret://"), cancellationToken).ConfigureAwait(false);
+                if (await res.DoesCollectionExist(cancellationToken).ConfigureAwait(false))
+                    return res;
+            }
+        }
+
+        return null;
     }
 }

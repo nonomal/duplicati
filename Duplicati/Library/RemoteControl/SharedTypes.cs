@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -40,19 +40,21 @@ public sealed record RegisterClientData(
 /// <summary>
 /// Data returned when the machine is claimed
 /// </summary>
-/// <param name="Success">True if the claim was successful</param>
 /// <param name="StatusMessage">The status message for the claim</param>
 /// <param name="JWT">The JWT token for the machine</param>
 /// <param name="ServerUrl">The URL for the remote server</param>
 /// <param name="CertificateUrl">The URL for getting new server certificates</param>
 /// <param name="ServerCertificates">The certificates for the remote server</param>
 /// <param name="LocalEncryptionKey">The encryption key for the local settings</param>
+/// <param name="Settings">The settings for the machine, same as in ControlRequestMessage.Parameters</param>
 public sealed record ClaimedClientData(
     string JWT,
     string ServerUrl,
     string CertificateUrl,
     IEnumerable<MiniServerCertificate> ServerCertificates,
-    string? LocalEncryptionKey
+    string? LocalEncryptionKey,
+    string? StatusMessage,
+    Dictionary<string, string?>? Settings = null
 );
 
 /// <summary>
@@ -76,4 +78,38 @@ public sealed record MiniServerCertificate(
     /// </summary>
     /// <returns><c>true</c> if the certificate has expired; otherwise, <c>false</c></returns>
     public bool HasExpired() => DateTimeOffset.UtcNow > Expiry;
+}
+
+/// <summary>
+/// The identity a client presents to the remote server. The server assigns the client type from the route
+/// it is connected on and from the authentication message type, so the two must match.
+/// </summary>
+/// <param name="ClientId">The client id to use in envelopes</param>
+/// <param name="AuthMessageType">The message type used to authenticate</param>
+public sealed record RemoteClientIdentity(string ClientId, string AuthMessageType)
+{
+    /// <summary>
+    /// The message type used by agents
+    /// </summary>
+    public const string AgentAuthMessageType = "auth";
+    /// <summary>
+    /// The message type used by managed runners
+    /// </summary>
+    public const string RunnerAuthMessageType = "authrunner";
+
+    /// <summary>
+    /// Creates the identity of a regular agent, with a random client id
+    /// </summary>
+    /// <returns>The identity</returns>
+    public static RemoteClientIdentity CreateAgent()
+        => new(Guid.NewGuid().ToString(), AgentAuthMessageType);
+
+    /// <summary>
+    /// Creates the identity of a managed runner. The client id is assigned by the backend, and the server
+    /// only accepts it from the holder of the matching token.
+    /// </summary>
+    /// <param name="clientId">The client id assigned by the backend</param>
+    /// <returns>The identity</returns>
+    public static RemoteClientIdentity CreateRunner(string clientId)
+        => new(clientId, RunnerAuthMessageType);
 }

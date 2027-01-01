@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -28,7 +28,7 @@ namespace Duplicati.CommandLine.RecoveryTool
 {
     public static class Index
     {
-        public static int Run(List<string> args, Dictionary<string, string> options, Library.Utility.IFilter filter)
+        public static int Run(List<string> args, Dictionary<string, string?> options, Library.Utility.IFilter filter)
         {
             if (args.Count != 2)
             {
@@ -47,7 +47,7 @@ namespace Duplicati.CommandLine.RecoveryTool
             Directory.SetCurrentDirectory(folder);
 
             SortedSet<string> ix_sorted = new SortedSet<string>(StringComparer.Ordinal);
-            string ixfile;
+            string? ixfile;
             options.TryGetValue("indexfile", out ixfile);
             if (string.IsNullOrWhiteSpace(ixfile))
                 ixfile = "index.txt";
@@ -75,6 +75,12 @@ namespace Duplicati.CommandLine.RecoveryTool
                         continue;
                     }
 
+                    if (p.IsParity)
+                    {
+                        Console.WriteLine(" - Parity file, skipping");
+                        continue;
+                    }
+
                     if (p.FileType != Library.Main.RemoteVolumeType.Blocks)
                     {
                         Console.WriteLine(" - Filetype {0}, skipping", p.FileType);
@@ -91,9 +97,9 @@ namespace Duplicati.CommandLine.RecoveryTool
 
                     var blocks = 0;
                     using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    using (var cp = Library.DynamicLoader.CompressionLoader.GetModule(p.CompressionModule, stream, Library.Interface.ArchiveMode.Read, options))
+                    using (var cp = ModuleHelper.GetCompressionModule(p.CompressionModule, stream, Library.Interface.ArchiveMode.Read, options))
                     {
-                        foreach (var f in cp.ListFiles(null))
+                        foreach (var f in cp.ListFiles(""))
                         {
                             ix_sorted.Add($"{Library.Utility.Utility.Base64UrlToBase64Plain(f)}, {filekey}");
                             blocks++;

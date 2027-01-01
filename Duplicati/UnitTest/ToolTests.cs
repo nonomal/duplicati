@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 //
 // Permission is hereby granted, free of charge, to any person obtaining a
@@ -24,9 +24,15 @@ using Duplicati.Library.Interface;
 using Duplicati.Library.Main;
 using NUnit.Framework;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Assert = NUnit.Framework.Legacy.ClassicAssert;
+using CollectionAssert = NUnit.Framework.Legacy.CollectionAssert;
+
+#nullable enable
 
 namespace Duplicati.UnitTest
 {
@@ -41,8 +47,8 @@ namespace Duplicati.UnitTest
         /// Tests that the remote synchronization tool doesn't do anything when the dry run option is used.
         /// </summary>
         [Test]
-        [Category("Tools")]
-        public void TestDryRun()
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestDryRunAsync()
         {
             var l1 = Path.Combine(TARGETFOLDER, "l1");
             var l2 = Path.Combine(TARGETFOLDER, "l2");
@@ -50,12 +56,12 @@ namespace Duplicati.UnitTest
             Directory.CreateDirectory(l1);
             Directory.CreateDirectory(l2);
 
-            GenerateTestData(l1, 5, 0, 0, 1024).Wait();
+            await GenerateTestVolumesAsync(l1, 5, 1024).ConfigureAwait(false);
 
             var args = new string[] { $"file://{l1}", $"file://{l2}", "--confirm", "--dry-run" };
 
-            var async_call = RemoteSynchronization.Program.Main(args);
-            var return_code = async_call.ConfigureAwait(false).GetAwaiter().GetResult();
+            var async_call = RemoteSynchronization.Program.MainAsync(args);
+            var return_code = await async_call.ConfigureAwait(false);
 
             Assert.AreEqual(0, return_code, "Remote synchronization tool did not return 0.");
             Assert.IsFalse(DirectoriesAndContentsAreEqual(l1, l2), "Synchronized directories are equal");
@@ -66,8 +72,8 @@ namespace Duplicati.UnitTest
         /// Tests that the remote synchronization tool works with an empty source to an empty destination.
         /// </summary>
         [Test]
-        [Category("Tools")]
-        public void TestEmptySourceAndDestination()
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestEmptySourceAndDestinationAsync()
         {
             var l1 = Path.Combine(TARGETFOLDER, "empty_src");
             var l2 = Path.Combine(TARGETFOLDER, "l2");
@@ -77,8 +83,8 @@ namespace Duplicati.UnitTest
 
             var args = new string[] { $"file://{l1}", $"file://{l2}", "--confirm" };
 
-            var async_call = RemoteSynchronization.Program.Main(args);
-            var return_code = async_call.ConfigureAwait(false).GetAwaiter().GetResult();
+            var async_call = RemoteSynchronization.Program.MainAsync(args);
+            var return_code = await async_call.ConfigureAwait(false);
 
             Assert.AreEqual(0, return_code, "Remote synchronization tool did not return 0.");
             Assert.IsTrue(DirectoriesAndContentsAreEqual(l1, l2), "Synchronized directories are not equal");
@@ -88,8 +94,8 @@ namespace Duplicati.UnitTest
         /// Test that remote synchronizing an empty source to a non-empty destination deletes the destination files.
         /// </summary>
         [Test]
-        [Category("Tools")]
-        public void TestEmptySourceDeletesDestination()
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestEmptySourceDeletesDestinationAsync()
         {
             var l1 = Path.Combine(TARGETFOLDER, "empty_src");
             var l2 = Path.Combine(TARGETFOLDER, "l2");
@@ -97,102 +103,110 @@ namespace Duplicati.UnitTest
             Directory.CreateDirectory(l1);
             Directory.CreateDirectory(l2);
 
-            GenerateTestData(l2, 5, 0, 0, 1024).Wait();
+            await GenerateTestVolumesAsync(l2, 5, 1024).ConfigureAwait(false);
 
             var args = new string[] { $"file://{l1}", $"file://{l2}", "--confirm" };
 
-            var async_call = RemoteSynchronization.Program.Main(args);
-            var return_code = async_call.ConfigureAwait(false).GetAwaiter().GetResult();
+            var async_call = RemoteSynchronization.Program.MainAsync(args);
+            var return_code = await async_call.ConfigureAwait(false);
 
             Assert.AreEqual(0, return_code, "Remote synchronization tool did not return 0.");
             Assert.IsTrue(DirectoriesAndContentsAreEqual(l1, l2), "Synchronized directories are not equal");
         }
 
-        /// <summary>
-        /// Test that remote synchronizing an empty source to a non-empty destination renames the destination files when the `--retention` option is used.
-        /// </summary>
         [Test]
-        [Category("Tools")]
-        public void TestEmptySourceRenamesDestination()
+        public void TestFullResultOptionSupportsAliasAndConsoleOutput()
         {
-            var l1 = Path.Combine(TARGETFOLDER, "empty_src");
-            var l2 = Path.Combine(TARGETFOLDER, "l2");
+            var option = new Options(new Dictionary<string, string?>()).SupportedCommands.FirstOrDefault(x => x.Name == "full-result");
 
-            Directory.CreateDirectory(l1);
-            Directory.CreateDirectory(l2);
+            Assert.IsNotNull(option, "The full-result option was not registered.");
+            Assert.IsTrue(option!.Aliases.Contains("full-results"), "The full-results alias was not registered.");
 
-            GenerateTestData(l2, 5, 0, 0, 1024).Wait();
+            using var writer = new StringWriter();
+            using var singularConsole = new CommandLine.ConsoleOutput(writer, new Dictionary<string, string?> { ["full-result"] = "true" });
+            using var pluralConsole = new CommandLine.ConsoleOutput(writer, new Dictionary<string, string?> { ["full-results"] = "true" });
 
-            var filelist = Directory.EnumerateFiles(l2).ToList();
-            var files = filelist.Select(x => File.ReadAllBytes(x)).ToList();
-
-            var args = new string[] { $"file://{l1}", $"file://{l2}", "--confirm", "--retention" };
-
-            var async_call = RemoteSynchronization.Program.Main(args);
-            var return_code = async_call.ConfigureAwait(false).GetAwaiter().GetResult();
-
-            Assert.AreEqual(0, return_code, "Remote synchronization tool did not return 0.");
-
-            var newfilelist = Directory.EnumerateFiles(l2).ToList();
-            foreach (var (name, contents) in filelist.Zip(files))
-            {
-                var filename = Path.GetFileName(name);
-                var newcontents = File.ReadAllBytes(newfilelist.FirstOrDefault(x => x.EndsWith(filename)));
-                Assert.AreEqual(contents, newcontents, "File contents are not equal");
-            }
+            Assert.IsTrue(singularConsole.FullResults, "Console output did not honor the full-result option.");
+            Assert.IsTrue(pluralConsole.FullResults, "Console output did not honor the full-results alias.");
         }
 
         /// <summary>
         /// Tests passing all arguments to the main method of the remote synchronization tool.
         /// </summary>
         [Test]
+        [Category("Tools/RemoteSynchronization")]
         public void TestMainMethodParsesArgumentsCorrectly()
         {
             string[][] testCases =
             {
                 ["source", "destination", "--parse-arguments-only"],
+                ["source", "destination", "--parse-arguments-only", "--auto-create-folders"],
+                ["source", "destination", "--parse-arguments-only", "--backend-retries", "5"],
+                ["source", "destination", "--parse-arguments-only", "--backend-retry-delay", "1000"],
+                ["source", "destination", "--parse-arguments-only", "--backend-retry-with-exponential-backoff"],
+                ["source", "destination", "--parse-arguments-only", "--auto-create-folders=false"],
+                ["source", "destination", "--parse-arguments-only", "--backend-retry-with-exponential-backoff=false"],
                 ["source", "destination", "--parse-arguments-only", "--dry-run"],
                 ["source", "destination", "--parse-arguments-only", "--force"],
                 ["source", "destination", "--parse-arguments-only", "--dry-run", "--force"],
-                ["source", "destination", "--parse-arguments-only", "--verify-contents"],
-                ["source", "destination", "--parse-arguments-only", "--verify-get-after-put"],
-                ["source", "destination", "--parse-arguments-only", "--retry", "3"],
                 ["source", "destination", "--parse-arguments-only", "--log-level", "Debug"],
                 ["source", "destination", "--parse-arguments-only", "--log-level", "Information"],
                 ["source", "destination", "--parse-arguments-only", "--log-level", "Profiling"],
                 ["source", "destination", "--parse-arguments-only", "--log-level", "Verbose"],
                 ["source", "destination", "--parse-arguments-only", "--log-file", "somefile.log"],
                 ["source", "destination", "--parse-arguments-only", "--progress"],
-                ["source", "destination", "--parse-arguments-only", "--retention"],
                 ["source", "destination", "--parse-arguments-only", "--confirm"],
                 ["source", "destination", "--parse-arguments-only", "--global-options", "someglobalkey=someglobalvalue", "anotherglobalkey=anotherglobalvalue"],
                 ["source", "destination", "--parse-arguments-only", "--src-options", "somesrckey=somesrcvalue", "anothersrckey=anothersrcvalue"],
                 ["source", "destination", "--parse-arguments-only", "--dst-options", "somedstkey=somedstvalue", "anotherdstkey=anotherdstvalue"],
                 [
                     "source", "destination", "--parse-arguments-only",
-                    "--dry-run", "--force", "--verify-contents", "--retry", "3", "--log-level", "Debug", "--log-file", "somefile.log", "--progress", "--retention", "--confirm",
+                    "--dry-run", "--force", "--log-level", "Debug", "--log-file", "somefile.log", "--progress", "--confirm",
                     "--global-options", "someglobalkey=someglobalvalue", "anotherglobalkey=anotherglobalvalue",
                     "--src-options", "somesrckey=somesrcvalue", "anothersrckey=anothersrcvalue",
                     "--dst-options", "somedstkey=somedstvalue", "anotherdstkey=anotherdstvalue"
                 ],
+                [
+                    "source", "destination", "--parse-arguments-only",
+                    "--global-options", "somekey=somevalue=with=extra=equals", "anotherkey=anothervalue",
+                    "--src-options", "somekey=somevalue=with=extra=equals", "anotherkey=anothervalue",
+                    "--dst-options", "somekey=somevalue=with=extra=equals", "anotherkey=anothervalue"
+                ],
+                [
+                    "source", "destination", "--parse-arguments-only",
+                    "--global-options", "somekey=\"some value with spaces\"", "anotherkey=anothervalue",
+                    "--src-options", "somekey=\"some value with spaces\"", "anotherkey=anothervalue",
+                    "--dst-options", "somekey=\"some value with spaces\"", "anotherkey=anothervalue"
+                ]
             };
 
             foreach (var args in testCases)
             {
-                int result = RemoteSynchronization.Program.Main(args).ConfigureAwait(false).GetAwaiter().GetResult();
+                int result = RemoteSynchronization.Program.MainAsync(args).ConfigureAwait(false).GetAwaiter().GetResult();
                 Assert.AreEqual(0, result, $"Failed for args: {string.Join(" ", args)}");
             }
 
-            int failed_result = RemoteSynchronization.Program.Main(["source", "destination", "--bogus-option"]).ConfigureAwait(false).GetAwaiter().GetResult();
+            int failed_result = RemoteSynchronization.Program.MainAsync(["source", "destination", "--bogus-option"]).ConfigureAwait(false).GetAwaiter().GetResult();
             Assert.AreEqual(1, failed_result, "Invalid option did not return 1");
+
+            // What the tool no longer does is refused, instead of being accepted and doing nothing
+            string[][] removed =
+            {
+                ["source", "destination", "--parse-arguments-only", "--retention"],
+                ["source", "destination", "--parse-arguments-only", "--verify-contents"],
+                ["source", "destination", "--parse-arguments-only", "--verify-get-after-put=true"],
+                ["source", "destination", "--parse-arguments-only", "--retry", "3"],
+            };
+            foreach (var args in removed)
+                Assert.AreEqual(1, RemoteSynchronization.Program.MainAsync(args).ConfigureAwait(false).GetAwaiter().GetResult(), $"A removed option was accepted: {string.Join(" ", args)}");
         }
 
         /// <summary>
         /// Tests the original inded use of the remote synchronization tool on an empty destination.
         /// </summary>
         [Test]
-        [Category("Tools")]
-        public void TestRemoteSynchronization()
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestRemoteSynchronizationAsync()
         {
             var l1 = Path.Combine(TARGETFOLDER, "l1");
             var l2 = Path.Combine(TARGETFOLDER, "l2");
@@ -202,21 +216,21 @@ namespace Duplicati.UnitTest
             var options = TestOptions;
 
             var now = DateTime.Now;
-            GenerateTestData(DATAFOLDER, 10, 3, 3, 1024 * 1024).Wait();
+            await GenerateTestDataAsync(DATAFOLDER, 5, 2, 2, 1024).ConfigureAwait(false);
             Console.WriteLine($"Generated test data in {DATAFOLDER} in {DateTime.Now - now}");
 
             // Create the directories if they do not exist
             foreach (var p in new string[] { l1, l2, l1r, l2r })
             {
-                if (!SystemIO.IO_OS.DirectoryExists(p))
-                    SystemIO.IO_OS.DirectoryCreate(p);
+                if (!SystemIO.IO_OS.DirectoryExists(new PathString(p)))
+                    SystemIO.IO_OS.DirectoryCreate(new PathString(p));
             }
 
             // Backup the first level
             using (var c = new Controller($"file://{l1}", options, null))
             {
                 now = DateTime.Now;
-                var results = c.Backup([DATAFOLDER]);
+                var results = await c.BackupAsync([DATAFOLDER]).ConfigureAwait(false);
                 Assert.AreEqual(0, results.Errors.Count());
                 Assert.AreEqual(0, results.Warnings.Count());
                 Console.WriteLine($"Backed up {results.AddedFiles} files to {l1} in {DateTime.Now - now}");
@@ -224,7 +238,7 @@ namespace Duplicati.UnitTest
 
             // Call the tool
             now = DateTime.Now;
-            var exe = RemoteSynchronization.Program.Main;
+            var exe = RemoteSynchronization.Program.MainAsync;
             string[] args = [
                 $"file://{l1}", $"file://{l2}",
                 "--global-options", ..options.Select(x => $"{x.Key}={x.Value}"),
@@ -234,8 +248,8 @@ namespace Duplicati.UnitTest
                 "--confirm"
             ];
             var async_call = exe(args);
-            async_call.Wait();
-            Assert.AreEqual(0, async_call.Result, "Remote synchronization tool did not return 0.");
+            await async_call.ConfigureAwait(false);
+            Assert.AreEqual(0, await async_call, "Remote synchronization tool did not return 0.");
             Console.WriteLine($"Remote synchronization tool returned 0 in {DateTime.Now - now}");
 
             // Verify that the directories are equal
@@ -246,7 +260,7 @@ namespace Duplicati.UnitTest
             using (var c = new Controller($"file://{l1}", options, null))
             {
                 now = DateTime.Now;
-                var results = c.Restore([Path.Combine(DATAFOLDER, "*")]);
+                var results = await c.RestoreAsync([]).ConfigureAwait(false);
                 Assert.AreEqual(0, results.Errors.Count());
                 Assert.AreEqual(0, results.Warnings.Count());
                 Console.WriteLine($"Restored {results.RestoredFiles} files to {options["restore-path"]} in {DateTime.Now - now}");
@@ -258,7 +272,7 @@ namespace Duplicati.UnitTest
             using (var c = new Controller($"file://{l2}", options, null))
             {
                 now = DateTime.Now;
-                var results = c.Restore([]);
+                var results = await c.RestoreAsync([]).ConfigureAwait(false);
                 Assert.AreEqual(0, results.Errors.Count());
                 Assert.AreEqual(0, results.Warnings.Count());
                 Console.WriteLine($"Restored {results.RestoredFiles} files to {options["restore-path"]} in {DateTime.Now - now}");
@@ -266,7 +280,7 @@ namespace Duplicati.UnitTest
             Assert.IsTrue(DirectoriesAndContentsAreEqual(DATAFOLDER, l2r), "Restored second level files is not equal to original files");
 
             // Delete the l2r directory
-            SystemIO.IO_OS.DirectoryDelete(l2r, true);
+            SystemIO.IO_OS.DirectoryDelete(new PathString(l2r), true);
 
             // Delete one file from the l2 backup
             var files = Directory.EnumerateFiles(l2).ToList();
@@ -279,7 +293,7 @@ namespace Duplicati.UnitTest
                 now = DateTime.Now;
                 try
                 {
-                    var results = c.Restore([]);
+                    var results = await c.RestoreAsync([]).ConfigureAwait(false);
                 }
                 catch (RemoteListVerificationException)
                 {
@@ -290,8 +304,8 @@ namespace Duplicati.UnitTest
             // Run the tool again to copy the missing file
             now = DateTime.Now;
             async_call = exe(args);
-            async_call.Wait();
-            Assert.AreEqual(0, async_call.Result, "Remote synchronization tool did not return 0.");
+            await async_call.ConfigureAwait(false);
+            Assert.AreEqual(0, await async_call, "Remote synchronization tool did not return 0.");
             Console.WriteLine($"Remote synchronization tool returned 0 in {DateTime.Now - now}");
 
             // Try to restore the second level again
@@ -299,7 +313,7 @@ namespace Duplicati.UnitTest
             using (var c = new Controller($"file://{l2}", options, null))
             {
                 now = DateTime.Now;
-                var results = c.Restore([]);
+                var results = await c.RestoreAsync([]).ConfigureAwait(false);
                 Assert.AreEqual(0, results.Errors.Count());
                 Assert.AreEqual(0, results.Warnings.Count());
                 Console.WriteLine($"Restored {results.RestoredFiles} files to {options["restore-path"]} in {DateTime.Now - now}");
@@ -308,13 +322,13 @@ namespace Duplicati.UnitTest
             Assert.IsTrue(DirectoriesAndContentsAreEqual(DATAFOLDER, l2r), "Restored second level files is not equal to original files");
 
             // Add some more files to the source
-            GenerateTestData(Path.Combine(DATAFOLDER, "brand_new_files"), 5, 2, 2, 1024 * 1024).Wait();
+            await GenerateTestDataAsync(Path.Combine(DATAFOLDER, "brand_new_files"), 5, 2, 2, 1024).ConfigureAwait(false);
 
             // Backup the new files to l1
             using (var c = new Controller($"file://{l1}", options, null))
             {
                 now = DateTime.Now;
-                var results = c.Backup([DATAFOLDER]);
+                var results = await c.BackupAsync([DATAFOLDER]).ConfigureAwait(false);
                 Assert.AreEqual(0, results.Errors.Count());
                 Assert.AreEqual(0, results.Warnings.Count());
                 Console.WriteLine($"Backed up {results.AddedFiles} files to {l1} in {DateTime.Now - now}");
@@ -323,8 +337,8 @@ namespace Duplicati.UnitTest
             // Run the tool again to copy the new files
             now = DateTime.Now;
             async_call = exe(args);
-            async_call.Wait();
-            Assert.AreEqual(0, async_call.Result, "Remote synchronization tool did not return 0.");
+            await async_call.ConfigureAwait(false);
+            Assert.AreEqual(0, await async_call, "Remote synchronization tool did not return 0.");
             Console.WriteLine($"Remote synchronization tool returned 0 in {DateTime.Now - now}");
 
             // Try to restore the second level again
@@ -332,7 +346,7 @@ namespace Duplicati.UnitTest
             using (var c = new Controller($"file://{l2}", options, null))
             {
                 now = DateTime.Now;
-                var results = c.Restore([]);
+                var results = await c.RestoreAsync([]).ConfigureAwait(false);
                 Assert.AreEqual(0, results.Errors.Count());
                 Assert.AreEqual(0, results.Warnings.Count());
                 Console.WriteLine($"Restored {results.RestoredFiles} files to {options["restore-path"]} in {DateTime.Now - now}");
@@ -341,16 +355,16 @@ namespace Duplicati.UnitTest
             Assert.IsTrue(DirectoriesAndContentsAreEqual(DATAFOLDER, l2r), "Restored second level files is not equal to original files");
 
             // Delete the l2r directory
-            SystemIO.IO_OS.DirectoryDelete(l2r, true);
+            SystemIO.IO_OS.DirectoryDelete(new PathString(l2r), true);
 
             // Remove a directory from the source
-            SystemIO.IO_OS.DirectoryDelete(Path.Combine(DATAFOLDER, "dir_0"), true);
+            SystemIO.IO_OS.DirectoryDelete(new PathString(Path.Combine(DATAFOLDER, "dir_0")), true);
 
             // Backup the new files to l1
             using (var c = new Controller($"file://{l1}", options, null))
             {
                 now = DateTime.Now;
-                var results = c.Backup([DATAFOLDER]);
+                var results = await c.BackupAsync([DATAFOLDER]).ConfigureAwait(false);
                 Assert.AreEqual(0, results.Errors.Count());
                 Assert.AreEqual(0, results.Warnings.Count());
                 Console.WriteLine($"Backed up {results.AddedFiles} files to {l1} in {DateTime.Now - now}");
@@ -360,7 +374,7 @@ namespace Duplicati.UnitTest
             using (var c = new Controller($"file://{l1}", options, null))
             {
                 now = DateTime.Now;
-                var results = c.Compact();
+                var results = await c.CompactAsync().ConfigureAwait(false);
                 Assert.AreEqual(0, results.Errors.Count());
                 Assert.AreEqual(0, results.Warnings.Count());
                 Console.WriteLine($"Compacted backup in {DateTime.Now - now}");
@@ -369,15 +383,15 @@ namespace Duplicati.UnitTest
             // Run the tool again to copy the new files
             now = DateTime.Now;
             async_call = exe(args);
-            async_call.Wait();
-            Assert.AreEqual(0, async_call.Result, "Remote synchronization tool did not return 0.");
+            var result = await async_call.ConfigureAwait(false);
+            Assert.AreEqual(0, result, "Remote synchronization tool did not return 0.");
 
             // Try to restore the second level again
             options["restore-path"] = l2r;
             using (var c = new Controller($"file://{l2}", options, null))
             {
                 now = DateTime.Now;
-                var results = c.Restore([]);
+                var results = await c.RestoreAsync([]).ConfigureAwait(false);
                 Assert.AreEqual(0, results.Errors.Count());
                 Assert.AreEqual(0, results.Warnings.Count());
                 Console.WriteLine($"Restored {results.RestoredFiles} files to {options["restore-path"]} in {DateTime.Now - now}");
@@ -386,20 +400,20 @@ namespace Duplicati.UnitTest
             Assert.IsTrue(DirectoriesAndContentsAreEqual(DATAFOLDER, l2r), "Restored second level files is not equal to original files");
 
             // Delete the l2r directory
-            SystemIO.IO_OS.DirectoryDelete(l2r, true);
+            SystemIO.IO_OS.DirectoryDelete(new PathString(l2r), true);
 
-            // Perform a forced synchronization with retention to check that retention doesn't break a restore
+            // Perform a forced synchronization to check that copying every volume again doesn't break a restore
             now = DateTime.Now;
-            async_call = exe([.. args, "--force", "--retention"]);
-            async_call.Wait();
-            Assert.AreEqual(0, async_call.Result, "Remote synchronization tool did not return 0.");
+            async_call = exe([.. args, "--force"]);
+            var res = await async_call.ConfigureAwait(false);
+            Assert.AreEqual(0, res, "Remote synchronization tool did not return 0.");
 
             // Try to restore the second level again
             options["restore-path"] = l2r;
             using (var c = new Controller($"file://{l2}", options, null))
             {
                 now = DateTime.Now;
-                var results = c.Restore([]);
+                var results = await c.RestoreAsync([]).ConfigureAwait(false);
                 Assert.AreEqual(0, results.Errors.Count());
                 Assert.AreEqual(0, results.Warnings.Count());
                 Console.WriteLine($"Restored {results.RestoredFiles} files to {options["restore-path"]} in {DateTime.Now - now}");
@@ -408,43 +422,94 @@ namespace Duplicati.UnitTest
             Assert.IsTrue(DirectoriesAndContentsAreEqual(DATAFOLDER, l2r), "Restored second level files is not equal to original files");
         }
 
-        /// <summary>
-        /// Tests that the remote synchronization tool verifies the contents of the files.
-        /// </summary>
         [Test]
-        [Category("Tools")]
-        public void TestVerifies()
+        [Category("Tools/RemoteSynchronization")]
+        [TestCase(true, false, "0")] // Fail first transfer on source.
+        [TestCase(true, false, "1,3")] // Fail middle transfers on source.
+        [TestCase(true, false, "4")] // Fail last transfer on source.
+        [TestCase(true, false, "0,1,2,3,4")] // Fail all transfers on source.
+        [TestCase(false, true, "0")] // Fail first transfer on destination.
+        [TestCase(false, true, "1,3")] // Fail middle transfers on destination.
+        [TestCase(false, true, "4")] // Fail last transfer on destination.
+        [TestCase(false, true, "0,1,2,3,4")] // Fail all transfers on destination.
+        public async Task TestRemoteSynchronizationWithFaultyBackendAsync(bool failSource, bool failDest, string failIndices)
         {
+            var expect_to_fail = failIndices == "0,1,2,3,4";
+
             var l1 = Path.Combine(TARGETFOLDER, "l1");
             var l2 = Path.Combine(TARGETFOLDER, "l2");
-
             Directory.CreateDirectory(l1);
             Directory.CreateDirectory(l2);
 
-            GenerateTestData(l1, 5, 0, 0, 1024).Wait();
+            int backendCount = 0;
+            var failIdxs = failIndices.Split(',').Select(int.Parse).ToList();
+            Library.DynamicLoader.BackendLoader.AddBackend(new DeterministicErrorBackend());
+            DeterministicErrorBackend.ErrorGenerator = (action, remotename) =>
+            {
+                if (action == DeterministicErrorBackend.BackendAction.GetBefore || action == DeterministicErrorBackend.BackendAction.PutBefore)
+                {
+                    var currentIdx = backendCount;
+                    if (failIdxs.Count > 0 && currentIdx == failIdxs.First())
+                    {
+                        failIdxs.RemoveAt(0);
+                        return true; // Simulate failure
+                    }
+                    else
+                    {
+                        backendCount++;
+                    }
+                }
 
-            var filenames = Directory.EnumerateFiles(l1).Take(2).ToList();
-            var first_file = filenames.First();
-            var second_file = filenames.Skip(1).First();
+                return false; // No failure
+            };
 
-            File.Copy(first_file, Path.Combine(l2, Path.GetFileName(first_file)));
-            File.Copy(second_file, Path.Combine(l2, Path.GetFileName(second_file)));
+            await GenerateTestVolumesAsync(l1, 5, 1024).ConfigureAwait(false);
 
-            // Touch the first file to give it a different timestamp
-            File.SetLastWriteTime(first_file, DateTime.Now.AddMinutes(1));
+            // Setup backend URLs with failure injection
+            var protocol = new DeterministicErrorBackend().ProtocolKey;
+            string srcUrl = failSource ? $"{protocol}://{l1}" : $"file://{l1}";
+            string dstUrl = failDest ? $"{protocol}://{l2}" : $"file://{l2}";
 
-            // Modify the second file to give it different contents, but the same size
-            var second_file_contents = File.ReadAllBytes(second_file);
-            second_file_contents[0] = (byte)(second_file_contents[0] + 1);
-            File.WriteAllBytes(second_file, second_file_contents);
+            var args = new string[] {
+                srcUrl, dstUrl,
+                "--confirm",
+                "--backend-retries", expect_to_fail ? "0" : "5",
+                // The backend manager is what retries; a delay of zero keeps the test fast
+                "--backend-retry-delay", "0"
+            };
 
-            var args = new string[] { $"file://{l1}", $"file://{l2}", "--confirm", "--verify-contents", "--verify-get-after-put" };
+            // Redirect standard error to a buffer if we expect to fail. If it doesn't fail, we can omit it.
+            var originalError = Console.Error;
+            StringWriter? errorBuffer = null;
+            if (expect_to_fail)
+            {
+                errorBuffer = new StringWriter();
+                Console.SetError(errorBuffer);
+            }
 
-            var async_call = RemoteSynchronization.Program.Main(args);
-            var return_code = async_call.ConfigureAwait(false).GetAwaiter().GetResult();
+            var async_call = RemoteSynchronization.Program.MainAsync(args);
+            var return_code = await async_call.ConfigureAwait(false);
 
-            Assert.AreEqual(0, return_code, "Remote synchronization tool did not return 0.");
-            Assert.IsTrue(DirectoriesAndContentsAreEqual(l1, l2), "Synchronized directories are not equal");
+            // Expect nonzero return code if any backend fails less than the number of retries
+            if (expect_to_fail)
+            {
+                try
+                {
+                    Assert.AreNotEqual(0, return_code, "Expected failure due to all transfers failing.");
+                    Assert.IsFalse(DirectoriesAndContentsAreEqual(l1, l2), "Synchronized directories should not be equal due to failures.");
+                }
+                catch
+                {
+                    Console.SetError(originalError); // Restore standard error
+                    await Console.Error.WriteLineAsync(errorBuffer?.ToString());
+                    throw;
+                }
+            }
+            else
+            {
+                Assert.AreEqual(0, return_code, "Expected success.");
+                Assert.IsTrue(DirectoriesAndContentsAreEqual(l1, l2), "Synchronized directories are not equal.");
+            }
         }
 
         //
@@ -496,26 +561,47 @@ namespace Duplicati.UnitTest
         /// <param name="n_dirs">How many subdirectories the directory should have.</param>
         /// <param name="n_levels">How deep the number of subdirectories within subdirectories should go.</param>
         /// <param name="max_file_size">The maximum size of the files to generate.</param>
-        public static async Task GenerateTestData(string dir, int n_files, int n_dirs, int n_levels, int max_file_size)
+        public static async Task GenerateTestDataAsync(string dir, int n_files, int n_dirs, int n_levels, int max_file_size)
         {
-            if (!SystemIO.IO_OS.DirectoryExists(dir))
-                SystemIO.IO_OS.DirectoryCreate(dir);
+            if (!SystemIO.IO_OS.DirectoryExists(new PathString(dir)))
+                SystemIO.IO_OS.DirectoryCreate(new PathString(dir));
 
             var fs = Enumerable.Range(0, n_files)
-                .Select(i => GenerateTestFile(dir, i, max_file_size));
+                .Select(i => GenerateTestFileAsync(dir, i, max_file_size));
             var ds = n_levels > 0 ?
                 Enumerable.Range(0, n_dirs)
                     .Select(i =>
                     {
                         var subdir = Path.Combine(dir, $"dir_{i}");
-                        return GenerateTestData(subdir, n_files, n_dirs, n_levels - 1, max_file_size);
+                        return GenerateTestDataAsync(subdir, n_files, n_dirs, n_levels - 1, max_file_size);
                     })
                 : [];
 
             await Task.WhenAll([.. fs, .. ds]);
         }
 
-        public static async Task GenerateTestFile(string dir, int i, int max_file_size)
+        /// <summary>
+        /// Generates files named as the volumes of a backup with the default prefix, which is
+        /// what the remote synchronization mirrors.
+        /// </summary>
+        /// <param name="dir">The directory to fill with the generated volumes.</param>
+        /// <param name="n_files">How many volumes the directory should have.</param>
+        /// <param name="max_file_size">The maximum size of the volumes to generate.</param>
+        public static async Task GenerateTestVolumesAsync(string dir, int n_files, int max_file_size)
+        {
+            if (!SystemIO.IO_OS.DirectoryExists(new PathString(dir)))
+                SystemIO.IO_OS.DirectoryCreate(new PathString(dir));
+
+            var rnd = new Random();
+            for (var i = 0; i < n_files; i++)
+            {
+                var data = new byte[rnd.Next(1, max_file_size)];
+                rnd.NextBytes(data);
+                await File.WriteAllBytesAsync(Path.Combine(dir, $"duplicati-b{i:x32}.dblock.zip"), data);
+            }
+        }
+
+        public static async Task GenerateTestFileAsync(string dir, int i, int max_file_size)
         {
             var rnd = new Random();
             var file = Path.Combine(dir, $"file_{i}.txt");
@@ -523,6 +609,618 @@ namespace Duplicati.UnitTest
             var data = new byte[size];
             rnd.NextBytes(data);
             await File.WriteAllBytesAsync(file, data);
+        }
+
+        /// <summary>
+        /// A test backend that reports the same remote name more than once, which is what a broken
+        /// backend module - or a remote holding two objects under one name - looks like to the
+        /// synchronization tool. The mode is read from a backend option rather than a static, so a
+        /// single run can have a broken source and an intact destination, or the other way round.
+        /// </summary>
+        public class DuplicateListingBackend : IBackend, IStreamingBackend
+        {
+            /// <summary>
+            /// The protocol key this backend is registered under.
+            /// </summary>
+            public const string Key = "duplistingtest";
+
+            /// <summary>
+            /// The option that selects how the listing repeats itself: "exact" repeats the name as
+            /// it is, "case" repeats it in upper case.
+            /// </summary>
+            public const string ModeOption = "duplicate-listing";
+
+            /// <summary>
+            /// The backend the listing is taken from.
+            /// </summary>
+            private readonly IStreamingBackend? m_backend;
+
+            /// <summary>
+            /// The mode read from <see cref="ModeOption"/>.
+            /// </summary>
+            private readonly string m_mode = "none";
+
+            public DuplicateListingBackend() { }
+
+            public DuplicateListingBackend(string url, Dictionary<string, string?> options)
+            {
+                m_backend = (IStreamingBackend)Library.DynamicLoader.BackendLoader.GetBackend(url.Replace($"{Key}://", "file://"), options)!;
+                if (options.TryGetValue(ModeOption, out var mode) && !string.IsNullOrWhiteSpace(mode))
+                    m_mode = mode;
+            }
+
+            public string DisplayName => "Duplicate listing test backend";
+
+            public string ProtocolKey => Key;
+
+            public string Description => "A testing backend that reports the same remote name twice";
+
+            public bool SupportsStreaming => m_backend?.SupportsStreaming ?? false;
+
+            public IList<ICommandLineArgument> SupportedCommands
+                => m_backend?.SupportedCommands ?? Library.DynamicLoader.BackendLoader.GetSupportedCommands("file://")!.ToList();
+
+            public async IAsyncEnumerable<IFileEntry> ListAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancelToken)
+            {
+                await foreach (var entry in m_backend!.ListAsync(cancelToken).ConfigureAwait(false))
+                {
+                    yield return entry;
+
+                    // The repeat is made up instead of read back from the filesystem, so a case
+                    // difference shows up where filenames are not case sensitive as well
+                    if (m_mode == "exact")
+                        yield return entry;
+                    else if (m_mode == "case")
+                        yield return new FileEntry(entry.Name.ToUpperInvariant(), entry.Size, entry.LastAccess, entry.LastModification, entry.IsFolder, entry.IsArchived);
+                }
+            }
+
+            public Task CreateFolderAsync(CancellationToken cancelToken) => m_backend!.CreateFolderAsync(cancelToken);
+            public Task DeleteAsync(string remotename, CancellationToken cancelToken) => m_backend!.DeleteAsync(remotename, cancelToken);
+            public Task GetAsync(string remotename, Stream stream, CancellationToken cancelToken) => m_backend!.GetAsync(remotename, stream, cancelToken);
+            public Task GetAsync(string remotename, string filename, CancellationToken cancelToken) => m_backend!.GetAsync(remotename, filename, cancelToken);
+            public Task<string[]> GetDNSNamesAsync(CancellationToken cancelToken) => m_backend!.GetDNSNamesAsync(cancelToken);
+            public Task PutAsync(string remotename, Stream stream, CancellationToken cancelToken) => m_backend!.PutAsync(remotename, stream, cancelToken);
+            public Task PutAsync(string remotename, string filename, CancellationToken cancelToken) => m_backend!.PutAsync(remotename, filename, cancelToken);
+            public Task TestAsync(bool alsoWrite, CancellationToken cancelToken) => m_backend!.TestAsync(alsoWrite, cancelToken);
+            public void Dispose() => m_backend?.Dispose();
+        }
+
+        /// <summary>
+        /// Builds a configuration for the synchronization tool with the defaults the commandline
+        /// parser applies, so a test only has to state what it cares about. The runs are dry, as
+        /// the listings are read before anything is transferred.
+        /// </summary>
+        private static Library.Main.Operation.RemoteSynchronization.RemoteSynchronizationToolConfig SyncConfig(string src, string dst, List<string>? srcOptions = null, List<string>? dstOptions = null, bool force = false, string logFile = "")
+            => new Library.Main.Operation.RemoteSynchronization.RemoteSynchronizationToolConfig(
+                Src: src,
+                Dst: dst,
+                SecretProvider: "",
+                SecretProviderPattern: "",
+                SecretProviderCache: "",
+                BackendRetries: 0,
+                BackendRetryDelay: 0,
+                Confirm: true,
+                DryRun: true,
+                DstOptions: dstOptions ?? [],
+                Force: force,
+                LogFile: logFile,
+                SrcOptions: srcOptions ?? []);
+
+        /// <summary>
+        /// Runs the synchronization without the commandline entry point, which turns every
+        /// exception into an exit code.
+        /// </summary>
+        private static Task<int> RunSyncAsync(Library.Main.Operation.RemoteSynchronization.RemoteSynchronizationToolConfig config)
+            => Library.Main.Operation.RemoteSynchronization.RemoteSynchronizationTool.RunAsync(config, CancellationToken.None);
+
+        /// <summary>
+        /// A destination that reports the same name twice cannot be told apart by name, and a name
+        /// is all this tool has to work with. It has to say so the way the backup path does, rather
+        /// than fail with the dictionary exception that reached the user in issue #7285. With
+        /// force the destination is never listed, so there is nothing to tell apart.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestRemoteSynchronizationDuplicateDestinationListingIsReportedAsync(bool force)
+        {
+            var l1 = Path.Combine(TARGETFOLDER, "dupdst_src");
+            var l2 = Path.Combine(TARGETFOLDER, "dupdst_dst");
+            var logfile = Path.Combine(TARGETFOLDER, $"dupdst_{force}.log");
+
+            Directory.CreateDirectory(l1);
+            Directory.CreateDirectory(l2);
+
+            await GenerateTestVolumesAsync(l1, 3, 1024).ConfigureAwait(false);
+
+            // The destination needs a file of its own, so there is something to report twice
+            await GenerateTestVolumesAsync(l2, 1, 1024).ConfigureAwait(false);
+
+            Library.DynamicLoader.BackendLoader.AddBackend(new DuplicateListingBackend());
+
+            var config = SyncConfig($"file://{l1}", $"{DuplicateListingBackend.Key}://{l2}",
+                dstOptions: [$"{DuplicateListingBackend.ModeOption}=exact"], force: force, logFile: logfile);
+
+            var return_code = await RunSyncAsync(config).ConfigureAwait(false);
+            var log = File.ReadAllText(logfile);
+
+            if (force)
+            {
+                Assert.AreEqual(0, return_code, log);
+            }
+            else
+            {
+                Assert.AreNotEqual(0, return_code, "A destination that lists a name twice was synchronized.");
+                var line = log.Split('\n').FirstOrDefault(x => x.Contains("-DuplicateRemoteFiles]"));
+                Assert.IsNotNull(line, $"The duplicates were not reported:{Environment.NewLine}{log}");
+                Assert.IsTrue(line!.Contains("destination"), $"The error did not say which side reported the duplicates: {line}");
+            }
+        }
+
+        /// <summary>
+        /// The same for the source. Nothing can be mirrored from a source that cannot be read by
+        /// name, so the run ends there.
+        /// </summary>
+        [Test]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestRemoteSynchronizationDuplicateSourceListingIsReportedAsync()
+        {
+            var l1 = Path.Combine(TARGETFOLDER, "dupsrc_src");
+            var l2 = Path.Combine(TARGETFOLDER, "dupsrc_dst");
+
+            Directory.CreateDirectory(l1);
+            Directory.CreateDirectory(l2);
+
+            await GenerateTestVolumesAsync(l1, 3, 1024).ConfigureAwait(false);
+
+            Library.DynamicLoader.BackendLoader.AddBackend(new DuplicateListingBackend());
+
+            var config = SyncConfig($"{DuplicateListingBackend.Key}://{l1}", $"file://{l2}",
+                srcOptions: [$"{DuplicateListingBackend.ModeOption}=exact"]);
+
+            var error = Assert.ThrowsAsync<RemoteListVerificationException>(async () => await RunSyncAsync(config).ConfigureAwait(false));
+
+            Assert.AreEqual("DuplicateRemoteFiles", error!.HelpID);
+            Assert.IsTrue(error.Message.Contains("source"), $"The error did not say which side reported the duplicates: {error.Message}");
+        }
+
+        /// <summary>
+        /// With a secret provider, an option or a query parameter of a backend string can name
+        /// a secret. Here the secret is what makes the source report its names twice, so the run
+        /// only fails if the name was replaced with the value before the backend was loaded.
+        /// </summary>
+        [TestCase("option", true)]
+        [TestCase("url", true)]
+        [TestCase("option", false)]
+        [TestCase("url", false)]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestRemoteSynchronizationResolvesSecretsAsync(string where, bool useSecretProvider)
+        {
+            const string secretName = "DUPLICATI_TEST_SYNCTOOL_SECRET";
+            var l1 = Path.Combine(TARGETFOLDER, $"secret_src_{where}_{useSecretProvider}");
+            var l2 = Path.Combine(TARGETFOLDER, $"secret_dst_{where}_{useSecretProvider}");
+
+            Directory.CreateDirectory(l1);
+            Directory.CreateDirectory(l2);
+
+            await GenerateTestVolumesAsync(l1, 3, 1024).ConfigureAwait(false);
+
+            Library.DynamicLoader.BackendLoader.AddBackend(new DuplicateListingBackend());
+
+            var config = (where == "url"
+                ? SyncConfig($"{DuplicateListingBackend.Key}://{l1}?{DuplicateListingBackend.ModeOption}=${secretName}", $"file://{l2}")
+                : SyncConfig($"{DuplicateListingBackend.Key}://{l1}", $"file://{l2}", srcOptions: [$"{DuplicateListingBackend.ModeOption}=${secretName}"]))
+                with
+            { SecretProvider = useSecretProvider ? "env://" : "" };
+
+            Environment.SetEnvironmentVariable(secretName, "exact");
+            try
+            {
+                if (useSecretProvider)
+                {
+                    var error = Assert.ThrowsAsync<RemoteListVerificationException>(async () => await RunSyncAsync(config).ConfigureAwait(false));
+                    Assert.AreEqual("DuplicateRemoteFiles", error!.HelpID);
+                }
+                else
+                {
+                    Assert.AreEqual(0, await RunSyncAsync(config).ConfigureAwait(false), "The name of the secret was replaced without a secret provider.");
+                }
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(secretName, null);
+            }
+        }
+
+        /// <summary>
+        /// Two names that differ only in case are duplicates on a remote that does not tell them
+        /// apart, and two separate files anywhere else. The answer follows --case-insensitive-remote,
+        /// which is what the backup path does with the same question, and the default is unchanged.
+        /// </summary>
+        [TestCase("src", true)]
+        [TestCase("dst", true)]
+        [TestCase("none", false)]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestRemoteSynchronizationCaseOnlyDuplicatesFollowCaseInsensitiveRemoteAsync(string optionSide, bool expectFailure)
+        {
+            var l1 = Path.Combine(TARGETFOLDER, $"dupcase_src_{optionSide}");
+            var l2 = Path.Combine(TARGETFOLDER, $"dupcase_dst_{optionSide}");
+
+            Directory.CreateDirectory(l1);
+            Directory.CreateDirectory(l2);
+
+            // The source is left empty, so the run does not depend on any transfer
+            await GenerateTestVolumesAsync(l2, 3, 1024).ConfigureAwait(false);
+
+            Library.DynamicLoader.BackendLoader.AddBackend(new DuplicateListingBackend());
+
+            var srcOptions = new List<string>();
+            var dstOptions = new List<string> { $"{DuplicateListingBackend.ModeOption}=case" };
+            if (optionSide == "src")
+                srcOptions.Add("case-insensitive-remote=true");
+            else if (optionSide == "dst")
+                dstOptions.Add("case-insensitive-remote=true");
+
+            var config = SyncConfig($"file://{l1}", $"{DuplicateListingBackend.Key}://{l2}", srcOptions, dstOptions);
+
+            if (expectFailure)
+            {
+                Assert.AreNotEqual(0, await RunSyncAsync(config).ConfigureAwait(false),
+                    "Names that differ only in case are the same file on a remote that is said to be case insensitive.");
+            }
+            else
+            {
+                Assert.AreEqual(0, await RunSyncAsync(config).ConfigureAwait(false),
+                    "Names that differ in case are two files unless the remote is said to be case insensitive.");
+            }
+        }
+
+        /// <summary>
+        /// Makes every delete on a deterror:// destination fail. The generator is static, so a test that
+        /// sets it has to clear it in a finally, or the failure leaks into the next test that uses the
+        /// backend.
+        /// </summary>
+        private static void FailEveryDelete()
+        {
+            Library.DynamicLoader.BackendLoader.AddBackend(new DeterministicErrorBackend());
+            DeterministicErrorBackend.ErrorGenerator = (action, _) => action == DeterministicErrorBackend.BackendAction.DeleteBefore;
+        }
+
+        /// <summary>
+        /// A delete that fails is an error the tool has already logged, and the return code is the
+        /// number of errors. A run that could not delete anything must not return 0, and must not
+        /// say it completed successfully.
+        /// </summary>
+        [Test]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestFailedDeletesAreReportedInTheExitCodeAsync()
+        {
+            var l1 = Path.Combine(TARGETFOLDER, "faildel_src");
+            var l2 = Path.Combine(TARGETFOLDER, "faildel_dst");
+            var logfile = Path.Combine(TARGETFOLDER, "faildel.log");
+
+            Directory.CreateDirectory(l1);
+            Directory.CreateDirectory(l2);
+
+            // The source is left empty, so every destination file is due for a delete
+            await GenerateTestVolumesAsync(l2, 3, 1024).ConfigureAwait(false);
+            var before = Directory.EnumerateFiles(l2).Select(x => Path.GetFileName(x)!).OrderBy(x => x, StringComparer.Ordinal).ToList();
+
+            FailEveryDelete();
+            try
+            {
+                string[] args = [$"file://{l1}", $"deterror://{l2}", "--confirm", "--backend-retries", "1", "--backend-retry-delay", "0", "--log-file", logfile, "--log-level", "Information"];
+                var return_code = await RemoteSynchronization.Program.MainAsync(args).ConfigureAwait(false);
+
+                Assert.AreEqual(3, return_code, "The return code should be the number of files the tool could not delete.");
+
+                var remaining = Directory.EnumerateFiles(l2).Select(x => Path.GetFileName(x)!).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                CollectionAssert.AreEqual(before, remaining, "A file went missing although its delete failed.");
+
+                var log = File.ReadAllText(logfile);
+                Assert.IsFalse(log.Contains("-SynchronizationComplete]"), "The run claimed to have completed successfully.");
+                Assert.IsTrue(log.Contains("-DeleteFailed]"), $"The failures were not reported in the log:{Environment.NewLine}{log}");
+            }
+            finally
+            {
+                DeterministicErrorBackend.ErrorGenerator = null;
+            }
+        }
+
+        /// <summary>
+        /// A dry run never calls the backend's delete, so a destination that cannot delete is not an
+        /// error there: the files it would delete are counted as if they had been.
+        /// </summary>
+        [Test]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestADryRunWithAFailingDeleteStillSucceedsAsync()
+        {
+            var l1 = Path.Combine(TARGETFOLDER, "faildel_dry_src");
+            var l2 = Path.Combine(TARGETFOLDER, "faildel_dry_dst");
+            Directory.CreateDirectory(l1);
+            Directory.CreateDirectory(l2);
+
+            await GenerateTestVolumesAsync(l2, 3, 1024).ConfigureAwait(false);
+
+            FailEveryDelete();
+            try
+            {
+                var args = new string[] { $"file://{l1}", $"deterror://{l2}", "--confirm", "--dry-run", "--backend-retries", "1", "--backend-retry-delay", "0" };
+                var return_code = await RemoteSynchronization.Program.MainAsync(args).ConfigureAwait(false);
+
+                Assert.AreEqual(0, return_code, "A dry run does not delete, so it has nothing to fail on.");
+                Assert.AreEqual(3, Directory.EnumerateFiles(l2).Count(), "A dry run must not touch the destination.");
+            }
+            finally
+            {
+                DeterministicErrorBackend.ErrorGenerator = null;
+            }
+        }
+
+        /// <summary>
+        /// A folder in the source is not a volume. The file backend lists subfolders next to the
+        /// files, and a flat Duplicati destination has no use for them, so they are neither read
+        /// nor created in the destination, and neither is a file that is not a volume.
+        /// </summary>
+        [Test]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestFoldersInTheSourceAreIgnoredAsync()
+        {
+            var l1 = Path.Combine(TARGETFOLDER, "srcfolder_src");
+            var l2 = Path.Combine(TARGETFOLDER, "srcfolder_dst");
+
+            Directory.CreateDirectory(l1);
+            Directory.CreateDirectory(l2);
+
+            // Three volumes, a file that is not a volume, and a subfolder holding volumes of its own
+            await GenerateTestVolumesAsync(l1, 3, 1024).ConfigureAwait(false);
+            await GenerateTestVolumesAsync(Path.Combine(l1, "dir_0"), 2, 1024).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(l1, "readme.txt"), "not a volume").ConfigureAwait(false);
+
+            var args = new string[] {
+                $"file://{l1}", $"file://{l2}", "--confirm",
+                "--backend-retry-delay", "0"
+            };
+
+            var return_code = await RemoteSynchronization.Program.MainAsync(args).ConfigureAwait(false);
+
+            Assert.AreEqual(0, return_code, "Remote synchronization tool did not return 0.");
+
+            var expected = Directory.EnumerateFiles(l1).Select(Path.GetFileName).Where(x => x != "readme.txt").OrderBy(x => x).ToList();
+            var actual = Directory.EnumerateFileSystemEntries(l2).Select(Path.GetFileName).OrderBy(x => x).ToList();
+            Assert.IsTrue(expected.SequenceEqual(actual), $"The destination does not hold exactly the volumes of the source: {string.Join(", ", actual)}");
+
+            foreach (var name in expected)
+                Assert.IsTrue(File.ReadAllBytes(Path.Combine(l1, name!)).SequenceEqual(File.ReadAllBytes(Path.Combine(l2, name!))), $"{name} did not arrive intact.");
+
+            Assert.IsFalse(Directory.Exists(Path.Combine(l2, "dir_0")), "The source subfolder was created in the destination.");
+        }
+
+        /// <summary>
+        /// A folder in the destination is not a volume the tool can delete, and neither is a file
+        /// of another kind, so both are left alone. A destination at the root of a mount or a
+        /// drive has lost+found or System Volume Information next to the backup.
+        /// </summary>
+        [Test]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestFoldersInTheDestinationAreLeftAloneAsync()
+        {
+            var l1 = Path.Combine(TARGETFOLDER, "dstfolder_src");
+            var l2 = Path.Combine(TARGETFOLDER, "dstfolder_dst");
+            var log = Path.Combine(TARGETFOLDER, "dstfolder.log");
+
+            Directory.CreateDirectory(l1);
+            Directory.CreateDirectory(l2);
+
+            await GenerateTestVolumesAsync(l1, 3, 1024).ConfigureAwait(false);
+
+            // A folder holding a volume, and a file that is not a volume
+            var nested = Path.Combine(l2, "sub", "duplicati-bffffffffffffffffffffffffffffffff.dblock.zip");
+            Directory.CreateDirectory(Path.Combine(l2, "sub"));
+            await File.WriteAllTextAsync(nested, "nested").ConfigureAwait(false);
+            var stray = Path.Combine(l2, "readme.txt");
+            await File.WriteAllTextAsync(stray, "stray").ConfigureAwait(false);
+
+            string[] args = [
+                $"file://{l1}", $"file://{l2}", "--confirm",
+                "--log-file", log, "--log-level", "Warning",
+                "--backend-retry-delay", "0"
+            ];
+
+            var return_code = await RemoteSynchronization.Program.MainAsync(args).ConfigureAwait(false);
+
+            Assert.AreEqual(0, return_code, "Remote synchronization tool did not return 0.");
+
+            foreach (var f in Directory.EnumerateFiles(l1))
+                Assert.IsTrue(File.ReadAllBytes(f).SequenceEqual(File.ReadAllBytes(Path.Combine(l2, Path.GetFileName(f)))), $"{Path.GetFileName(f)} did not arrive intact.");
+
+            Assert.IsTrue(File.Exists(nested), "The file in the destination folder was removed.");
+            Assert.AreEqual("nested", await File.ReadAllTextAsync(nested).ConfigureAwait(false), "The file in the destination folder was changed.");
+            Assert.IsTrue(File.Exists(stray), "A file that is not a volume was removed from the destination.");
+
+            // The log sink flushes every line and is closed before the run returns
+            var logged = await File.ReadAllLinesAsync(log).ConfigureAwait(false);
+            Assert.IsFalse(logged.Any(x => x.Contains("-DeleteFailed]")),
+                $"The folder was reported as a failed delete:{Environment.NewLine}{string.Join(Environment.NewLine, logged)}");
+        }
+
+        /// <summary>
+        /// Tests that a missing destination folder is created when the tool is asked to. The
+        /// exponential backoff flag is deliberately set to the opposite value: if the two are ever
+        /// bound to the wrong constructor parameters again, this test fails.
+        /// </summary>
+        [Test]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestAutoCreateFoldersCreatesMissingDestinationAsync()
+        {
+            var l1 = Path.Combine(TARGETFOLDER, "autocreate_src");
+            var l2 = Path.Combine(TARGETFOLDER, "autocreate_dst");
+
+            Directory.CreateDirectory(l1);
+            await GenerateTestVolumesAsync(l1, 5, 1024).ConfigureAwait(false);
+
+            Assert.IsFalse(Directory.Exists(l2), "The destination folder must not exist before the run.");
+
+            // A retry delay of zero keeps the run instant if the folder is not created after all
+            var args = new string[] {
+                $"file://{l1}", $"file://{l2}", "--confirm",
+                "--auto-create-folders=true",
+                "--backend-retry-with-exponential-backoff=false",
+                "--backend-retry-delay", "0"
+            };
+
+            var async_call = RemoteSynchronization.Program.MainAsync(args);
+            var return_code = await async_call.ConfigureAwait(false);
+
+            Assert.AreEqual(0, return_code, "Remote synchronization tool did not return 0.");
+            Assert.IsTrue(Directory.Exists(l2), "The destination folder was not created.");
+            Assert.IsTrue(DirectoriesAndContentsAreEqual(l1, l2), "Synchronized directories are not equal");
+        }
+
+        /// <summary>
+        /// The other half: a missing destination folder is left alone when the tool is told not to
+        /// create it, whatever the exponential backoff flag says.
+        /// </summary>
+        [Test]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestAutoCreateFoldersDisabledLeavesMissingDestinationAsync()
+        {
+            var l1 = Path.Combine(TARGETFOLDER, "noautocreate_src");
+            var l2 = Path.Combine(TARGETFOLDER, "noautocreate_dst");
+
+            Directory.CreateDirectory(l1);
+            await GenerateTestVolumesAsync(l1, 5, 1024).ConfigureAwait(false);
+
+            Assert.IsFalse(Directory.Exists(l2), "The destination folder must not exist before the run.");
+
+            var args = new string[] {
+                $"file://{l1}", $"file://{l2}", "--confirm",
+                "--auto-create-folders=false",
+                "--backend-retry-with-exponential-backoff=true",
+                "--backend-retry-delay", "0"
+            };
+
+            var async_call = RemoteSynchronization.Program.MainAsync(args);
+            var return_code = await async_call.ConfigureAwait(false);
+
+            Assert.AreNotEqual(0, return_code, "Remote synchronization should fail when the destination folder is missing and it is not allowed to create it.");
+            Assert.IsFalse(Directory.Exists(l2), "The destination folder was created although it was not allowed.");
+        }
+
+        /// <summary>
+        /// A missing source is not the same as an empty source. Creating it would make the listing
+        /// come back empty, and an empty source means every file in the destination is deleted.
+        /// </summary>
+        [Test]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestMissingSourceIsNotCreatedAndDestinationSurvivesAsync()
+        {
+            var l1 = Path.Combine(TARGETFOLDER, "missingsrc_src");
+            var l2 = Path.Combine(TARGETFOLDER, "missingsrc_dst");
+
+            Directory.CreateDirectory(l2);
+            await GenerateTestVolumesAsync(l2, 5, 1024).ConfigureAwait(false);
+            var before = Directory.GetFiles(l2).Length;
+
+            Assert.IsFalse(Directory.Exists(l1), "The source folder must not exist before the run.");
+
+            var args = new string[] {
+                $"file://{l1}", $"file://{l2}", "--confirm",
+                "--backend-retry-delay", "0"
+            };
+
+            var async_call = RemoteSynchronization.Program.MainAsync(args);
+            var return_code = await async_call.ConfigureAwait(false);
+
+            Assert.AreEqual(before, Directory.GetFiles(l2).Length, "The destination was emptied because a created source folder was read as an empty source.");
+            Assert.IsFalse(Directory.Exists(l1), "The source folder was created, which turns a missing source into an empty one.");
+            Assert.AreNotEqual(0, return_code, "Remote synchronization should fail when the source folder is missing.");
+        }
+
+        /// <summary>
+        /// Without --confirm the tool first works out what it would do, shows it and asks. An
+        /// answer other than yes changes nothing; yes runs the synchronization.
+        /// </summary>
+        [TestCase("n", false)]
+        [TestCase("", false)]
+        [TestCase("y", true)]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestWithoutConfirmThePlanIsShownAndAskedForAsync(string answer, bool expectRun)
+        {
+            var l1 = Path.Combine(TARGETFOLDER, $"confirm_src_{answer}");
+            var l2 = Path.Combine(TARGETFOLDER, $"confirm_dst_{answer}");
+
+            Directory.CreateDirectory(l1);
+            Directory.CreateDirectory(l2);
+
+            await GenerateTestVolumesAsync(l1, 3, 1024).ConfigureAwait(false);
+            var stale = Path.Combine(l2, "duplicati-bffffffffffffffffffffffffffffffff.dblock.zip");
+            await File.WriteAllTextAsync(stale, "stale").ConfigureAwait(false);
+
+            var originalIn = Console.In;
+            var originalOut = Console.Out;
+            using var output = new StringWriter();
+            int return_code;
+            try
+            {
+                Console.SetIn(new StringReader(answer + Environment.NewLine));
+                Console.SetOut(output);
+                return_code = await RemoteSynchronization.Program.MainAsync([$"file://{l1}", $"file://{l2}", "--backend-retry-delay", "0"]).ConfigureAwait(false);
+            }
+            finally
+            {
+                Console.SetIn(originalIn);
+                Console.SetOut(originalOut);
+            }
+
+            var shown = output.ToString();
+            Assert.IsTrue(shown.Contains("Copy 3 files"), $"The plan did not say what would be copied:{Environment.NewLine}{shown}");
+            Assert.IsTrue(shown.Contains("Delete 1 files"), $"The plan did not say what would be deleted:{Environment.NewLine}{shown}");
+
+            if (expectRun)
+            {
+                Assert.AreEqual(0, return_code);
+                Assert.IsTrue(DirectoriesAndContentsAreEqual(l1, l2), "Synchronized directories are not equal");
+            }
+            else
+            {
+                Assert.AreEqual(-1, return_code, "An answer other than yes must abort.");
+                Assert.IsTrue(File.Exists(stale), "The destination was changed although the run was not confirmed.");
+                Assert.AreEqual(1, Directory.EnumerateFiles(l2).Count(), "The destination was changed although the run was not confirmed.");
+            }
+        }
+
+        /// <summary>
+        /// With a prefix the tool mirrors the volumes of that backup only, and leaves the volumes
+        /// of another backup alone on both sides; without one it mirrors every backup in the folder.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        [Category("Tools/RemoteSynchronization")]
+        public async Task TestPrefixSelectsTheBackupToMirrorAsync(bool withPrefix)
+        {
+            var l1 = Path.Combine(TARGETFOLDER, $"prefix_src_{withPrefix}");
+            var l2 = Path.Combine(TARGETFOLDER, $"prefix_dst_{withPrefix}");
+
+            Directory.CreateDirectory(l1);
+            Directory.CreateDirectory(l2);
+
+            await GenerateTestVolumesAsync(l1, 2, 1024).ConfigureAwait(false);
+            const string other = "other-b00000000000000000000000000000001.dblock.zip";
+            const string otherStale = "other-b00000000000000000000000000000002.dblock.zip";
+            await File.WriteAllTextAsync(Path.Combine(l1, other), "another backup").ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(l2, otherStale), "another backup").ConfigureAwait(false);
+
+            var args = new List<string> { $"file://{l1}", $"file://{l2}", "--confirm", "--backend-retry-delay", "0" };
+            if (withPrefix)
+                args.AddRange(["--global-options", "prefix=duplicati"]);
+
+            Assert.AreEqual(0, await RemoteSynchronization.Program.MainAsync([.. args]).ConfigureAwait(false));
+
+            Assert.AreEqual(2, Directory.EnumerateFiles(l2, "duplicati-*").Count());
+            Assert.AreEqual(!withPrefix, File.Exists(Path.Combine(l2, other)));
+            Assert.AreEqual(withPrefix, File.Exists(Path.Combine(l2, otherStale)));
         }
 
     }

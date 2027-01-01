@@ -1,5 +1,3 @@
-<script>$(function() { $( ".resizable" ).resizable(); });</script>
-
 <div class="restore" ng-class="{'restore-direct': IsBackupTemporary}" ng-controller="RestoreController">
 
     <div class="steps" ng-show="IsBackupTemporary &amp;&amp; restore_step &lt; 2">
@@ -52,7 +50,10 @@
                 </select>
             </div>
 
-            <div class="input text search overlayButton multiple" style="max-width: none">
+            <p id="version-skipped-paths" class="warning" ng-show="selectedFileset().SkippedPaths &gt; 0" translate translate-n="selectedFileset().SkippedPaths" translate-plural="The backup could not read {{$count}} files or folders and left them out of this version. An older version may still have them.">The backup could not read {{$count}} file or folder and left it out of this version. An older version may still have it.</p>
+            <p id="version-incomplete-paths" class="warning" ng-show="selectedFileset().IncompletePaths &gt; 0" translate translate-n="selectedFileset().IncompletePaths" translate-plural="The backup had problems reading {{$count}} files or folders in this version, so some of their data may be missing.">The backup had problems reading {{$count}} file or folder in this version, so some of its data may be missing.</p>
+
+            <div class="input text search overlay-button multiple" style="max-width: none">
                 <label for="searchfilter" translate>Search for files</label>
                 <input type="search" id="searchfilter" name="searchfilter" ng-model="SearchFilter" placeholder="{{'Type to highlight files' | translate}}" ng-on-enter-press="doSearch()" ng-on-escape-press="clearSearch()" />
                 <a href id="searchfiltersubmit" class="button" ng-click="doSearch()" ng-cancelsearch="clearSearch()" ng-enabled="!Searching">
@@ -61,8 +62,13 @@
                 </a>
             </div>
 
+            <div class="input checkbox">
+                <input type="checkbox" id="missingonly" ng-model="MissingOnly" ng-change="doSearch()" />
+                <label for="missingonly" translate>Only show the files that are no longer in the source</label>
+            </div>
+
             <div class="resizable filepicker">
-                <restore-file-picker id="restore_file_picker" ng-sources="Paths" ng-backup-id="BackupID" ng-timestamp="filesetStamps[RestoreVersion + '']" treedata="treedata" ng-selected="Selected" ng-search-filter="SearchFilter" ng-search-mode="InSearchMode"></restore-file-picker>
+                <restore-file-picker id="restore-file-picker" ng-sources="Paths" ng-backup-id="BackupID" ng-timestamp="filesetStamps[RestoreVersion + '']" treedata="treedata" ng-selected="Selected" ng-search-filter="SearchFilter" ng-search-mode="InSearchMode" ng-version="RestoreVersion"></restore-file-picker>
             </div>
             <!-- <div ng-repeat="value in Selected" >{{value}}</div> -->
             <div class="buttons">
@@ -84,8 +90,13 @@
                 <input id="restoretonewpath" type="radio" name="restorelocation" ng-model="RestoreLocation" value="custom" />
                 <label for="restoretonewpath" translate>Pick location</label>
             </div>
+            <div class="input checkbox multiple leftflush" ng-show="canRestoreToDownload()">
+                <input id="restoretodownload" type="radio" name="restorelocation" ng-model="RestoreLocation" value="download" />
+                <label for="restoretodownload" translate>Download in the browser</label>
+            </div>
+            <div ng-show="RestoreLocation == 'download'" translate>The files are restored to a temporary folder on the server, packed into one file, and offered in a notification. Use it for a few files, as a large restore needs the space twice.</div>
 
-            <div ng-show="HideFolderBrowser" class="input text overlayButton multiple" style="max-width: none">
+            <div ng-show="HideFolderBrowser" class="input text overlay-button multiple" style="max-width: none">
                 <label for="restore_path" translate>Folder path</label>
                 <input type="text" name="restore_path" id="restore_path" ng-model="RestorePath" placeholder="{{'Enter the destination path' | translate}}" />
                 <a href id="file_targetFolderPathAdd" class="button" ng-click="HideFolderBrowser = false" translate>Browse</a>
@@ -102,9 +113,9 @@
                     <a href ng-click="HideFolderBrowser = true" style="float: right; margin-right: 10px;" translate>Manually type path</a>
                 </div>
 
-                <label for="folder_path_picker" translate>Folder path</label>
+                <label for="folder-path-picker" translate>Folder path</label>
                 <div class="resizable filepicker" style="clear: both;">
-                    <destination-folder-picker id="folder_path_picker" ng-model="RestorePath" ng-show-hidden="ShowHiddenFolders" ng-hide-user-node="false"></destination-folder-picker>
+                    <destination-folder-picker id="folder-path-picker" ng-model="RestorePath" ng-show-hidden="ShowHiddenFolders" ng-hide-user-node="false"></destination-folder-picker>
                 </div>
             </div>
 
@@ -116,6 +127,10 @@
             <div class="input checkbox multiple leftflush">
                 <input type="radio" id="restorenewcopy" name="restoreoverwrite" ng-model="RestoreMode" value="copy"  />
                 <label for="restorenewcopy" translate>Save different versions with timestamp in file name</label>
+            </div>
+            <div class="input checkbox multiple leftflush">
+                <input type="radio" id="restoreskipexisting" name="restoreoverwrite" ng-model="RestoreMode" value="skip" />
+                <label for="restoreskipexisting" translate>Keep existing files and restore only the missing ones</label>
             </div>
 
 
@@ -142,6 +157,7 @@
         <div ng-show="restore_step == 3 &amp;&amp; connecting == false">
             <h3>
                 <div class="hint-text" translate>Your files and folders have been restored successfully.</div>
+                <div class="hint-text" ng-show="RestoreLocation == 'download'" translate>Use the Download button in the notification to get them.</div>
             </h3>
             <div class="buttons">
                 <a href class="submit" ng-click="onClickComplete()" translate>OK</a>
@@ -149,7 +165,7 @@
         </div>
 
         <div ng-show="connecting == true &amp;&amp; taskid != null">
-            <wait-area taskid="taskid" text="ConnectionProgress" allow-cancel="true"></wait-area>
+            <wait-area taskid="taskid" text="ConnectionProgress"></wait-area>
         </div>
 
         <div ng-show="connecting == true &amp;&amp; taskid == null">

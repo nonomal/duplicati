@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -34,7 +34,7 @@ public static class EncryptionHelper
     {
         using var ms = new MemoryStream();
         using var fs = File.OpenRead(passwordfile);
-        SharpAESCrypt.SharpAESCrypt.Decrypt(password, fs, ms);
+        SharpAESCrypt.AESCrypt.Decrypt(password, fs, ms);
 
         return Encoding.UTF8.GetString(ms.ToArray());
     }

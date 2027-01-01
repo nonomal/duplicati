@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -29,12 +29,12 @@ namespace Duplicati.Library.Utility
     public class HashCalculatingStream : OverrideableStream
     {
         private System.Security.Cryptography.HashAlgorithm m_hash;
-        private byte[] m_finalHash = null;
+        private byte[]? m_finalHash = null;
 
         bool m_hasRead = false;
         bool m_hasWritten = false;
 
-        private byte[] m_hashbuffer = null;
+        private byte[] m_hashbuffer;
         private int m_hashbufferLength = 0;
 
         public HashCalculatingStream(System.IO.Stream basestream, System.Security.Cryptography.HashAlgorithm algorithm)
@@ -52,9 +52,10 @@ namespace Duplicati.Library.Utility
             if (m_hash != null)
             {
                 m_hash.Clear();
-                m_hash = null;
+                // Cleared on dispose; a disposed stream is not used
+                m_hash = null!;
 
-                m_hashbuffer = null;
+                m_hashbuffer = null!;
                 m_hashbufferLength = 0;
             }
         }
@@ -90,7 +91,10 @@ namespace Duplicati.Library.Utility
             if (m_hashbufferLength > 0 && count + m_hashbufferLength > m_hashbuffer.Length)
             {
                 int bytesToUse = m_hashbuffer.Length - m_hashbufferLength;
-                Array.Copy(buffer, m_hashbuffer, bytesToUse);
+                // Append the new bytes (starting at offset) after the existing
+                // fragment in m_hashbuffer, rather than overwriting the fragment
+                // from the start of both buffers.
+                Array.Copy(buffer, offset, m_hashbuffer, m_hashbufferLength, bytesToUse);
                 m_hash.TransformBlock(m_hashbuffer, 0, m_hashbuffer.Length, m_hashbuffer, 0);
                 count -= bytesToUse;
                 offset += bytesToUse;
@@ -125,7 +129,8 @@ namespace Duplicati.Library.Utility
             if (m_finalHash == null)
             {
                 m_hash.TransformFinalBlock(m_hashbuffer, 0, m_hashbufferLength);
-                m_finalHash = m_hash.Hash;
+                // Set by TransformFinalBlock
+                m_finalHash = m_hash.Hash!;
             }
             return m_finalHash;
         }

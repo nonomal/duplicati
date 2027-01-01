@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,7 +20,7 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System;
-using Duplicati.Library.Main.Operation.Common;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Duplicati.Library.Main.Operation.Backup
@@ -29,57 +29,84 @@ namespace Duplicati.Library.Main.Operation.Backup
     /// Asynchronous interface that ensures all stat requests
     /// are performed in a sequential manner
     /// </summary>
-    internal class BackupStatsCollector : StatsCollector
+    internal class BackupStatsCollector
     {
         private readonly BackupResults m_res;
+        private readonly SemaphoreSlim semaphoreSlim = new SemaphoreSlim(1, 1);
 
         public BackupStatsCollector(BackupResults res)
-            : base(res.BackendWriter)
         {
             m_res = res;
         }
 
-        public Task AddOpenedFile(long size)
+        private async Task WithLockAsync(Action action)
         {
-            return RunOnMain(() =>
+            await semaphoreSlim.WaitAsync();
+            try
+            {
+                action();
+            }
+            finally
+            {
+                semaphoreSlim.Release();
+            }
+        }
+
+        public Task AddOpenedFileAsync(long size)
+        {
+            return WithLockAsync(() =>
             {
                 m_res.SizeOfOpenedFiles += size;
                 m_res.OpenedFiles++;
             });
         }
 
-        public Task AddTimestampChangedFile()
+        public Task AddTimestampChangedFileAsync()
         {
-            return RunOnMain(() =>
+            return WithLockAsync(() =>
             {
                 m_res.TimestampChangedFiles++;
             });
         }
 
-        public Task AddAddedFile(long size)
+        public Task AddAddedFileAsync(long size)
         {
-            return RunOnMain(() =>
+            return WithLockAsync(() =>
             {
                 m_res.SizeOfAddedFiles += size;
                 m_res.AddedFiles++;
             });
         }
 
-        public Task AddModifiedFile(long size)
+        public Task AddModifiedFileAsync(long size)
         {
-            return RunOnMain(() =>
+            return WithLockAsync(() =>
             {
                 m_res.SizeOfModifiedFiles += size;
                 m_res.ModifiedFiles++;
             });
         }
 
-        public Task AddExaminedFile(long size)
+        public Task AddExaminedFileAsync(long size)
         {
-            return RunOnMain(() =>
+            return WithLockAsync(() =>
             {
                 m_res.SizeOfExaminedFiles += size;
                 m_res.ExaminedFiles++;
+            });
+        }
+
+        /// <summary>
+        /// Records a number of examined files at once, as when they are copied from the previous fileset
+        /// </summary>
+        /// <param name="count">The number of files</param>
+        /// <param name="size">The combined size of the files</param>
+        public Task AddExaminedFilesAsync(long count, long size)
+        {
+            return WithLockAsync(() =>
+            {
+                m_res.SizeOfExaminedFiles += size;
+                m_res.ExaminedFiles += count;
             });
         }
     }

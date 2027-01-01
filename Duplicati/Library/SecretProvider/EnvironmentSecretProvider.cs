@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -38,6 +38,12 @@ public class EnvironmentSecretProvider : ISecretProvider
     public string Description => Strings.EnvironmentSecretProvider.Description;
 
     /// <inheritdoc />
+    public Task<bool> IsSupported(CancellationToken cancellationToken) => Task.FromResult(true);
+
+    /// <inheritdoc />
+    public bool IsSetSupported => false; // Don't set env vars as they are not persisted
+
+    /// <inheritdoc />
     public IList<ICommandLineArgument> SupportedCommands => [];
 
     /// <inheritdoc />
@@ -48,18 +54,24 @@ public class EnvironmentSecretProvider : ISecretProvider
     public Task<Dictionary<string, string>> ResolveSecretsAsync(IEnumerable<string> keys, CancellationToken cancellationToken)
     {
         var env = Environment.GetEnvironmentVariables(EnvironmentVariableTarget.Process);
-        var envLookup = env.Keys.Cast<string>().ToDictionary(k => k, k => env[k] as string, StringComparer.OrdinalIgnoreCase);
+        // Names can differ only by case on Linux and macOS, such as http_proxy and HTTP_PROXY, so the exact name is preferred
+        var envLookup = env.Keys.Cast<string>().ToLookup(k => k, StringComparer.OrdinalIgnoreCase);
         return Task.FromResult(
             keys.ToDictionary(
                 k => k,
                 k =>
                 {
-                    var value = envLookup.GetValueOrDefault(k);
+                    var name = env.Contains(k) ? k : envLookup[k].Order(StringComparer.Ordinal).FirstOrDefault();
+                    var value = name == null ? null : env[name] as string;
                     if (string.IsNullOrWhiteSpace(value))
-                        throw new KeyNotFoundException($"The key '{k}' was not found");
+                        throw new UserInformationException($"The key '{k}' was not found", "KeyNotFound");
                     return value;
                 }
             )
         );
     }
+
+    /// <inheritdoc />
+    public Task SetSecretAsync(string key, string value, bool overwrite, CancellationToken cancellationToken)
+        => throw new NotSupportedException("Setting secrets is not supported for environment variables");
 }

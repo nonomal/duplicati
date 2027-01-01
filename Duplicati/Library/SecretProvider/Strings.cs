@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -46,6 +46,8 @@ The file should be a JSON-encoded object with the secrets as key-value pairs.
 If the file is not encrypted with a passphrase, the passphrase parameter can be omitted.
 The file must be encrypted with AESCrypt if encryption is desired.
 For file-based secrets, the lookup is case-insensitive.
+
+If the file is encrypted, this provider can also write secrets back to the file.
 ");
 
     public static string PassphraseDescriptionShort => LC.L(@"The decryption passphrase");
@@ -56,7 +58,7 @@ internal static class AWSSecretProvider
 {
     public static string DisplayName => LC.L("Secrets from AWS Secrets Manager");
     public static string Description => LC.L(
-@"Secret provider that reads secrets from AWS Secrets Manager
+@"Secret provider that reads and writes secrets from AWS Secrets Manager
 Example use:
     aws://?access-key=...&secret-key=...&region-endpoint=us-east-1&secrets=secret1,secret2
 
@@ -65,13 +67,13 @@ Each secret is retrieved in the order specified until all requested keys are fou
 Each secret must be a key-value pair type secret.
 ");
     public static string AccessKeyDescriptionShort => LC.L(@"The AWS access key");
-    public static string AccessKeyDescriptionLong(string envname) => LC.L(@$"The access key to use for authentication with AWS. Can also be supplied via the environment variable {envname}");
+    public static string AccessKeyDescriptionLong(string envname) => LC.L(@"The access key to use for authentication with AWS. Can also be supplied via the environment variable {0}", envname);
     public static string SecretKeyDescriptionShort => LC.L(@"The AWS secret key");
-    public static string SecretKeyDescriptionLong(string envname) => LC.L(@$"The secret key to use for authentication with AWS. Can also be supplied via the environment variable {envname}");
+    public static string SecretKeyDescriptionLong(string envname) => LC.L(@"The secret key to use for authentication with AWS. Can also be supplied via the environment variable {0}", envname);
     public static string RegionEndpointDescriptionShort => LC.L(@"The AWS region endpoint");
-    public static string RegionEndpointDescriptionLong(string envname) => LC.L(@$"The region endpoint to use for communication with AWS. Can also be supplied via the environment variable {envname}");
+    public static string RegionEndpointDescriptionLong(string envname) => LC.L(@"The region endpoint to use for communication with AWS. Can also be supplied via the environment variable {0}", envname);
     public static string ServiceURLDescriptionShort => LC.L(@"The AWS service URL");
-    public static string ServiceURLDescriptionLong(string envname) => LC.L(@$"The service URL to use for communication with AWS. Can also be supplied via the environment variable {envname}");
+    public static string ServiceURLDescriptionLong(string envname) => LC.L(@"The service URL to use for communication with AWS. Can also be supplied via the environment variable {0}", envname);
     public static string SecretsDescriptionShort => LC.L(@"The secret names to retrieve");
     public static string SecretsDescriptionLong => LC.L(@"The names of the secrets to retrieve from AWS Secrets Manager, separated by semicolons or commas. Secrets are retrieved in the order specified until all requested keys are found.");
     public static string CaseSensitiveDescriptionShort => LC.L(@"Case sensitivity");
@@ -82,7 +84,7 @@ internal static class HCVaultSecretProvider
 {
     public static string DisplayName => LC.L("Secrets from HashiCorp Vault");
     public static string Description => LC.L(
-@"Secret provider that reads secrets from HashiCorp Vault
+@"Secret provider that reads and writes secrets from HashiCorp Vault
 Example use:
     hcv://localhost:1234?token=...&mount=secret&secrets=secret1,secret2
 
@@ -96,25 +98,32 @@ Each vault secret is retrieved in the order specified until all requested keys a
     public static string SecretsDescriptionShort => LC.L(@"Secret entries");
     public static string SecretsDescriptionLong => LC.L(@"The names of the secrets (aka Vault Apps) to retrieve from the Vault, separated by semicolons or commas. Secrets are retrieved in the order specified until all requested keys are found.");
     public static string ClientIdDescriptionShort => LC.L(@"The client ID");
-    public static string ClientIdDescriptionLong(string envname) => LC.L(@$"The client ID to use for authentication with HashiCorp Vault. Can also be supplied via the environment variable {envname}");
+    public static string ClientIdDescriptionLong(string envname) => LC.L(@"The client ID to use for authentication with HashiCorp Vault. Can also be supplied via the environment variable {0}", envname);
     public static string ClientSecretDescriptionShort => LC.L(@"The client secret");
-    public static string ClientSecretDescriptionLong(string envname) => LC.L(@$"The client secret to use for authentication with HashiCorp Vault. Can also be supplied via the environment variable {envname}");
+    public static string ClientSecretDescriptionLong(string envname) => LC.L(@"The client secret to use for authentication with HashiCorp Vault. Can also be supplied via the environment variable {0}", envname);
     public static string MountPointDescriptionShort => LC.L(@"The mount point");
     public static string MountPointDescriptionLong => LC.L(@"The mount point for the secrets in the Vault");
     public static string CaseSensitiveDescriptionShort => LC.L(@"Case sensitivity");
     public static string CaseSensitiveDescriptionLong => LC.L(@"Whether to use case-sensitive matching for secret names");
+    public static string NamespaceDescriptionShort => LC.L(@"The namespace");
+    public static string NamespaceDescriptionLong => LC.L(@"The namespace the secrets are in. Namespaces are only available in Vault Enterprise and in HCP Vault.");
+    public static string TimeoutDescriptionShort => LC.L(@"The request timeout");
+    public static string TimeoutDescriptionLong => LC.L(@"How long to wait for the reply to a request to the Vault server. If not set, the timeout is 100 seconds.");
+    public static string TokenHeaderDescriptionShort => LC.L(@"Send the token in the Vault header");
+    public static string TokenHeaderDescriptionLong => LC.L(@"Sends the token in the X-Vault-Token header instead of the Authorization header. Use this if a proxy in front of the Vault server uses the Authorization header.");
 }
 
 internal static class GCSSecretProvider
 {
     public static string DisplayName => LC.L("Secrets from Google Cloud Storage Secret Manager");
     public static string Description => LC.L(
-@"Secret provider that reads secrets from Google Cloud Storage Secret Manager
+@"Secret provider that reads and writes secrets from Google Cloud Storage Secret Manager
 Example use:
     gcs://?project-id=...&version=latest
 
 If the access token is not supplied, the default GCS credentials from the machine will be used.
 Use the accesstoken property to specify a custom access token.
+Alternatively, you can supply service-account-json or service-account-file with Google Cloud service account credentials.
 
 ");
     public static string ApiTypeDescriptionShort => LC.L(@"The API type to use");
@@ -123,6 +132,10 @@ Use the accesstoken property to specify a custom access token.
     public static string ProjectIdDescriptionLong => LC.L(@"The ID of the Google Cloud Platform project to use for authentication");
     public static string AccessTokenDescriptionShort => LC.L(@"The access token");
     public static string AccessTokenDescriptionLong => LC.L(@"The access token to use for authentication with Google Cloud Storage. If not supplied, the default GCS credentials from the machine will be used.");
+    public static string ServiceAccountJsonDescriptionShort => LC.L(@"Service account JSON");
+    public static string ServiceAccountJsonDescriptionLong => LC.L(@"String with JSON credentials for a Google Cloud service account. When set, access-token is not required.");
+    public static string ServiceAccountFileDescriptionShort => LC.L(@"Service account JSON file");
+    public static string ServiceAccountFileDescriptionLong => LC.L(@"Path to a file with JSON credentials for a Google Cloud service account. When set, access-token is not required.");
     public static string VersionDescriptionShort => LC.L(@"The secret version to get (or alias)");
     public static string VersionDescriptionLong => LC.L(@"The version of the secret to retrieve from Google Cloud Storage. If not supplied, the latest version will be used.");
 }
@@ -131,7 +144,7 @@ internal static class AzureSecretProvider
 {
     public static string DisplayName => LC.L("Secrets from Azure Key Vault");
     public static string Description => LC.L(
-@"Secret provider that reads secrets from Azure Key Vault
+@"Secret provider that reads and writes secrets from Azure Key Vault
 Example use:
     az://?keyvault-name=...&auth-type=ManagedIdentity
 
@@ -166,7 +179,7 @@ If the vault-uri parameter is not provided, the keyvault-name parameter will be 
 internal static class MacOSKeyChainProvider
 {
     public static string DisplayName => LC.L("Secrets from macOS Keychain");
-    public static string Description => LC.L("Secret provider that reads secrets from the macOS Keychain");
+    public static string Description => LC.L("Secret provider that reads and writes secrets from the macOS Keychain");
     public static string ServiceDescriptionShort => LC.L("The service name");
     public static string ServiceDescriptionLong => LC.L("The service name to use for retrieving secrets from the macOS Keychain");
     public static string AccountDescriptionShort => LC.L("The account name");
@@ -178,7 +191,7 @@ internal static class MacOSKeyChainProvider
 internal static class UnixPassProvider
 {
     public static string DisplayName => LC.L("Secrets from Unix pass");
-    public static string Description => LC.L("Secret provider that reads secrets from the Unix pass password manager");
+    public static string Description => LC.L("Secret provider that reads and writes secrets from the Unix pass password manager");
     public static string PassCommandDescriptionShort => LC.L("The pass command");
     public static string PassCommandDescriptionLong => LC.L("The command to use for retrieving secrets from the Unix pass password manager");
 }
@@ -186,16 +199,20 @@ internal static class UnixPassProvider
 internal static class WindowsCredentialManagerProvider
 {
     public static string DisplayName => LC.L("Secrets from Windows Credential Manager");
-    public static string Description => LC.L("Secret provider that reads secrets from the Windows Credential Manager");
+    public static string Description => LC.L("Secret provider that reads and writes secrets from the Windows Credential Manager");
 }
 
 internal static class LibSecretLinuxProvider
 {
     public static string DisplayName => LC.L("Secrets from libsecret");
-    public static string Description => LC.L("Secret provider that reads secrets from the libsecret password manager");
+    public static string Description => LC.L("Secret provider that reads and writes secrets from the libsecret password manager");
     public static string CollectionDescriptionShort => LC.L("The collection name");
-    public static string CollectionDescriptionLong => LC.L("The collection name to use for retrieving secrets from the libsecret password manager");
+    public static string CollectionDescriptionLong => LC.L("The collection (keyring/wallet) name to use for retrieving secrets from the libsecret password manager. Leave empty for the system default.");
     public static string CaseSensitiveDescriptionShort => LC.L("Case sensitivity");
     public static string CaseSensitiveDescriptionLong => LC.L("Whether to use case-sensitive matching for secret names");
+    public static string NoAutoCreateCollectionDescriptionShort => LC.L("Disable auto-create collection");
+    public static string NoAutoCreateCollectionDescriptionLong => LC.L("Disables the automatic creation of the collection if it does not exist when accessing libsecret");
+    public static string ServiceNameDescriptionShort => LC.L("The D-Bus service name");
+    public static string ServiceNameDescriptionLong => LC.L("The D-Bus service name implementing the freedesktop Secret Service API.");
 }
 

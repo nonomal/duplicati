@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -33,7 +33,7 @@ namespace Duplicati.Server
     /// and provides an entry point for the runner
     /// to redirect log output to a file
     /// </summary>
-    public class LogWriteHandler : ILogWriteHandler
+    public class LogWriteHandler : ILogWriteHandler, ILogFilter
     {
         /// <summary>
         /// The number of messages to keep when inactive
@@ -56,7 +56,7 @@ namespace Duplicati.Server
             private int m_key;
             private readonly object m_lock = new object();
 
-            public RingBuffer(int size, IEnumerable<T> initial = null)
+            public RingBuffer(int size, IEnumerable<T>? initial = null)
             {
                 m_buffer = new T[size];
                 if (initial != null)
@@ -98,7 +98,7 @@ namespace Duplicati.Server
             }
             #endregion
 
-            public T[] FlatArray(Func<T, bool> filter = null)
+            public T[] FlatArray(Func<T, bool>? filter = null)
             {
                 lock (m_lock)
                     if (filter == null)
@@ -140,7 +140,7 @@ namespace Duplicati.Server
         public void SetServerFile(string path, LogMessageType level)
         {
             var dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path));
-            if (!System.IO.Directory.Exists(dir))
+            if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
                 System.IO.Directory.CreateDirectory(dir);
 
             m_target.AddTarget(new StreamLogDestination(path), level, null);
@@ -179,16 +179,16 @@ namespace Duplicati.Server
                     return [];
 
                 var buffer = m_buffer.FlatArray((x) => x.ID > id && x.Type >= level);
-                // Return the <page_size> newest entries
-                if (buffer.Length > pagesize)
-                {
-                    var index = buffer.Length - pagesize;
-                    return buffer.Skip(index).Take(pagesize).ToArray();
-                }
-                else
-                {
+                if (buffer.Length <= pagesize)
                     return buffer;
-                }
+
+                // A client that has seen nothing yet starts from the newest entries. A client
+                // that continues from an entry it has seen gets the oldest entries after it, so
+                // that its next polls pick up the rest. It carries on from the highest ID it
+                // was given, so returning the newest page would skip everything before it.
+                return id <= 0
+                    ? buffer.Skip(buffer.Length - pagesize).ToArray()
+                    : buffer.Take(pagesize).ToArray();
             }
         }
 
@@ -207,6 +207,20 @@ namespace Duplicati.Server
                 (LogMessageType)GetActiveTimeouts().Append((int)m_target.MinimumLevel).Min();
         }
 
+
+        #region ILogFilter implementation
+
+        /// <summary>
+        /// Checks if a message would be written to the server log or kept for the live log
+        /// </summary>
+        /// <param name="entry">The entry to examine</param>
+        /// <returns><c>true</c> if the message is used; <c>false</c> otherwise</returns>
+        public bool Accepts(LogEntry entry)
+        {
+            return entry.Level >= m_logLevel;
+        }
+
+        #endregion
 
         #region ILog implementation
 

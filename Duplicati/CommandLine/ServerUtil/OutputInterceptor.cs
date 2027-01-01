@@ -1,7 +1,6 @@
-using System.CommandLine.Binding;
-using System.Dynamic;
-using Duplicati.Library.Backend;
-using Newtonsoft.Json;
+using System.CommandLine;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 
 namespace Duplicati.CommandLine.ServerUtil;
 
@@ -12,7 +11,7 @@ namespace Duplicati.CommandLine.ServerUtil;
 /// This class captures command execution details, messages, and exceptions, providing flexibility to either output them to the console
 /// or serialize them into a JSON format based on the <paramref name="jsonOutput"/> parameter.
 /// </remarks>
-public sealed class OutputInterceptor(bool jsonOutput, BindingContext bindingContext)
+public sealed class OutputInterceptor(bool jsonOutput, ParseResult parseResult)
 {
     private readonly DateTimeOffset _timestamp = DateTimeOffset.Now;
     private readonly List<string> _commandMessages = [];
@@ -20,13 +19,23 @@ public sealed class OutputInterceptor(bool jsonOutput, BindingContext bindingCon
     private string? _command;
     private bool _success;
     private readonly Dictionary<string, object?> _extendedProperties = [];
+
+    /// <summary>
+    /// The options used to serialize the result
+    /// </summary>
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     public bool JsonOutputMode { get; } = jsonOutput;
     public int ExitCode { get; set; }
 
     /// <summary>
-    /// Gets the binding context associated with this interceptor.
+    /// Gets the parse result associated with this interceptor.
     /// </summary>
-    public BindingContext BindingContext { get; } = bindingContext ?? throw new ArgumentNullException(nameof(bindingContext));
+    public ParseResult ParseResult { get; } = parseResult ?? throw new ArgumentNullException(nameof(parseResult));
 
     /// <summary>
     /// Sets the command string to be intercepted and tracked.
@@ -67,7 +76,7 @@ public sealed class OutputInterceptor(bool jsonOutput, BindingContext bindingCon
             Console.WriteLine(message);
         }
     }
-    
+
     public void AppendCustomObject(string keyName, object? customObject)
     {
         _extendedProperties.Add(keyName, customObject);
@@ -102,17 +111,20 @@ public sealed class OutputInterceptor(bool jsonOutput, BindingContext bindingCon
     public string? GetSerializedResult()
     {
         if (!JsonOutputMode) return null;
-        
-        dynamic result = new ExpandoObject();
-        result.Timestamp = _timestamp.ToString("O");
-        result.UnixTimestamp = _timestamp.ToUnixTimeSeconds();
-        result.Command = _command;
-        result.Success = _success;
-        result.ExitCode = ExitCode;
-        result.Messages = _commandMessages.AsReadOnly();
-        result.Exceptions = _exceptionMessages.AsReadOnly();
-        foreach (var kvp in _extendedProperties) ((IDictionary<string, object>)result)[kvp.Key] = kvp.Value ?? string.Empty;
 
-        return JsonConvert.SerializeObject(result, Formatting.Indented);
+        var result = new Dictionary<string, object?>
+        {
+            ["Timestamp"] = _timestamp.ToString("O"),
+            ["UnixTimestamp"] = _timestamp.ToUnixTimeSeconds(),
+            ["Command"] = _command,
+            ["Success"] = _success,
+            ["ExitCode"] = ExitCode,
+            ["Messages"] = _commandMessages,
+            ["Exceptions"] = _exceptionMessages
+        };
+        foreach (var kvp in _extendedProperties)
+            result[kvp.Key] = kvp.Value ?? string.Empty;
+
+        return JsonSerializer.Serialize(result, JsonOptions);
     }
 }

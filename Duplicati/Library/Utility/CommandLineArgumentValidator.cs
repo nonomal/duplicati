@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,10 +19,10 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Duplicati.Library.Interface;
@@ -96,22 +96,12 @@ public static class CommandLineArgumentValidator
         }
         else if (arg.Type == CommandLineArgument.ArgumentType.Flags)
         {
-            var validatedAllFlags = false;
-            var flags = (value ?? string.Empty).ToLowerInvariant().Split(new[] { "," }, StringSplitOptions.None).Select(flag => flag.Trim()).Distinct();
+            // The options of this type skip empty entries when they read the value, and an empty
+            // value means no flags or the default, so only the names that are given are checked
+            var flags = (value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var validFlags = arg.ValidValues ?? [];
 
-            foreach (var flag in flags)
-            {
-                if (!validFlags.Any(validFlag => string.Equals(validFlag, flag, StringComparison.OrdinalIgnoreCase)))
-                {
-                    validatedAllFlags = false;
-                    break;
-                }
-
-                validatedAllFlags = true;
-            }
-
-            if (!validatedAllFlags)
+            if (!flags.All(flag => validFlags.Any(validFlag => string.Equals(validFlag, flag, StringComparison.OrdinalIgnoreCase))))
                 return Strings.CommandLineArgumentValidator.UnsupportedFlagsValue(optionname, value, validFlags);
         }
         else if (arg.Type == CommandLineArgument.ArgumentType.Boolean)
@@ -123,6 +113,16 @@ public static class CommandLineArgumentValidator
         {
             if (!long.TryParse(value, out _))
                 return Strings.CommandLineArgumentValidator.UnsupportedIntegerValue(optionname, value);
+        }
+        else if (arg.Type == CommandLineArgument.ArgumentType.Decimal)
+        {
+            // An empty value is left alone because the options that use this type fall back to
+            // their default when the value is empty. The styles are the union of what those
+            // options accept: decimal.Parse with the invariant culture allows digit grouping,
+            // and the double.TryParse call in Options.RestoreTestSamplePercent allows an exponent.
+            if (!string.IsNullOrEmpty(value)
+                && !decimal.TryParse(value, NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out _))
+                return Strings.CommandLineArgumentValidator.UnsupportedDecimalValue(optionname, value);
         }
         else if (arg.Type == CommandLineArgument.ArgumentType.Path)
         {

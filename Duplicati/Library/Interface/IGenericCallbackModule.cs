@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -32,13 +32,13 @@ namespace Duplicati.Library.Interface
         /// Called when the operation starts
         /// </summary>
         /// <param name="operationname">The full name of the operation</param>
-        void OnStart(string operationname, ref string remoteurl, ref string[] localpath);
+        void OnStart(string operationname, ref string remoteurl, ref string[]? localpath);
 
         /// <summary>
         /// Called when the operation finishes
         /// </summary>
         /// <param name="result">The result object, if this derives from an exception, the operation failed</param>
         /// <param name="exception">The exception that stopped the backup, or null</param>
-        void OnFinish(IBasicResults result, Exception exception);
+        void OnFinish(IBasicResults? result, Exception? exception);
     }
 }

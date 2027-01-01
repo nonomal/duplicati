@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,7 +20,6 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System;
-using System.Linq;
 
 namespace Duplicati.Library.Logging
 {
@@ -37,17 +36,17 @@ namespace Duplicati.Library.Logging
         /// <summary>
         /// The log instance assigned to this scope
         /// </summary>
-        private readonly ILogDestination m_log;
+        private readonly ILogDestination? m_log;
 
         /// <summary>
         /// The log filter
         /// </summary>
-        private readonly ILogFilter m_filter;
+        private readonly ILogFilter? m_filter;
 
         /// <summary>
         /// The log scope parent
         /// </summary>
-        public readonly LogScope Parent;
+        public readonly LogScope? Parent;
 
         /// <summary>
         /// A flag indicating if the scope is disposed
@@ -66,7 +65,7 @@ namespace Duplicati.Library.Logging
         /// <param name="filter">The log filter to use</param>
         /// <param name="parent">The parent scope</param>
         /// <param name="isolatingScope">A flag indicating if the scope is an isolating scope</param>
-        public LogScope(ILogDestination self, ILogFilter filter, LogScope parent, bool isolatingScope)
+        public LogScope(ILogDestination? self, ILogFilter? filter, LogScope? parent, bool isolatingScope)
         {
             Parent = parent;
 
@@ -86,6 +85,20 @@ namespace Duplicati.Library.Logging
         {
             if (m_log != null && (m_filter == null || m_filter.Accepts(entry)))
                 m_log.WriteMessage(entry);
+        }
+
+        /// <summary>
+        /// Checks if a message would be written by this scope, without writing it
+        /// </summary>
+        /// <param name="entry">The log entry to examine</param>
+        /// <returns><c>true</c> if the destination in this scope would write the entry; <c>false</c> otherwise</returns>
+        public bool Accepts(LogEntry entry)
+        {
+            if (m_log == null || (m_filter != null && !m_filter.Accepts(entry)))
+                return false;
+
+            // Destinations that filter on their own are asked as well
+            return m_log is not ILogFilter destinationFilter || destinationFilter.Accepts(entry);
         }
 
         /// <summary>

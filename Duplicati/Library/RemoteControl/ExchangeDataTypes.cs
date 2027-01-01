@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -59,7 +59,7 @@ internal enum MessageType
 /// </summary>
 /// <param name="Token">The client token</param>
 /// <param name="PublicKey">The client public key</param>
-/// <param name="Version">The version of the client</param>
+/// <param name="ClientVersion">The version of the client</param>
 /// <param name="ProtocolVersion">The protocol version of the client</param>
 /// <param name="Metadata">The optional metadata to send</param>
 public record AuthMessage(string Token, string PublicKey, string ClientVersion, int ProtocolVersion, Dictionary<string, string?>? Metadata);
@@ -70,7 +70,6 @@ public record AuthMessage(string Token, string PublicKey, string ClientVersion, 
 /// <param name="Accepted">Whether the authentication was accepted</param>
 /// <param name="WillReplaceToken">Whether the token will be replaced</param>
 /// <param name="NewToken">The new token</param>
-/// <param name="SignedChallenge">The signed challenge</param>
 internal sealed record AuthResultMessage(bool? Accepted, bool? WillReplaceToken, string? NewToken);
 
 /// <summary>
@@ -89,17 +88,77 @@ public sealed record WelcomeMessage(string PublicKeyHash, string MachineName, st
 public sealed record ControlRequestMessage(string Command, Dictionary<string, string?> Parameters)
 {
     /// <summary>
-    /// The configure report url command
+    /// The command to update settings
     /// </summary>
-    public const string ConfigureReportUrlSet = "configure-report-url:set";
+    public const string UpdateSettingsCommand = "updatesettings";
     /// <summary>
-    /// A control message to return if the report url is configured
+    /// The command to queue a restore test for one or more backups
     /// </summary>
-    public const string ConfigureReportUrlGet = "configure-report-url:get";
+    public const string RestoreTestCommand = "restoretest";
     /// <summary>
-    /// The url parameter for the configure report url command
+    /// The key that contains the comma separated backup ids to run a restore test for, as reported in the backup reports
     /// </summary>
-    public const string ConfigureReportUrlParameter = "url";
+    public const string BackupIdsKey = "backupids";
+    /// <summary>
+    /// The command to check the update channel and download and install the newest update, now or once the client is idle
+    /// </summary>
+    public const string InstallUpdateCommand = "installupdate";
+    /// <summary>
+    /// The key that contains the reporting URL
+    /// </summary>
+    public const string ReportUrlKey = "reportingurl";
+    /// <summary>
+    /// The key that contains the activity URL
+    /// </summary>
+    public const string ActivityUrlKey = "activityurl";
+    /// <summary>
+    /// The key that contains the intervals between restore tests, as a JSON object that maps the backup id, as
+    /// reported in the backup reports, to a timespan string. A zero interval means the backup gets no restore
+    /// test from the remote controller. The entry under the empty backup id applies to the backups the object
+    /// does not name; the server reads it in <c>Runner.GetRemoteControlRestoreTestInterval</c>.
+    /// </summary>
+    public const string RestoreTestIntervalsKey = "restoretestintervals";
+    /// <summary>
+    /// The key that contains the comma separated operations the console accepts reports for, as <c>OperationMode</c>
+    /// names. Absent on consoles that only take backup reports.
+    /// </summary>
+    public const string ReportOperationsKey = "reportoperations";
+    /// <summary>
+    /// The key that contains the client license key
+    /// </summary>
+    public const string ClientLicenseKeyKey = "clientlicensekey";
+    /// <summary>
+    /// The key that contains the dashboard URL
+    /// </summary>
+    public const string DashboardUrlKey = "dashboardurl";
+    /// <summary>
+    /// The key that contains the storage API ID
+    /// </summary>
+    public const string StorageApiIdKey = "storageapiid";
+    /// <summary>
+    /// The key that contains the storage API key
+    /// </summary>
+    public const string StorageApiKeyKey = "storageapikey";
+    /// <summary>
+    /// The key that contains the storage endpoint URL
+    /// </summary>
+    public const string StorageEndpointUrlKey = "storageendpointurl";
+    /// <summary>
+    /// The prefix used for backup config keys
+    /// </summary>
+    public const string BackupConfigKeyPrefix = "backupconfig:";
+    /// <summary>
+    /// The key that contains the applied settings version
+    /// </summary>
+    public const string SettingsVersionKey = "settingsversion";
+    /// <summary>
+    /// The key that contains the refresh settings by key
+    /// </summary>
+    public const string RefreshSettingsByKey = "refreshsettingsby";
+    /// <summary>
+    /// The key that marks the organization as processing confidential or protected information; value "true" when set, absent otherwise
+    /// </summary>
+    public const string ReducedReportingKey = "reducedreporting";
 
 }
 /// <summary>
@@ -108,7 +167,27 @@ public sealed record ControlRequestMessage(string Command, Dictionary<string, st
 /// <param name="Success">Whether the command was successful</param>
 /// <param name="Output">The output of the command</param>
 /// <param name="ErrorMessage">The error message if the command failed</param>
-public sealed record ControlResponseMessage(bool Success, Dictionary<string, string?>? Output, string? ErrorMessage);
+public sealed record ControlResponseMessage(bool Success, Dictionary<string, string?>? Output, string? ErrorMessage)
+{
+    /// <summary>
+    /// The key used for reporting the applied settings version
+    /// </summary>
+    public const string SettingsVersionKey = "settingsversion";
+    /// <summary>
+    /// The key used for reporting the comma separated backup ids a restore test was queued for
+    /// </summary>
+    public const string QueuedBackupIdsKey = "queuedbackupids";
+    /// <summary>
+    /// The key used for reporting what the client did with the install update command: <c>uptodate</c>,
+    /// <c>installing</c> or <c>waitingforidle</c>. Absent when the client does not know the command,
+    /// as old clients answer unknown commands with success.
+    /// </summary>
+    public const string UpdateStatusKey = "updatestatus";
+    /// <summary>
+    /// The key used for reporting the version the install update command installs, or the running version when it is up to date
+    /// </summary>
+    public const string UpdateVersionKey = "updateversion";
+}
 
 /// <summary>
 /// A message to send a command
@@ -213,6 +292,8 @@ internal sealed record EnvelopedMessage
         {
             "welcome" => MessageType.Welcome,
             "auth" => MessageType.Auth,
+            // Runners authenticate with their own message type, but the response has the same shape
+            "authrunner" => MessageType.Auth,
             "pong" => MessageType.Pong,
             "command" => MessageType.Command,
             "control" => MessageType.Control,

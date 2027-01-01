@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -29,5 +29,9 @@ public sealed record ListFilesetsRequestDto
     /// The backup ID
     /// </summary>
     public required string BackupId { get; init; }
+    /// <summary>
+    /// Flag toggling whether to force a remote listing of filesets, even if a local database is available
+    /// </summary>
+    public bool? ForceRemoteListing { get; init; } = null;
 
 }

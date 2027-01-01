@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,9 +19,14 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
+using Duplicati.Library.Interface;
 using Duplicati.Library.Utility;
-using Newtonsoft.Json;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Duplicati.StreamUtil;
 
 namespace Duplicati.Library.Backend.GoogleServices
 {
@@ -33,51 +38,197 @@ namespace Duplicati.Library.Backend.GoogleServices
         private const long UPLOAD_CHUNK_SIZE = 1024 * 1024 * 10;
 
         /// <summary>
+        /// How long to wait for the body of a failed response
+        /// </summary>
+        private static readonly TimeSpan ERROR_BODY_TIMEOUT = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// The reasons Google gives for a rate limit. Google reports them with 403 Forbidden,
+        /// the same status it uses for a missing permission, and asks for the request to be
+        /// repeated with exponential backoff:
+        /// https://developers.google.com/workspace/drive/api/guides/handle-errors
+        /// </summary>
+        private static readonly HashSet<string> RATE_LIMIT_REASONS = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "rateLimitExceeded",
+            "userRateLimitExceeded"
+        };
+
+        /// <summary>
+        /// Rethrows a failed request with the reason Google gives in the error body, so that
+        /// the log tells a rate limit from a missing permission. A rate limit carries a
+        /// <see cref="TooManyRequestException"/> as the inner exception. A response without
+        /// a Google error body is left alone.
+        /// </summary>
+        /// <param name="ex">The exception for the failed request</param>
+        /// <param name="response">The response, if one was received</param>
+        /// <param name="cancellationToken">The cancellation token</param>
+        public static async Task ThrowWithErrorReasonAsync(Exception ex, HttpResponseMessage? response, CancellationToken cancellationToken)
+        {
+            if (ex is not HttpRequestException || response == null)
+                return;
+
+            var (reasons, message) = await ReadErrorBodyAsync(response, cancellationToken).ConfigureAwait(false);
+            if (reasons.Count == 0 && string.IsNullOrWhiteSpace(message))
+                return;
+
+            throw CreateException(HttpRequestError.Unknown, ex.Message, response, reasons, message, ex);
+        }
+
+        /// <summary>
+        /// Creates the exception for a response with a status the caller did not expect, with the
+        /// reason Google gives in the error body. A rate limit carries a
+        /// <see cref="TooManyRequestException"/> as the inner exception; status 429 counts as one
+        /// even without a body.
+        /// </summary>
+        /// <param name="response">The response</param>
+        /// <param name="cancellationToken">The cancellation token</param>
+        /// <returns>The exception to throw</returns>
+        private static async Task<HttpRequestException> CreateUnexpectedStatusExceptionAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+        {
+            var (reasons, message) = await ReadErrorBodyAsync(response, cancellationToken).ConfigureAwait(false);
+            return CreateException(HttpRequestError.HttpProtocolError, string.Format("Unexpected status code: {0}", (int)response.StatusCode), response, reasons, message, null);
+        }
+
+        /// <summary>
+        /// Reads the reasons and the message from the error body of a failed response
+        /// </summary>
+        /// <param name="response">The response</param>
+        /// <param name="cancellationToken">The cancellation token</param>
+        /// <returns>The reasons found, and the message if any; nothing if the body cannot be read</returns>
+        private static async Task<(IReadOnlyList<string> Reasons, string? Message)> ReadErrorBodyAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+        {
+            string body;
+            try
+            {
+                body = await Utility.Utility.WithTimeout(ERROR_BODY_TIMEOUT, cancellationToken, ct => response.Content.ReadAsStringAsync(ct)).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // Keep the original failure if the body cannot be read
+                return ([], null);
+            }
+
+            return ParseErrorBody(body);
+        }
+
+        /// <summary>
+        /// Creates the exception for a failed response, adding the reason Google gave if there is one
+        /// </summary>
+        /// <param name="error">The kind of failure</param>
+        /// <param name="text">The message without the reason</param>
+        /// <param name="response">The response</param>
+        /// <param name="reasons">The reasons found in the error body</param>
+        /// <param name="message">The message found in the error body, if any</param>
+        /// <param name="inner">The exception to keep as the inner exception, unless it is a rate limit</param>
+        /// <returns>The exception to throw</returns>
+        private static HttpRequestException CreateException(HttpRequestError error, string text, HttpResponseMessage response, IReadOnlyList<string> reasons, string? message, Exception? inner)
+        {
+            if (reasons.Count > 0 || !string.IsNullOrWhiteSpace(message))
+                text = $"{text} Google reason: {(reasons.Count == 0 ? "none" : string.Join(", ", reasons))}, message: {message}";
+
+            var rateLimited = response.StatusCode == HttpStatusCode.TooManyRequests || reasons.Any(RATE_LIMIT_REASONS.Contains);
+
+            return new HttpRequestException(error, text, rateLimited ? new TooManyRequestException(response.Headers.RetryAfter!) : inner, response.StatusCode);
+        }
+
+        /// <summary>
+        /// Determines whether the failure is a rate limit marked by <see cref="ThrowWithErrorReasonAsync"/>
+        /// </summary>
+        /// <param name="ex">The exception to inspect</param>
+        /// <returns><c>true</c> if the request was refused by a rate limit</returns>
+        public static bool IsRateLimited(Exception ex)
+            => ex.InnerException is TooManyRequestException;
+
+        /// <summary>
+        /// Extracts the reasons and the message from a Google error body of the form
+        /// <c>{"error":{"errors":[{"reason":...}],"message":...}}</c>
+        /// </summary>
+        /// <param name="body">The response body</param>
+        /// <returns>The reasons found, and the message if any</returns>
+        internal static (IReadOnlyList<string> Reasons, string? Message) ParseErrorBody(string? body)
+        {
+            if (string.IsNullOrWhiteSpace(body))
+                return ([], null);
+
+            try
+            {
+                if (JsonNode.Parse(body) is not JsonObject root || root["error"] is not JsonObject error)
+                    return ([], null);
+
+                var reasons = (error["errors"] as JsonArray ?? [])
+                    .OfType<JsonObject>()
+                    .Select(x => GetString(x["reason"]))
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .Select(x => x!)
+                    .ToList();
+
+                var message = GetString(error["message"]);
+                return (reasons, message);
+
+                static string? GetString(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+            }
+            catch (JsonException)
+            {
+                return ([], null);
+            }
+        }
+
+        /// <summary>
         /// Helper method that queries a resumeable upload uri for progress
         /// </summary>
-        /// <returns>The upload range.</returns>
+        /// <typeparam name="T">The type of data in the response.</typeparam>
         /// <param name="oauth">The Oauth instance</param>
         /// <param name="uploaduri">The resumeable uploaduri</param>
         /// <param name="streamlength">The length of the entire stream</param>
-        private static long QueryUploadRange<T>(OAuthHelper oauth, string uploaduri, long streamlength, out T? response)
+        /// <param name="shortTimeout">The short request timeout.</param>
+        /// <param name="readWriteTimeout">The read write timeout.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>Tuple with the range and the response.</returns>
+        private static async Task<(long, T? Response)> QueryUploadRange<T>(JsonWebHelperHttpClient oauth, string uploaduri, long streamlength, TimeSpan shortTimeout, TimeSpan readWriteTimeout, CancellationToken cancellationToken)
             where T : class
         {
-            response = null;
-            var req = oauth.CreateRequest(uploaduri);
-            req.Method = "PUT";
-            req.ContentLength = 0;
-            req.Headers["Content-Range"] = string.Format("bytes */{0}", streamlength);
+            using var req = await oauth.CreateRequestAsync(uploaduri, HttpMethod.Put, cancellationToken);
+            req.Content = new ByteArrayContent(Array.Empty<byte>());
+            req.Content.Headers.Add("Content-Range", $"bytes */{streamlength}");
 
-            // TODO: Apply timeout when this is upgraded to HttpClient
-            var areq = new AsyncHttpRequest(req);
-            using (var resp = oauth.GetResponseWithoutException(areq))
+            using var resp = await Library.Utility.Utility.WithTimeout(
+                shortTimeout,
+                cancellationToken,
+                ct => oauth.GetResponseUncheckedAsync(req, HttpCompletionOption.ResponseContentRead, ct)
+            ).ConfigureAwait(false);
+
+            var code = (int)resp.StatusCode;
+
+            // If the upload is completed, we get 201 or 200
+            if (code >= 200 && code <= 299)
             {
-                var code = (int)resp.StatusCode;
+                // No timeout here, beause the response content is already read
+                var response = await resp.Content.ReadFromJsonAsync<T>(cancellationToken);
+                if (response == null)
+                    throw new Exception(string.Format("Upload succeeded, but no data was returned, status code: {0}", code));
 
-                // If the upload is completed, we get 201 or 200
-                if (code >= 200 && code <= 299)
-                {
-                    response = oauth.ReadJSONResponse<T>(resp);
-                    if (response == null)
-                        throw new Exception(string.Format("Upload succeeded, but no data was returned, status code: {0}", code));
-
-                    return streamlength;
-                }
-
-                if (code == 308)
-                {
-                    // A lack of a Range header is undocumented, 
-                    // but seems to occur when no data has reached the server:
-                    // https://code.google.com/a/google.com/p/apps-api-issues/issues/detail?id=3884
-
-                    if (resp.Headers["Range"] == null)
-                        return 0;
-                    else
-                        return long.Parse(resp.Headers["Range"]!.Split(new char[] { '-' })[1]) + 1;
-                }
-                else
-                    throw new WebException(string.Format("Unexpected status code: {0}", code), null, WebExceptionStatus.ServerProtocolViolation, resp);
+                return (streamlength, response);
             }
+
+            if (code == 308)
+            {
+                // A lack of a Range header is undocumented, 
+                // but seems to occur when no data has reached the server:
+                // https://code.google.com/a/google.com/p/apps-api-issues/issues/detail?id=3884
+
+                if (!resp.Headers.TryGetValues("Range", out var rangeValues))
+                    return (0, null);
+
+                return (long.Parse(rangeValues.First().Split('-')[1]) + 1, null);
+            }
+            else
+                throw await CreateUnexpectedStatusExceptionAsync(resp, cancellationToken).ConfigureAwait(false);
+
         }
 
         /// <summary>
@@ -90,45 +241,33 @@ namespace Duplicati.Library.Backend.GoogleServices
         /// <param name="stream">The stream with content data to upload.</param>
         /// <param name="shortTimeout">The short request timeout.</param>
         /// <param name="readWriteTimeout">The read write timeout.</param>
+        /// <param name="uploadCompletionTimeout">The time an upload has to complete after the last byte has been read.</param>
         /// <param name="method">The HTTP Method.</param>
         /// <typeparam name="TRequest">The type of data to upload as metadata.</typeparam>
         /// <typeparam name="TResponse">The type of data returned from the upload.</typeparam>
-        public static async Task<TResponse> ChunkedUploadWithResumeAsync<TRequest, TResponse>(OAuthHelper oauth, TRequest requestdata, string url, Stream stream, TimeSpan shortTimeout, TimeSpan readWriteTimeout, CancellationToken cancelToken, string method = "POST")
+        public static async Task<TResponse> ChunkedUploadWithResumeAsync<TRequest, TResponse>(JsonWebHelperHttpClient oauth, TRequest requestdata, string url, Stream stream, TimeSpan shortTimeout, TimeSpan readWriteTimeout, TimeSpan uploadCompletionTimeout, CancellationToken cancelToken, HttpMethod method)
             where TRequest : class
             where TResponse : class
         {
-            var data = requestdata == null ? null : System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(requestdata));
-
-            var req = oauth.CreateRequest(url);
-            req.Method = method;
-            req.ContentLength = data == null ? 0 : data.Length;
-
-            if (data != null)
-                req.ContentType = "application/json; charset=UTF-8";
-
-            req.Headers["X-Upload-Content-Type"] = "application/octet-stream";
-            req.Headers["X-Upload-Content-Length"] = stream.Length.ToString();
+            using var req = await oauth.CreateRequestAsync(url, method, cancelToken);
+            if (requestdata != null)
+                req.Content = JsonContent.Create(requestdata);
+            req.Headers.Add("X-Upload-Content-Type", "application/octet-stream");
+            req.Headers.Add("X-Upload-Content-Length", stream.Length.ToString());
 
             var uploaduri = await Utility.Utility.WithTimeout(shortTimeout, cancelToken, async ct =>
             {
-                var areq = new AsyncHttpRequest(req);
-                if (data != null)
-                    using (var rs = areq.GetRequestStream())
-                        await rs.WriteAsync(data, 0, data.Length, cancelToken).ConfigureAwait(false);
+                using var resp = await oauth.GetResponseAsync(req, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+                if (!resp.Headers.TryGetValues("Location", out var locationValues) || string.IsNullOrWhiteSpace(locationValues.FirstOrDefault()))
+                    throw new HttpRequestException(HttpRequestError.Unknown, "Failed to start upload session", null, resp.StatusCode);
 
-                using (var resp = (HttpWebResponse)areq.GetResponse())
-                {
-                    if (resp.StatusCode != HttpStatusCode.OK || string.IsNullOrWhiteSpace(resp.Headers["Location"]))
-                        throw new WebException("Failed to start upload session", null, WebExceptionStatus.UnknownError, resp);
-
-                    return resp.Headers["Location"];
-                }
+                return locationValues.First();
             }).ConfigureAwait(false);
 
             if (string.IsNullOrWhiteSpace(uploaduri))
                 throw new Exception("Failed to start upload session");
 
-            return await ChunkedUploadAsync<TResponse>(oauth, uploaduri, stream, shortTimeout, readWriteTimeout, cancelToken).ConfigureAwait(false);
+            return await ChunkedUploadAsync<TResponse>(oauth, uploaduri, stream, shortTimeout, readWriteTimeout, uploadCompletionTimeout, cancelToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -140,15 +279,21 @@ namespace Duplicati.Library.Backend.GoogleServices
         /// <param name="stream">The stream with data to upload.</param>
         /// <param name="shortTimeout">The short request timeout.</param>
         /// <param name="readWriteTimeout">The read write timeout.</param>
+        /// <param name="uploadCompletionTimeout">The time an upload has to complete after the last byte has been read.</param>
         /// <typeparam name="T">The type of data in the response.</typeparam>
-        private static async Task<T> ChunkedUploadAsync<T>(OAuthHelper oauth, string uploaduri, Stream stream, TimeSpan shortTimeout, TimeSpan readWriteTimeout, CancellationToken cancelToken)
+        private static async Task<T> ChunkedUploadAsync<T>(JsonWebHelperHttpClient oauth, string uploaduri, Stream stream, TimeSpan shortTimeout, TimeSpan readWriteTimeout, TimeSpan uploadCompletionTimeout, CancellationToken cancelToken)
             where T : class
         {
             var queryRange = false;
             var retries = 0;
             var offset = 0L;
-            var buffer = new byte[Library.Utility.Utility.DEFAULT_BUFFER_SIZE];
-            HttpWebResponse? resp = null;
+
+            // The server may take only a part of a chunk, and a failed chunk is resumed from the bytes the server has,
+            // so the upload can go back within the last chunk. A stream that cannot seek is read into a buffer,
+            // which holds the bytes from the offset to the position of the stream.
+            var buffer = stream.CanSeek ? null : new byte[UPLOAD_CHUNK_SIZE];
+            var bufferStart = 0L;
+            var bufferLength = 0;
 
             // Repeatedly try uploading until all retries are done
             while (true)
@@ -157,86 +302,103 @@ namespace Duplicati.Library.Backend.GoogleServices
                 {
                     if (queryRange)
                     {
-                        offset = QueryUploadRange<T>(oauth, uploaduri, stream.Length, out var re);
+                        (offset, var re) = await QueryUploadRange<T>(oauth, uploaduri, stream.Length, shortTimeout, readWriteTimeout, cancelToken).ConfigureAwait(false);
                         queryRange = false;
 
                         if (re != null)
                             return re;
                     }
 
-                    //Seek into the right place
-                    if (stream.Position != offset)
-                        stream.Position = offset;
-
-                    var req = oauth.CreateRequest(uploaduri);
-                    req.Method = "PUT";
-                    req.ContentType = "application/octet-stream";
-
                     var chunkSize = Math.Min(UPLOAD_CHUNK_SIZE, stream.Length - offset);
-
-                    req.ContentLength = chunkSize;
-                    req.Headers["Content-Range"] = string.Format("bytes {0}-{1}/{2}", offset, offset + chunkSize - 1, stream.Length);
-
-                    // Upload the remaining data
-                    var areq = new AsyncHttpRequest(req);
-                    using (var rs = areq.GetRequestStream())
-                    using (var ts = rs.ObserveWriteTimeout(readWriteTimeout))
+                    Stream ls;
+                    if (buffer == null)
                     {
-                        var remaining = chunkSize;
-                        while (remaining > 0)
+                        //Seek into the right place
+                        if (stream.Position != offset)
+                            stream.Position = offset;
+
+                        ls = new ReadLimitLengthStream(stream, offset, chunkSize);
+                    }
+                    else
+                    {
+                        // The bytes before the offset are on the server, and the bytes after the buffer are still in the stream
+                        if (offset < bufferStart || offset > bufferStart + bufferLength)
+                            throw new InvalidOperationException(string.Format("Cannot resume the upload at byte {0}, as the stream cannot seek and only bytes {1} to {2} are kept", offset, bufferStart, bufferStart + bufferLength));
+
+                        var kept = (int)(bufferStart + bufferLength - offset);
+                        Buffer.BlockCopy(buffer, bufferLength - kept, buffer, 0, kept);
+                        bufferStart = offset;
+                        bufferLength = kept;
+
+                        while (bufferLength < chunkSize)
                         {
-                            var n = stream.Read(buffer, 0, (int)Math.Min(remaining, Library.Utility.Utility.DEFAULT_BUFFER_SIZE));
-                            await ts.WriteAsync(buffer, 0, n, cancelToken);
-                            remaining -= n;
+                            var read = await stream.ReadAsync(buffer.AsMemory(bufferLength, (int)chunkSize - bufferLength), cancelToken).ConfigureAwait(false);
+                            if (read == 0)
+                                throw new InvalidDataException(string.Format("The stream ended at byte {0}, before its length of {1}", bufferStart + bufferLength, stream.Length));
+                            bufferLength += read;
                         }
+
+                        ls = new MemoryStream(buffer, 0, (int)chunkSize, false);
                     }
 
+                    using var req = await oauth.CreateRequestAsync(uploaduri, HttpMethod.Put, cancelToken);
+                    using var _ls = ls;
+                    // The chunk stream is used as the request body and is only read
+                    // by the HTTP stack, so the read timeout must be observed here.
+                    HttpResponseMessage? chunkResponse = null;
+                    await Utility.Utility.WithUploadTimeout(ls, readWriteTimeout, uploadCompletionTimeout, cancelToken, async (ts, ct) =>
+                    {
+                        req.Content = new StreamContent(ts);
+                        req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                        // An empty chunk has no valid byte range ("bytes 0--1/0" is malformed),
+                        // which happens when uploading a zero-byte file. The unsatisfied range
+                        // form is what the protocol expects for an empty stream.
+                        req.Content.Headers.Add("Content-Range", chunkSize == 0
+                            ? $"bytes */{stream.Length}"
+                            : $"bytes {offset}-{offset + chunkSize - 1}/{stream.Length}");
+                        chunkResponse = await oauth.GetResponseUncheckedAsync(req, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+                    }).ConfigureAwait(false);
+                    using var resp = chunkResponse!;
+
                     // Check the response
-                    resp = await Utility.Utility.WithTimeout(shortTimeout, cancelToken, _ => oauth.GetResponseWithoutException(areq)).ConfigureAwait(false);
                     var code = (int)resp.StatusCode;
 
-                    if (code == 308 && resp.Headers["Range"] != null)
+                    if ((int)resp.StatusCode == 308 &&
+                        resp.Headers.TryGetValues("Range", out var rangeValues) &&
+                        !string.IsNullOrWhiteSpace(rangeValues.FirstOrDefault()))
                     {
-                        offset = long.Parse(resp.Headers["Range"]!.Split(new char[] { '-' })[1]) + 1;
+                        offset = long.Parse(rangeValues.First().Split('-')[1]) + 1;
                         retries = 0;
                     }
                     else if (code >= 200 && code <= 299)
                     {
                         offset += chunkSize;
                         if (offset != stream.Length)
-                            throw new Exception(string.Format("Upload succeeded prematurely. Uploaded: {0}, total size: {1}", offset, stream.Length));
+                            throw new HttpRequestException(HttpRequestError.HttpProtocolError, string.Format("Upload succeeded prematurely. Uploaded: {0}, total size: {1}", offset, stream.Length), null, resp.StatusCode);
 
-                        //Verify that the response is also valid
-                        var res = oauth.ReadJSONResponse<T>(resp);
-                        if (res == null)
-                            throw new Exception(string.Format("Upload succeeded, but no data was returned, status code: {0}", code));
-
-                        return res;
+                        //Verify that the response is also valid (no timeout guard, as we already read the content)
+                        return await resp.Content.ReadFromJsonAsync<T>(cancelToken).ConfigureAwait(false)
+                            ?? throw new HttpRequestException(HttpRequestError.HttpProtocolError, string.Format("Upload succeeded, but no data was returned, status code: {0}", code), null, resp.StatusCode);
                     }
                     else
                     {
-                        throw new WebException(string.Format("Unexpected status code: {0}", code), null, WebExceptionStatus.ServerProtocolViolation, resp);
+                        throw await CreateUnexpectedStatusExceptionAsync(resp, cancelToken).ConfigureAwait(false);
                     }
                 }
                 catch (Exception ex)
                 {
                     var retry = false;
 
-                    // If we get a 5xx error, or some network issue, we retry
-                    if (ex is WebException exception && exception.Response is HttpWebResponse response)
+                    // Check for HttpRequestException and inspect status code if available
+                    if (ex is HttpRequestException httpEx && httpEx.StatusCode.HasValue)
                     {
-                        try
-                        {
-                            var code = (int)response.StatusCode;
-                            retry = code >= 500 && code <= 599;
-                        }
-                        catch
-                        {
-                            // Assume this is a transient error
-                            retry = true;
-                        }
+                        var code = (int)httpEx.StatusCode.Value;
+                        retry = (code >= 500 && code <= 599) || IsRateLimited(httpEx);
                     }
-                    else if (ex is System.Net.Sockets.SocketException || ex is IOException || ex.InnerException is System.Net.Sockets.SocketException || ex.InnerException is System.IO.IOException)
+                    else if (ex is IOException ||
+                             ex is System.Net.Sockets.SocketException ||
+                             ex.InnerException is IOException ||
+                             ex.InnerException is System.Net.Sockets.SocketException)
                     {
                         retry = true;
                     }
@@ -251,12 +413,9 @@ namespace Duplicati.Library.Backend.GoogleServices
                         queryRange = true;
                     }
                     else
+                    {
                         throw;
-                }
-                finally
-                {
-                    // Wait until the end of the request to dispose of the response, as it may be needed for error handling
-                    resp?.Dispose();
+                    }
                 }
             }
         }

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -23,6 +23,7 @@ using System;
 using System.Linq;
 using Duplicati.Library.Utility;
 using NUnit.Framework;
+using Assert = NUnit.Framework.Legacy.ClassicAssert;
 
 namespace Duplicati.UnitTest;
 
@@ -33,7 +34,8 @@ public class TimeZoneHelperTests : BasicSetupHelper
         // It has no effect outside the tests, as the string is not
         // present outside the tests
         ? "Central European Standard Time"
-        : "CET";
+        // CET is a legacy name, which Ubuntu 26.04 only has in tzdata-legacy
+        : "Europe/Berlin";
 
     [Test]
     [Category("TimeZoneHelper")]

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -25,6 +25,8 @@ using NUnit.Framework;
 using Duplicati.Library.Common.IO;
 using System.Collections.Generic;
 using System;
+using Assert = NUnit.Framework.Legacy.ClassicAssert;
+using CollectionAssert = NUnit.Framework.Legacy.CollectionAssert;
 
 namespace Duplicati.UnitTest
 {
@@ -45,6 +47,14 @@ namespace Duplicati.UnitTest
             var root = SystemIO.IO_OS.GetPathRoot(LongPath(pathRoot));
 
             Assert.AreEqual(pathRoot, root);
+        }
+
+        [Test]
+        public void TestPathGetDirectoryNameOfARootIsNull()
+        {
+            // A root has no parent folder, which is reported as null and not as an error
+            var pathRoot = OperatingSystem.IsWindows() ? "C:\\" : "/";
+            Assert.IsNull(SystemIO.IO_OS.PathGetDirectoryName(pathRoot));
         }
 
         [Test]
@@ -76,13 +86,13 @@ namespace Duplicati.UnitTest
             var pathRoot = OperatingSystem.IsWindows() ? "C:\\" : "/";
 
             var longPath = LongPath(pathRoot);
-            if (SystemIO.IO_OS.DirectoryExists(longPath))
+            if (SystemIO.IO_OS.DirectoryExists(new PathString(longPath)))
             {
                 return;
             }
 
             //In particular don't throw PathTooLongException
-            Assert.Throws<System.IO.DirectoryNotFoundException>(() => SystemIO.IO_OS.GetFiles(longPath));
+            Assert.Throws<System.IO.DirectoryNotFoundException>(() => SystemIO.IO_OS.GetFiles(new PathString(longPath)));
         }
 
         [Test]
@@ -91,13 +101,13 @@ namespace Duplicati.UnitTest
             var pathRoot = OperatingSystem.IsWindows() ? "C:\\" : "/";
 
             var longPath = LongPath(pathRoot);
-            if (SystemIO.IO_OS.DirectoryExists(longPath))
+            if (SystemIO.IO_OS.DirectoryExists(new PathString(longPath)))
             {
                 return;
             }
 
             //In particular don't throw PathTooLongException
-            Assert.Throws<System.IO.DirectoryNotFoundException>(() => SystemIO.IO_OS.GetDirectories(longPath));
+            Assert.Throws<System.IO.DirectoryNotFoundException>(() => SystemIO.IO_OS.GetDirectories(new PathString(longPath)));
         }
 
         [Test]
@@ -206,6 +216,32 @@ namespace Duplicati.UnitTest
                 var expected = keyValuePair.Value;
                 Assert.AreEqual(expected, actual, $"Path: {path}");
             }
+        }
+
+        [Test]
+        public void TestRemoveTrailingNullEntriesInWindowsClient()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            // A directory listing as returned by .NET for a WebDAV mapped drive (dotnet/runtime#49803)
+            var webdavListing = new[]
+            {
+                "W:\\.\0",
+                "W:\\..\0",
+                "W:\\b.txt\0",
+                "W:\\sub\0",
+                "\\\\?\\W:\\sub\\a.txt\0",
+            };
+            CollectionAssert.AreEqual(
+                new[] { "W:\\b.txt", "W:\\sub", "\\\\?\\W:\\sub\\a.txt" },
+                SystemIOWindows.RemoveTrailingNullEntries(webdavListing));
+
+            // A regular listing is left untouched
+            var localListing = new[] { "C:\\temp\\file.txt", "C:\\temp\\folder" };
+            CollectionAssert.AreEqual(localListing, SystemIOWindows.RemoveTrailingNullEntries(localListing));
         }
 
         [Test]

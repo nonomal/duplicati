@@ -1,9 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
     <OutputType>Library</OutputType>
-    <Copyright>Copyright © 2025 Team Duplicati, MIT license</Copyright>
+    <Copyright>Copyright © 2026 Team Duplicati, MIT license</Copyright>
   </PropertyGroup>
 
   <ItemGroup>
@@ -32,18 +33,6 @@
     </Content>
     <Content Include="..\..\thirdparty\aliyun-oss-csharp-sdk\licensedata.json">
       <Link>licenses\aliyun-oss-csharp-sdk\licensedata.json</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <Content Include="..\..\thirdparty\alphavss\Homepage.txt">
-      <Link>licenses\alphavss\Homepage.txt</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <Content Include="..\..\thirdparty\alphavss\License.txt">
-      <Link>licenses\alphavss\License.txt</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <Content Include="..\..\thirdparty\alphavss\licensedata.json">
-      <Link>licenses\alphavss\licensedata.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="..\..\thirdparty\angular-gettext\Homepage.txt">
@@ -92,6 +81,18 @@
     </Content>
     <Content Include="..\..\thirdparty\AWS SDK\licensedata.json">
       <Link>licenses\AWSSDK\licensedata.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\BouncyCastle\Homepage.txt">
+      <Link>licenses\BouncyCastle\Homepage.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\BouncyCastle\License.txt">
+      <Link>licenses\BouncyCastle\License.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\BouncyCastle\licensedata.json">
+      <Link>licenses\BouncyCastle\licensedata.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="..\..\thirdparty\CoCoL\download.txt">
@@ -178,16 +179,16 @@
       <Link>licenses\MimeKit\licensedata.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="..\..\thirdparty\Otp.NET\Homepage.txt">
-      <Link>licenses\Otp.NET\Homepage.txt</Link>
+    <Content Include="..\..\thirdparty\PstBuilder\Homepage.txt">
+      <Link>licenses\PstBuilder\Homepage.txt</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="..\..\thirdparty\Otp.NET\license.txt">
-      <Link>licenses\Otp.NET\license.txt</Link>
+    <Content Include="..\..\thirdparty\PstBuilder\license.txt">
+      <Link>licenses\PstBuilder\license.txt</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="..\..\thirdparty\Otp.NET\licensedata.json">
-      <Link>licenses\Otp.NET\licensedata.json</Link>
+    <Content Include="..\..\thirdparty\PstBuilder\licensedata.json">
+      <Link>licenses\PstBuilder\licensedata.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="..\..\thirdparty\SharePointPnP-Sites-Core\download.txt">
@@ -296,6 +297,114 @@
     </Content>
     <Content Include="..\..\thirdparty\WindowsAzureStorage\licensedata.json">
       <Link>licenses\WindowsAzure\licensedata.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\ZstdSharp.Port\Homepage.txt">
+      <Link>licenses\ZstdSharp.Port\Homepage.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\ZstdSharp.Port\License.txt">
+      <Link>licenses\ZstdSharp.Port\License.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\ZstdSharp.Port\licensedata.json">
+      <Link>licenses\ZstdSharp.Port\licensedata.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\DnsClient\Homepage.txt">
+      <Link>licenses\DnsClient\Homepage.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\DnsClient\License.txt">
+      <Link>licenses\DnsClient\License.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\DnsClient\licensedata.json">
+      <Link>licenses\DnsClient\licensedata.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\Handlebars.Net\Homepage.txt">
+      <Link>licenses\Handlebars.Net\Homepage.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\Handlebars.Net\License.txt">
+      <Link>licenses\Handlebars.Net\License.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\Handlebars.Net\licensedata.json">
+      <Link>licenses\Handlebars.Net\licensedata.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\SQLitePCLRaw\Homepage.txt">
+      <Link>licenses\SQLitePCLRaw\Homepage.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\SQLitePCLRaw\License.txt">
+      <Link>licenses\SQLitePCLRaw\License.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\SQLitePCLRaw\licensedata.json">
+      <Link>licenses\SQLitePCLRaw\licensedata.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\NGettext\Homepage.txt">
+      <Link>licenses\NGettext\Homepage.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\NGettext\License.txt">
+      <Link>licenses\NGettext\License.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\NGettext\licensedata.json">
+      <Link>licenses\NGettext\licensedata.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\JsonSignature\Homepage.txt">
+      <Link>licenses\JsonSignature\Homepage.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\JsonSignature\License.txt">
+      <Link>licenses\JsonSignature\License.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\JsonSignature\licensedata.json">
+      <Link>licenses\JsonSignature\licensedata.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\Mono.Unix\Homepage.txt">
+      <Link>licenses\Mono.Unix\Homepage.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\Mono.Unix\License.txt">
+      <Link>licenses\Mono.Unix\License.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\Mono.Unix\licensedata.json">
+      <Link>licenses\Mono.Unix\licensedata.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\SMBLibrary\Homepage.txt">
+      <Link>licenses\SMBLibrary\Homepage.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\SMBLibrary\License.txt">
+      <Link>licenses\SMBLibrary\License.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\SMBLibrary\licensedata.json">
+      <Link>licenses\SMBLibrary\licensedata.json</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\StreamJsonRpc\Homepage.txt">
+      <Link>licenses\StreamJsonRpc\Homepage.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\StreamJsonRpc\License.txt">
+      <Link>licenses\StreamJsonRpc\License.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\thirdparty\StreamJsonRpc\licensedata.json">
+      <Link>licenses\StreamJsonRpc\licensedata.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

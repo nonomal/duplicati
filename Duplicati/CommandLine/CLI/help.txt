@@ -12,15 +12,17 @@
 
 See %CLI_EXE% help <topic> for more information.
   General: example, changelog
-  Commands: backup, find, restore, delete, compact, test, compare, purge, vacuum
+  Commands: backup, sync, find, restore, restore-test, serve-disk-image, delete, compact, test, compare, compare-source, purge, vacuum
   Searching: list-filesets, list-folder-contents, list-file-versions, search-files
-  Repair: repair, affected, list-broken-files, purge-broken-files
+  Repair: repair, affected, list-broken-files, purge-broken-files, list-restore-volumes, unfreeze
+  Locking: set-locks, read-lock-info
+  Versions: set-version-label, list-failed-paths
   Debug: debug, logging, create-report, test-filters, system-info, send-mail
   Targets: %BACKENDS%
   Modules: %ENCRYPTIONMODULES%, %COMPRESSIONMODULES%, %GENERICMODULES%
   Formats: date, time, size, decimal, encryption, compression
   Advanced: mail, advanced, returncodes, filter, filter-groups, <option>
-  Secrets: secret, <provider>
+  Secrets: password, secret, <provider>
 
 https://duplicati.com/                 Version: %VERSION%
 
@@ -29,9 +31,9 @@ https://duplicati.com/                 Version: %VERSION%
 # =============================================================================
 > duplicati.commandline.exe help changelog
 
-Show the last changes to Duplicati
+Show the last changes to %APP_NAME%
 ==================================
-  Duplicati updates automatically when a newer version is available. The following command will show a list of versions and changes.
+  %APP_NAME% updates automatically when a newer version is available. The following command will show a list of versions and changes.
 
   "%APP_PATH%" changelog
 
@@ -39,9 +41,9 @@ Show the last changes to Duplicati
 > duplicati.commandline.exe help system-info
 > duplicati.commandline.exe help systeminfo
 
-Show system information as seen by Duplicati
+Show system information as seen by %APP_NAME%
 ============================================
-  Issue the following command to see a variety of system information relevant to Duplicati.
+  Issue the following command to see a variety of system information relevant to %APP_NAME%.
 
   "%APP_PATH%" system-info
 
@@ -66,6 +68,12 @@ Restore a specific file
   The following command will restore "%EXAMPLE_SOURCE_FILE%" from the backup in the latest version to its original destination and overwrite an existing file.
 
   "%APP_PATH%" restore ftp://me:example.com@ftp.example.com/target "%EXAMPLE_SOURCE_FILE%" --overwrite
+
+Make a backup to Google Drive
+=============================
+  Google Drive does not use a username and password. Instead it needs an AuthID, which is a token that allows %APP_NAME% to access the Google Drive account. To get an AuthID, open %GOOGLEDRIVE_AUTHID_URL% in a browser, log in with the Google account that should store the backup, and copy the AuthID that is shown. The following command will make an encrypted backup to the folder "Backups/MyComputer" in Google Drive. Use "%CLI_EXE% help googledrive" to see all options for Google Drive.
+
+  "%APP_PATH%" backup googledrive://Backups/MyComputer "%EXAMPLE_SOURCE_PATH%" --authid="<AuthID>"
 
 
 # =============================================================================
@@ -97,12 +105,35 @@ Usage: %CLI_EXE% backup <storage-URL> "<source-path>" [<options>]
 
 
 # =============================================================================
+> duplicati.commandline.exe help sync
+
+Usage: %CLI_EXE% sync <storage-URL> "<source-path>" [<options>]
+
+  Mirrors <source-path> to <storage-URL> by copying the local files to the remote destination unencrypted. Unlike a backup, a sync keeps an exact mirror of the source on the destination: files are uploaded in their original (uncompressed, unencrypted) form, and with --sync-then-delete files that no longer exist locally are removed from the destination. Multiple source paths can be specified if they are separated by a space.
+
+  Because the data is stored unencrypted, encryption must be disabled with --no-encryption. The sync operation maintains its own local database to track what has been uploaded.
+
+  --no-encryption=<boolean>
+    Use this to make an unencrypted mirror. Encryption is not supported for sync and must be disabled.
+  --sync-remote-state=<UseRemoteState|UseLocalState|BlindlyUpload>
+    Controls how the sync determines the remote state of each folder. "UseRemoteState" enumerates the remote destination per folder (safest, one listing per folder). "UseLocalState" uses the local database and assumes it is up to date (faster, no extra listings). "BlindlyUpload" uploads every local file unconditionally without checking remote state (fastest, deletes are skipped with a warning). Default is "UseRemoteState".
+  --sync-then-delete=<boolean>
+    Deletes files and folders on the remote that no longer exist locally, keeping the destination an exact mirror of the source. A folder is deleted with everything in it. Remote files and folders that a filter excludes are left alone. Default is false. Has no effect with --sync-remote-state=BlindlyUpload.
+  --sync-max-depth=<number>
+    Limits the number of folder levels below the source that are synchronized. With 0 only the files directly in the source folder are synchronized, and no sub-folder is read or created. If not set, all levels are synchronized.
+  --sync-verify-hash=<boolean>
+    Verifies file content using SHA-256 hashes when size and time match, to detect files that changed without updating the timestamp. Default is false.
+  --sync-recheck=<boolean>
+    Forces a full remote listing to rebuild the local sync cache. Under "UseLocalState" this effectively behaves as "UseRemoteState" for the run and refreshes the local inventory. Default is false.
+
+
+# =============================================================================
 > duplicati.commandline.exe help find
 > duplicati.commandline.exe help list
 
 Usage: %CLI_EXE% find <storage-URL> ["<filename>"] [<options>]
 
-  Finds specific files in specific backups. If <filename> is specified, all occurrences of <filename> in the backup are listed. <filename> can contain * and ? as wildcards. File names in [brackets] are interpreted as regular expression. Latest backup is searched by default. If entire path is specified, all available versions of the file are listed. If no <filename> is specified, a list of all available backups is shown.
+  Finds specific files in specific backups. If <filename> is specified, all occurrences of <filename> in the backup are listed. <filename> can contain * and ? as wildcards. File names in [brackets] are interpreted as regular expression. The "find" command searches all backup versions by default, while "list" shows only the latest version by default (use --all-versions with "list" to search every version). If no <filename> is specified, a list of all available backups is shown.
 
   --time=<time>
     Shows what the files looked like at a specific time. Absolute and relative times can be specified.
@@ -175,7 +206,7 @@ Usage: %CLI_EXE% search <storage-URL> ["folder"] [<options>]
   --time=<time>
     Looks at all versions older than the given time. Absolute and relative times can be specified.
   --version=<int>
-    Looks at only the versions given. If no version is specified the latest backup (version=0) will be used.
+    Looks at only the versions given. If neither a version nor a time is specified, all backups are searched.
   --all-versions=<boolean>
     Searches in all backup sets (this is the default)
 
@@ -186,6 +217,8 @@ Usage: %CLI_EXE% search <storage-URL> ["folder"] [<options>]
 Usage: %CLI_EXE% restore <storage-URL> ["<filename>"] [<options>]
 
   Restores <filename> to its original destination. If <filename> exists already and --overwrite=false is set, then <filename> is changed to <filename-timestamp.extension>. To restore all files use "*" or leave empty.
+
+  The filters given with --include and --exclude are applied to the files that match <filename>, and never add other files. To restore a folder without one of its subfolders, use "/folder/" --exclude="/folder/subfolder/*".
 
   --overwrite=<boolean>
     Overwrites existing files.
@@ -199,6 +232,10 @@ Usage: %CLI_EXE% restore <storage-URL> ["<filename>"] [<options>]
     Use this option to skip the metadata restore. The default is false, which means that metadata is restored.
   --time=<time>
     Restore files that are older than the specified time.
+  --unfreeze=<bool>
+    Before restoring, brings back the remote volumes the restore reads from archive storage, as the unfreeze command does, and waits until all of them can be read, even if that takes days. Requires a local database.
+  --unfreeze-check-interval=<timespan>
+    How long a restore with --unfreeze waits between checks of the volumes. The default is 15m.
   --version=<int>
     Restore files from a specific backup.
 
@@ -260,6 +297,32 @@ Usage: %CLI_EXE% compare <storage-URL> [<base-version>] [<compare-to>] [<options
 
 
 # =============================================================================
+> duplicati.commandline.exe help compare-source
+
+Usage: %CLI_EXE% compare-source <storage-URL> "<source-path>" [...] [<options>]
+
+  Compares a backup version with the current files on the disk, to show what a restore would bring back. Give the same source paths, filters and options as for the backup. Files that were created since the backup are listed as added, and files that no longer exist as deleted.
+
+  As in a backup, a file with the same size and modification time counts as unchanged. When only the time differs, the content is read and compared. Changes that are only in the permissions or attributes of a file or a folder are not shown. A stored symlink is compared with all of its metadata. This needs the local database, but does not download anything.
+
+  On Windows, write the source paths with the same upper and lower case letters as for the backup. Otherwise, all files are listed as both added and deleted.
+
+  --version=<version>
+    The version to compare with, where 0 is the latest. The default is the latest version.
+  --time=<time>
+    Compares with the version from this time instead
+  --disable-filetime-check=<boolean>
+    Reads all files that have the same size, also when the modification time is the same
+  --full-result
+    Shows all changes
+  --include=<filter>
+    Adds an include filter
+  --exclude=<filter>
+    Adds an exclude filter
+
+
+
+# =============================================================================
 > duplicati.commandline.exe help create-report
 
 Usage: %CLI_EXE% create-report <storage-URL> <output-file> [<options>]
@@ -281,9 +344,11 @@ Usage: %CLI_EXE% repair <storage-URL> [<options>]
 # =============================================================================
 > duplicati.commandline.exe help purge
 
-Usage: %CLI_EXE% purge <storage-URL> <filenames> [<options>]
+Usage: %CLI_EXE% purge <storage-URL> ["<filename>"] [<options>]
 
-  Purges (removes) files from remote backup data. This command can either take a list of filenames or use the filters to choose which files to purge. The purge process creates new filesets on the remote destination with the purged files removed, and will start the compacting process after a purge. By default, the matching files are purged in all versions, but this can be limited by choosing one or more versions. To test what will happen, use the --dry-run flag.
+  Purges (removes) files from remote backup data. This command takes a list of filenames, filters, or both, to choose which files to purge. The purge process creates new filesets on the remote destination with the purged files removed, and will start the compacting process after a purge. By default, the matching files are purged in all versions, but this can be limited by choosing one or more versions. To test what will happen, use the --dry-run flag.
+
+  The filenames work as for the restore command: a name without a path is found in all folders, and "/folder/" includes everything in the folder. The filters given with --include and --exclude are applied to the files that match <filename>, and never add other files. To purge a folder but keep one of its subfolders, use "/folder/" --exclude="/folder/subfolder/*". Without a filename, the filters apply to all files, so using only --exclude purges everything that is not excluded.
 
   --dry-run
     Performs the operation, but does not write changes to the local database or the remote storage
@@ -292,9 +357,11 @@ Usage: %CLI_EXE% purge <storage-URL> <filenames> [<options>]
   --time=<time>
     Selects a specific version to purge from
   --no-auto-compact
-    Performs a compact process after purging files
+    Disables the automatic compacting that is otherwise performed after purging files
   --include=<filter>
     Selects files to purge, using filter syntax
+  --exclude=<filter>
+    Selects files to keep, using filter syntax
 
 
 # =============================================================================
@@ -334,6 +401,76 @@ Usage: %CLI_EXE% test <storage-URL> <samples> [<options>]
 
 
 # =============================================================================
+> duplicati.commandline.exe help restore-test
+> duplicati.commandline.exe help restoretest
+
+Usage: %CLI_EXE% restore-test <storage-URL> [<options>]
+
+  Proves that a backup can be restored without relying on anything local. A sample of files from the chosen version is restored into a scratch folder using only remote data, and every restored file is verified against the size and hash recorded in the backup. The same test can run as the last step of a backup by setting --perform-restore-test-after on the backup. With --restore-test-recreate-database the local database is first rebuilt from the remote destination into a temporary file, so nothing local is trusted. The scratch folder and the temporary database are always removed afterwards. The real local database is never replaced; it only records when each file was last verified, so the "rolling" mode can pick files that have not been tested recently. Options such as --no-local-db, --dbpath, --passphrase, throttling and retry options apply as for a restore.
+
+  --restore-test-mode=<RandomFiles|RandomSize|Full|Rolling>
+    How the sample is chosen. "RandomFiles" picks --restore-test-sample-count random files. "RandomSize" picks random files until --restore-test-sample-percent of the backup size is reached. "Full" tests every file in the version. "Rolling" prefers files that have not been verified recently, so every file is tested at least once per --restore-test-rolling-window. The default is "RandomFiles".
+  --restore-test-sample-count=<int>
+    The number of files to test in "RandomFiles" and "Rolling" mode. The default is 10.
+  --restore-test-sample-percent=<decimal>
+    The percentage (0-100) of the backup size to test in "RandomSize" mode. The default is 5.
+  --restore-test-rolling-window=<timespan>
+    The period within which every file should be tested in "Rolling" mode. The default is 30D.
+  --restore-test-version=<int>
+    The backup version to test, where 0 is the newest. The default is 0. If not set, the first value of --version is used when present.
+  --restore-test-recreate-database=<boolean>
+    Rebuild the database from the remote destination into a temporary file before restoring, so the test does not rely on the existing local database. If not set, the existing local database is used, and a temporary database is only rebuilt when no usable local database exists.
+  --restore-test-diskimage=<Structure|Full|None>
+    How disk images in the tested version are checked. Each disk is restored to an image file in the scratch folder and checked. "Structure" restores the partition table and the first block of each partition, and checks the partition table (both GPT headers, their checksums, the disk GUID and the partitions, or the MBR) and the boot sector of each NTFS and FAT32 file system. "Full" restores the whole disk, which downloads all of its data, and also checks the backup boot sectors and the start of the NTFS $MFT. "None" turns the check off. The default is "Structure".
+  --restore-test-compare-source=<boolean>
+    Also compare the restored files with the live source files, if they still exist unchanged. Differences are reported as warnings. The default is false.
+  --restore-test-verify-metadata=<boolean>
+    Also verify the modification time of the restored files where the platform allows it. The default is false.
+  --restore-test-max-download-size=<size>
+    Stop with a "budget exceeded" result if the remote downloads would exceed this size. The size is estimated before the restore starts. Unlimited if not set.
+  --restore-test-max-runtime=<timespan>
+    Stop with a "budget exceeded" result if the run exceeds this duration. Unlimited if not set.
+  --restore-test-temp-path=<path>
+    The scratch folder for the restored files and the temporary database. It is checked to be writable with enough free space before starting. The default is the temporary folder.
+  --restore-test-seed=<int>
+    The seed used for the random sample, so a run can be reproduced. The seed used is reported in the result.
+  --restore-test-include=<filter>
+    Limit the files that can be picked to those matching the filter. Multiple filters are separated with %PATH_SEPARATOR%.
+  --restore-test-exclude=<filter>
+    Exclude files matching the filter from the test. Multiple filters are separated with %PATH_SEPARATOR%.
+  --full-result
+    Print the complete result instead of the summary.
+
+  The seed used for the random sample is reported in the result. The return code is 0 when all files pass, 2 when files were skipped or differ from the source, 3 when a file fails verification or a budget is exceeded, and 100 when the test could not run.
+
+
+# =============================================================================
+> duplicati.commandline.exe help serve-disk-image
+
+Usage: %CLI_EXE% serve-disk-image <storage-URL> <disk-path> [<options>]
+
+  Starts a disk from a disk image backup before it is restored. The disk at <disk-path> in the backup (the folder that holds its geometry.json, for example /dev/sda or \\.\PhysicalDrive0) is exported over NBD, so a virtual machine can boot from it right away, for example with qemu or Proxmox. The disk is restored into the image file given with --nbd-image: the partition table first, then the blocks a client reads or writes, on demand, while the remaining blocks are restored in the background. Writes go to the image file, so once all blocks are restored, the image is a complete copy of the disk including the changes made while it was in use, and can be attached to the virtual machine directly. The version is chosen with --version or --time, as for a restore.
+  NBD has no authentication or encryption here: listen only on an address that untrusted hosts cannot reach.
+  Up to 8 clients are served at a time, and a client that does not finish the NBD handshake within 30 seconds is disconnected. A client whose computer disappears from the network is disconnected after about two minutes. Ctrl+C or SIGTERM stops the restore that is running; the blocks restored so far stay in the image file.
+
+  --nbd-image=<path>
+    The image file the disk is restored into. It must not exist. The format is chosen by the extension, as for an image file restore: .vhd, .vhdx, or a raw image otherwise.
+  --nbd-listen=<address:port>
+    The address and port to listen on. The default is 127.0.0.1:10809.
+  --nbd-allow-write
+    Let clients write to the disk; the writes go to the image file. Without it the disk is read-only, because the export has no authentication. To boot a virtual machine from a read-only export, let the hypervisor keep the writes in an overlay (for example qemu with snapshot=on).
+  --nbd-no-background-restore
+    Restore only the blocks that a client reads or writes. Without it the other blocks are restored in the background.
+  --nbd-exit-when-restored
+    Stop serving once all blocks are restored. When some blocks cannot be restored, the disk is still served.
+
+  Each block is restored with a restore from the backup, so a local database is needed: without one, every restore first builds a temporary database from the remote destination, which makes reading the disk very slow. The blocks a client waits for are restored before the blocks of the background restore.
+  A stopped run leaves the image file with the blocks restored so far. Resuming is not supported: delete the image file to start again.
+
+  The return code is 0 when the disk was fully restored, 2 when the command was stopped before that, and 100 when the disk could not be served.
+
+
+# =============================================================================
 > duplicati.commandline.exe help test-filters
 > duplicati.commandline.exe help test-filter
 
@@ -349,6 +486,21 @@ Usage: %CLI_EXE% affected <storage-URL> <remote-filename> [<remote-filenames>] [
   Returns a report explaining what backup sets and files are affected by a remote file. You can use this option to see what source files are affected if one or more remote files are damaged or deleted. Notes that this command requires a local database to be present, if the database is not found automatically, you can set --dbpath to point to the database to use.
 
 # =============================================================================
+> duplicati.commandline.exe help list-restore-volumes
+
+Usage: %CLI_EXE% list-restore-volumes <storage-URL> ["<filename>"] [<options>]
+
+  Lists the remote volumes that a restore of the given files reads, with their sizes. Nothing is downloaded and the destination is not contacted. Use it before a restore from storage that keeps files in an archive tier, such as Amazon S3 Glacier or the Azure archive tier: bring these volumes back first, then run the restore. The files are selected as for the restore command, with filenames, --version, --time and filters. The list assumes that nothing can be taken from files that are already at the restore location, so a restore may read fewer volumes. This command requires a local database; if it is not found automatically, set --dbpath to point to it.
+
+# =============================================================================
+> duplicati.commandline.exe help unfreeze
+
+Usage: %CLI_EXE% unfreeze <storage-URL> ["<filename>"] [<options>]
+
+  Asks the destination to bring back the remote volumes that a restore of the given files reads, when they are in archive storage, such as Amazon S3 Glacier Flexible Retrieval, S3 Glacier Deep Archive or the Azure archive tier. Bringing them back can take hours, so the command returns once it has asked. Run it again to see the progress, and run the restore once all volumes are available; until then the command ends with a warning. The files are selected as for the restore command, with filenames, --version, --time and filters. Use --dry-run to see the state of the volumes without asking for anything. To ask and wait in one step, run the restore with --unfreeze instead.
+  S3 keeps the copy for --s3-archive-restore-days and uses --s3-archive-restore-tier. Azure moves the blobs to --azure-rehydrate-tier with --azure-rehydrate-priority. Other destinations are not supported; use list-restore-volumes to list the files and bring them back with the tools of the storage provider. This command requires a local database; if it is not found automatically, set --dbpath to point to it.
+
+# =============================================================================
 > duplicati.commandline.exe help vacuum
 
 Usage: %CLI_EXE% vacuum <storage-URL> [<options>]
@@ -356,10 +508,78 @@ Usage: %CLI_EXE% vacuum <storage-URL> [<options>]
   Rebuilds the local database, repacking it into a minimal amount of disk space.
 
 # =============================================================================
+> duplicati.commandline.exe help set-locks
+> duplicati.commandline.exe help setlocks
+
+Usage: %CLI_EXE% set-locks <storage-URL> [<options>]
+
+  Applies object locks to remote volumes belonging to the selected fileset(s).
+  This operation requires:
+    - A local database (set --dbpath if it is not found automatically)
+    - A backend that supports object locking
+
+  You must specify which version(s) to lock using one of:
+    --version=<int>
+    --time=<time>
+    --all-versions=true
+
+  --remote-file-lock-duration=<time>
+    Sets how long the remote volumes should be protected (for example, 30D).
+    The lock expiration is computed as: now + file-lock-duration.
+
+# =============================================================================
+> duplicati.commandline.exe help set-version-label
+> duplicati.commandline.exe help setversionlabel
+
+Usage: %CLI_EXE% set-version-label <storage-URL> <version> <label> [<options>]
+
+  Updates the label of a backup version.
+  This operation requires a local database (set --dbpath if it is not found automatically).
+
+  The version is the number reported by the list-filesets command.
+  Use an empty label ("") to clear the label.
+
+  The label is stored in the local database and included in the fileset
+  of the next backup. Labels could be lost if no new backup is made.
+
+# =============================================================================
+> duplicati.commandline.exe help list-failed-paths
+> duplicati.commandline.exe help listfailedpaths
+
+Usage: %CLI_EXE% list-failed-paths <storage-URL> [<version>] [<options>]
+
+  Lists the source paths the backup of a version failed on, such as a file
+  that was locked. A skipped path is not in the version; restore it from an
+  earlier version. A path marked "in version" is in the version, but the
+  backup had a problem with it, such as metadata it could not read. This tells
+  how it was when the backup was made; purging files does not change it.
+  The newest version is listed if no version is given.
+
+  The version is the number reported by the list-filesets command.
+  This operation requires a local database (set --dbpath if it is not found
+  automatically). Without one, recreate it with the repair command: the
+  paths are stored with each version at the destination.
+
+# =============================================================================
+> duplicati.commandline.exe help read-lock-info
+> duplicati.commandline.exe help readlockinfo
+
+Usage: %CLI_EXE% read-lock-info <storage-URL> [<options>]
+
+  Reads object lock expiration times from the backend and updates the local database.
+  This operation requires:
+    - A local database (set --dbpath if it is not found automatically)
+    - A backend that supports object locking
+
+  --refresh-lock-info-complete=<boolean>
+    If true, refresh lock information for all known remote volumes.
+    If false (default), only refresh volumes where the lock information is missing.
+
+# =============================================================================
 > duplicati.commandline.exe help debug
 > duplicati.commandline.exe help logging
 
-Duplicati provides information for debugging and logging purposes. By default, all debugging and logging is turned off.
+%APP_NAME% provides information for debugging and logging purposes. By default, all debugging and logging is turned off.
 
   --debug-output
     Error messages are more verbose.
@@ -377,7 +597,7 @@ Duplicati provides information for debugging and logging purposes. By default, a
 > duplicati.commandline.exe help encryption
 > duplicati.commandline.exe help compression
 
-Duplicati offers various options for the used compression and encryption modules.
+%APP_NAME% offers various options for the used compression and encryption modules.
 
   --encryption-module = %ENCRYPTIONMODULES%
     The encryption module that is used to encrypt backups. Default is %DEFAULTENCRYPTIONMODULE%.
@@ -393,7 +613,7 @@ Duplicati offers various options for the used compression and encryption modules
 # =============================================================================
 > duplicati.commandline.exe help gpg
 
-Duplicati is shipped with an interface to GNU Privacy Guard. It requires that the gpg executable is available on the system. On Windows it is assumed that this is in the default installation folder under program files, under Linux and OSX it is assumed that the program is available via the PATH environment variable. It is possible to supply the path to GPG using the --gpg-program-path switch.
+%APP_NAME% is shipped with an interface to GNU Privacy Guard. It requires that the gpg executable is available on the system. On Windows it is assumed that this is in the default installation folder under program files, under Linux and OSX it is assumed that the program is available via the PATH environment variable. It is possible to supply the path to GPG using the --gpg-program-path switch.
 
 Options:
 %MODULEOPTIONS%
@@ -402,7 +622,7 @@ Options:
 # =============================================================================
 > duplicati.commandline.exe help file
 
-Duplicati can use the local file system to store backups. The following target URL formats can be used:
+%APP_NAME% can use the local file system to store backups. The following target URL formats can be used:
 
   file://hostname/folder%20for%20backup
   file://\\server\folder%20for%20backup (UNC path)
@@ -418,7 +638,7 @@ Options:
 > duplicati.commandline.exe help tahoe
 > duplicati.commandline.exe help tahoelafs
 
-Duplicati can use the TahoeLAFS to store backups. The following target URL format is used:
+%APP_NAME% can use the TahoeLAFS to store backups. The following target URL format is used:
   tahoe://hostname:port/uri/$DIRCAP
 
 Options:
@@ -427,7 +647,7 @@ Options:
 # =============================================================================
 > duplicati.commandline.exe help ftp
 
-Duplicati can use FTP servers to store backups. The following target URL formats can be used:
+%APP_NAME% can use FTP servers to store backups. The following target URL formats can be used:
   ftp://hostname/folder
 
 Options:
@@ -437,7 +657,7 @@ Options:
 # =============================================================================
 > duplicati.commandline.exe help ssh
 
-Duplicati can use SSH servers to store backups. The following target URL formats can be used:
+%APP_NAME% can use SSH servers to store backups. The following target URL formats can be used:
   ssh://hostname/folder
 
 Options:
@@ -447,7 +667,7 @@ Options:
 # =============================================================================
 > duplicati.commandline.exe help webdav
 
-Duplicati can use WebDAV servers to store backups. The following target URL formats can be used:
+%APP_NAME% can use WebDAV servers to store backups. The following target URL formats can be used:
   webdav://hostname/folder"
 
 Options:
@@ -457,7 +677,7 @@ Options:
 # =============================================================================
 > duplicati.commandline.exe help s3
 
-Duplicati can use S3-compatible servers to store backups. The following target URL format is used:
+%APP_NAME% can use S3-compatible servers to store backups. The following target URL format is used:
   s3://bucketname/prefix
 
 Options:
@@ -467,7 +687,7 @@ Options:
 # =============================================================================
 > duplicati.commandline.exe help azure
 
-Duplicati can use Azure blob storage to store backups. The following target URL format is used:
+%APP_NAME% can use Azure blob storage to store backups. The following target URL format is used:
   azure://bucketname
 
 Options:
@@ -477,7 +697,7 @@ Options:
 # =============================================================================
 > duplicati.commandline.exe help onedrive
 
-Duplicati can use Microsoft Onedrive to store backups. The following target URL format is used:
+%APP_NAME% can use Microsoft Onedrive to store backups. The following target URL format is used:
   onedrive://folder/subfolder
 
 Options:
@@ -487,7 +707,7 @@ Options:
 > duplicati.commandline.exe help date
 > duplicati.commandline.exe help time
 
-Duplicati supports absolute and relative dates and times:
+%APP_NAME% supports absolute and relative dates and times:
 
   now --> The current time
 
@@ -522,16 +742,18 @@ For entering decimal values you must use the English notation, with a period as 
 > duplicati.commandline.exe help filter
 > duplicati.commandline.exe help filters
 
-Duplicati can apply globbing and regex filter rules to backup and restore specific files only. Globbing filters can be used in file names. To specify a regex filter put the filter in [brackets].
+%APP_NAME% can apply globbing and regex filter rules to backup and restore specific files only. Globbing filters can be used in file names. To specify a regex filter put the filter in [brackets].
   Globbing: *.txt
   Regex: [.*test\.txt]
+
+Environment variables are expanded in filter values, source paths, and the restore path. On any platform you can use the Windows form %VAR%; on Linux and macOS you can also use the native forms $VAR and ${VAR}. An undefined $VAR or ${VAR} is left unchanged.
 
   --include=<filter>
     Adds an include filter
   --exclude=<filter>
     Adds an exclude filter
 
-Duplicati also has several built-in groups of filters, which include commonly excluded files and folders for different operating systems. These can be specified by putting the name of the group in {curly brackets}.
+%APP_NAME% also has several built-in groups of filters, which include commonly excluded files and folders for different operating systems. These can be specified by putting the name of the group in {curly brackets}.
   %FILTER_GROUPS_SHORT%
 For more details about these groups, including exactly what files they cover, see 'filter-groups'.
 
@@ -542,7 +764,7 @@ Inside scripts and the commandline --parameters-file, where multiple filters are
 > duplicati.commandline.exe help filter-group
 > duplicati.commandline.exe help filter-groups
 
-Duplicati has several built-in groups of filters, which include commonly excluded files and folders for different operating systems. These sets can be specified via the --include/--exclude parameter by putting their name in {curly brackets}.
+%APP_NAME% has several built-in groups of filters, which include commonly excluded files and folders for different operating systems. These sets can be specified via the --include/--exclude parameter by putting their name in {curly brackets}.
 
 %FILTER_GROUPS_LONG%
 
@@ -551,7 +773,7 @@ Duplicati has several built-in groups of filters, which include commonly exclude
 > duplicati.commandline.exe help email
 > duplicati.commandline.exe help send-mail
 
-Duplicati can send email notifications after each operation. Use the send-mail command to test this:
+%APP_NAME% can send email notifications after each operation. Use the send-mail command to test this:
 
   "%APP_PATH%" send-mail --send-mail-to=<email-address>
 
@@ -603,7 +825,7 @@ Duplicati can send email notifications after each operation. Use the send-mail c
 > duplicati.commandline.exe help option
 > duplicati.commandline.exe help options
 
-Duplicati offers more options than listed in the other topics. Those additional options should only be used with care. For normal operation none of them should ever be required. Here is a complete list of options supported by Duplicati:
+%APP_NAME% offers more options than listed in the other topics. Those additional options should only be used with care. For normal operation none of them should ever be required. Here is a complete list of options supported by %APP_NAME%:
 
 %MAINOPTIONS%
 
@@ -613,11 +835,11 @@ Duplicati offers more options than listed in the other topics. Those additional 
 > duplicati.commandline.exe help statuscodes
 > duplicati.commandline.exe help errorlevel
 
-Duplicati reports the following return/exit codes:
+%APP_NAME% reports the following return/exit codes:
   0 - Success
   1 - Successful operation, but no files were changed
   2 - Successful operation, but with warning(s)
-  3 - For backup: finished with error(s), for test: error(s) found on the backend
+  3 - For backup: finished with error(s), for restore: some files could not be restored, for test: error(s) found on the backend, for restore-test: verification failure(s) or budget exceeded
   50 - Backup uploaded some files, but did not finish
   100 - An error occurred
   200 - Invalid commandline arguments found
@@ -627,16 +849,16 @@ Duplicati reports the following return/exit codes:
 > duplicati.commandline.exe help secrets
 > duplicati.commandline.exe help secret-provider
 
-Duplicati supports reading secrets from an external secret provider.
+%APP_NAME% supports reading secrets from an external secret provider.
 
 The setup is done by adding an option:
   --secret-provider=<config>
 
-This setup will make Duplicati replace all values starting with a $-symbol, using the secret provider.
+This setup will make %APP_NAME% replace all values starting with a $-symbol, using the secret provider.
 As an example, if the setting is:
   --passphrase=$backup-passhrase
 
-Duplicati will use the secret provider to fetch the secret for the key "backup-passphrase", and replace the value before starting the operation. If the value is not found the operation will fail.
+%APP_NAME% will use the secret provider to fetch the secret for the key "backup-passphrase", and replace the value before starting the operation. If the value is not found the operation will fail.
 Replacing can also be done inside the backend urls, such that a backend url could be:
   s3://?aws-access-key-id=$awsid&aws-secret-access-key=$awskey
 
@@ -653,3 +875,22 @@ For providers that require a request per secret, the lookup is case-sensitive.
 The following secret providers are supported:
 
 %SECRETPROVIDERS%
+
+# =============================================================================
+> duplicati.commandline.exe help password
+> duplicati.commandline.exe help passwords
+
+You can provide the encryption passphrase and login credentials from the commandline, but this will make them visible to other users on the system that can list processes.
+
+You can instead use the environment variables:
+  - PASSPHRASE, mapped to --passphrase
+  - AUTH_USERNAME, mapped to --auth-username
+  - AUTH_PASSWORD, mapped to --auth-password
+
+Note that if the argument is given on the commandline, the environment variable is ignored.
+
+You may also use the --parameters-file option to store the secrets, so they cannot be seen as environment variables. Be sure that you secure the file with appropriate permissions.
+
+If you prefer to not store secrets on disk, see the secret providers:
+  
+  "%APP_PATH%" help secret-provider

@@ -1,11 +1,43 @@
-backupApp.controller('AppController', function($rootScope, $scope, $cookies, $location, AppService, BrandingService, ServerStatus, SystemInfo, AppUtils, DialogService, gettextCatalog) {
+backupApp.controller('AppController', function($rootScope, $scope, $cookies, $location, AppService, BrandingService, ServerStatus, SystemInfo, AppUtils, DialogService, OtherTabService, gettextCatalog) {
+    $scope.otherTab = OtherTabService;
     $scope.brandingService = BrandingService.watch($scope);
     $scope.state = ServerStatus.watch($scope);
     $scope.systemInfo = SystemInfo.watch($scope);
 
     $scope.localized = {};
     $scope.location = $location;
-    $scope.saved_theme = $scope.active_theme = $cookies.get('current-theme') || 'default';
+    var themeStorageKey = 'duplicati:ngax:theme';
+
+    function readCurrentTheme() {
+        try {
+            var stored = localStorage.getItem(themeStorageKey);
+            if (stored != null && stored.trim().length > 0)
+                return stored;
+
+            var legacy = $cookies.get('current-theme');
+            if (legacy != null && legacy.trim().length > 0) {
+                localStorage.setItem(themeStorageKey, legacy);
+                return legacy;
+            }
+        } catch (e) {
+            // Keep the cookie fallback when browser storage is unavailable.
+        }
+        return $cookies.get('current-theme') || 'default';
+    }
+
+    function saveCurrentTheme(theme) {
+        try {
+            localStorage.setItem(themeStorageKey, theme);
+            return;
+        } catch (e) {
+            // Preserve theme selection even when browser storage is blocked.
+        }
+        var now = new Date();
+        var exp = new Date(now.getFullYear()+10, now.getMonth(), now.getDate());
+        $cookies.put('current-theme', theme, { expires: exp });
+    }
+
+    $scope.saved_theme = $scope.active_theme = readCurrentTheme();
     $scope.throttle_active = false;
 
     // If we want the theme settings
@@ -36,10 +68,14 @@ backupApp.controller('AppController', function($rootScope, $scope, $cookies, $lo
     $scope.isLoggedIn = false;
 
     $scope.log_out = function() {
+        const storedNonce = localStorage.getItem('v1:persist:duplicati:refreshNonce');
+        const body = storedNonce ? { Nonce: storedNonce } : undefined;
+
         // Use a path under /auth/refresh to allow the cookie to be sent for deletion
         // Calling `/auth/logout` also works, but does not revoke the token in the database
-        AppService.post('/auth/refresh/logout').then(function() {
+        AppService.post('/auth/refresh/logout', body).then(function() {
             AppService.clearAccessToken();
+            localStorage.removeItem('v1:persist:duplicati:refreshNonce');
             location.href = '/login.html';            
         }, AppUtils.connectionError);
     };
@@ -104,11 +140,6 @@ backupApp.controller('AppController', function($rootScope, $scope, $cookies, $lo
     };
 
     $scope.$on('serverstatechanged', function() {
-        // Unwanted jQuery interference, but the menu is built with this
-        if (ServerStatus.state.programState == 'Paused') {
-            $('#contextmenu_pause').removeClass('open');
-            $('#contextmenulink_pause').removeClass('open');            
-        }
         $scope.isLoggedIn = ServerStatus.state.connectionState == 'connected';
     });
 
@@ -124,9 +155,7 @@ backupApp.controller('AppController', function($rootScope, $scope, $cookies, $lo
                     if (data.data != null && (data.data['theme'] || '').trim().length > 0)
                         theme = data.data['theme'];
 
-                    var now = new Date();
-                    var exp = new Date(now.getFullYear()+10, now.getMonth(), now.getDate());
-                    $cookies.put('current-theme', theme, { expires: exp });
+                    saveCurrentTheme(theme);
                     $scope.saved_theme = $scope.active_theme = theme;
                 }, function() {}
             );
@@ -147,16 +176,12 @@ backupApp.controller('AppController', function($rootScope, $scope, $cookies, $lo
 
             AppService.patch('/uisettings/ngax', { 'theme': theme }, {'headers': {'Content-Type': 'application/json'}}).then(
                 function(data) {
-                    var now = new Date();
-                    var exp = new Date(now.getFullYear()+10, now.getMonth(), now.getDate());
-                    $cookies.put('current-theme', theme, { expires: exp });
+                    saveCurrentTheme(theme);
                     $scope.saved_theme = $scope.active_theme = theme;
                 }, function() {}
             );
         } else {
-            var now = new Date();
-            var exp = new Date(now.getFullYear()+10, now.getMonth(), now.getDate());
-            $cookies.put('current-theme', theme, { expires: exp });
+            saveCurrentTheme(theme);
             $scope.saved_theme = $scope.active_theme = theme;
         }
 
@@ -185,7 +210,7 @@ backupApp.controller('AppController', function($rootScope, $scope, $cookies, $lo
         if (!has_asked && autogen_passphrase) {
             DialogService.dialog(
                 gettextCatalog.getString('First run setup'),
-                gettextCatalog.getString('Duplicati needs to be secured with a passphrase and a random passphrase has been generated for you.\nIf you open Duplicati from the tray icon, you do not need a passphrase, but if you plan to open it from another location you need to set a passphrase you know.\nDo you want to set a passphrase now?'),                
+                gettextCatalog.getString('{{appname}} needs to be secured with a passphrase and a random passphrase has been generated for you.\nIf you open {{appname}} from the tray icon, you do not need a passphrase, but if you plan to open it from another location you need to set a passphrase you know.\nDo you want to set a passphrase now?', { appname: BrandingService.state.appName }),                
                 [gettextCatalog.getString('Yes'), gettextCatalog.getString('No')],
                 function(btn) {
                     if (btn == 1) {

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,6 +19,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 using Duplicati.Library.Crashlog;
+using Duplicati.Library.Main.Database;
 using Duplicati.Server.Database;
 using Duplicati.WebserverCore.Abstractions;
 using Duplicati.WebserverCore.Dto;
@@ -63,6 +64,27 @@ public class LogData : IEndpointV1
     private static CrashLogOutputDto ExecuteGetCrashLog()
         => new CrashLogOutputDto(CrashlogHelper.GetLastCrashLog());
 
+    /// <summary>
+    /// Checks if a table exists in the database the command is connected to
+    /// </summary>
+    /// <param name="cmd">The command to use</param>
+    /// <param name="tablename">The name of the table to look for</param>
+    /// <returns><c>true</c> if the table exists, <c>false</c> otherwise</returns>
+    public static bool TableExists(System.Data.IDbCommand cmd, string tablename)
+    {
+        cmd.Parameters.Clear();
+        cmd.CommandText = "SELECT COUNT(*) FROM \"sqlite_master\" WHERE \"type\" = 'table' AND \"name\" = @TableName";
+        cmd.AddNamedParameter("TableName", tablename);
+        try
+        {
+            return Convert.ToInt64(cmd.ExecuteScalar()) > 0;
+        }
+        finally
+        {
+            cmd.Parameters.Clear();
+        }
+    }
+
     public static List<Dictionary<string, object>> DumpTable(System.Data.IDbCommand cmd, string tablename, string pagingfield, long? offset, long pagesize)
     {
         var result = new List<Dictionary<string, object>>();
@@ -72,11 +94,8 @@ public class LogData : IEndpointV1
         cmd.CommandText = $"SELECT * FROM \"{tablename}\"";
         if (!string.IsNullOrEmpty(pagingfield) && offset != null)
         {
-            var p = cmd.CreateParameter();
-            p.Value = offset.Value;
-            cmd.Parameters.Add(p);
-
-            cmd.CommandText += $" WHERE \"{pagingfield}\" < ?";
+            cmd.AddNamedParameter("Offset", offset.Value);
+            cmd.CommandText += $" WHERE \"{pagingfield}\" < @Offset";
         }
 
         if (!string.IsNullOrEmpty(pagingfield))

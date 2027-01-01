@@ -1,30 +1,21 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
     <OutputType>Library</OutputType>
     <AssemblyName>SQLiteHelper</AssemblyName>
     <Description>SQLiteHelper for Duplicati</Description>
     <RootNamespace>Duplicati.Library.SQLiteHelper</RootNamespace>
-    <Copyright>Copyright © 2025 Team Duplicati, MIT license</Copyright>
+    <Copyright>Copyright © 2026 Team Duplicati, MIT license</Copyright>
   </PropertyGroup>
 
   <ItemGroup>
-    <!--
-      MS Data.Sqlite seems much more portable, but does not support unnamed parameters,
-      which are used extensively in Duplicati.
-      Issue tracking progress on the unnamed parameters:
-      https://github.com/dotnet/efcore/issues/24480
-
-      <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.3" />
-    -->
-
-    <PackageReference Include="System.Data.SQLite.Core" Version="1.0.115.0" />
-    <PackageReference Include="System.Data.SQLite.Core.MSIL" Version="1.0.115.0" />
-    <PackageReference Include="System.Data.SQLite.Core.Duplicati.macos.arm64" Version="1.0.116.1" />
-    <PackageReference Include="System.Data.SQLite.Core.Duplicati.linux.arm64" Version="1.0.116" />
-    <PackageReference Include="System.Data.SQLite.Core.Duplicati.linux.armv7" Version="1.0.116" />
-    <PackageReference Include="System.Data.SQLite.Core.Duplicati.windows.arm64" Version="1.0.116.1" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <!-- Force this version to avoid a version with vulnerabilities -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+    <!-- Force the native library version: 3.54.x is built against GLIBC 2.28, 3.53.4 needs 2.34. 3.54.1 fixes crashes seen in 3.54.0 -->
+    <PackageReference Include="SQLite" Version="3.55.0" />
   </ItemGroup>
 
   <ItemGroup>

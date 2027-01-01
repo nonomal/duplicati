@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,7 +19,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
 
 using System;
 using System.Collections.Generic;
@@ -110,7 +109,7 @@ public static class CommandLineArgumentMapper
     /// <summary>
     /// Extracts all primitive types from a class and maps them to command line arguments
     /// </summary>
-    /// <param name="type">The type to extract arguments from</param>
+    /// <param name="obj">The object to extract arguments from</param>
     /// <param name="prefix">The prefix to use for the arguments</param>
     /// <param name="exclude">A list of properties to exclude</param>
     /// <returns>A list of command line arguments</returns>
@@ -187,8 +186,15 @@ public static class CommandLineArgumentMapper
                 continue;
 
             // Ignore case-sensitive properties of input dictionary
-            var value = args.Keys.FirstOrDefault(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase)) is string key ? args[key] : null;
-            if (value != null)
+            if (args.Keys.FirstOrDefault(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase)) is not string key)
+                continue;
+
+            var value = args[key];
+
+            // As for all other options, a boolean option without a value is set
+            if (propType == typeof(bool) && customAttr?.Converter == null)
+                p.SetValue(obj, Utility.ParseBool(value, true));
+            else if (value != null)
             {
                 if (customAttr?.Converter != null)
                     p.SetValue(obj, customAttr.Converter(value));
@@ -196,12 +202,8 @@ public static class CommandLineArgumentMapper
                     p.SetValue(obj, value);
                 else if (propType == typeof(int))
                     p.SetValue(obj, int.Parse(value));
-                else if (propType == typeof(bool))
-                    p.SetValue(obj, bool.Parse(value));
                 else if (propType.IsEnum)
                     p.SetValue(obj, Enum.Parse(propType, value, true));
-                else if (propType == typeof(Uri))
-                    p.SetValue(obj, new Uri(value));
                 else if (propType == typeof(TimeSpan))
                     p.SetValue(obj, Timeparser.ParseTimeSpan(value));
             }

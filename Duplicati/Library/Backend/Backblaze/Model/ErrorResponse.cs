@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,7 +19,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 
 namespace Duplicati.Library.Backend.Backblaze.Model;
 
@@ -28,10 +28,10 @@ namespace Duplicati.Library.Backend.Backblaze.Model;
 /// </summary>
 internal class ErrorResponse
 {
-    [JsonProperty("code")]
+    [JsonPropertyName("code")]
     public string? Code { get; set; }
-    [JsonProperty("message")]
+    [JsonPropertyName("message")]
     public string? Message { get; set; }
-    [JsonProperty("status")]
+    [JsonPropertyName("status")]
     public long Status { get; set; }
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -31,6 +31,12 @@ namespace Duplicati.Library.Main.Operation.Backup
         public string Streamhash { get; internal set; }
         public long Streamlength { get; internal set; }
         public long Blocksetid { get; internal set; }
+        /// <summary>
+        /// The error that ended a streamed source before its end, or null.
+        /// When set, <see cref="Blocksetid"/> covers the data read before the error,
+        /// and is negative if nothing was read.
+        /// </summary>
+        public System.Exception? StreamFailure { get; internal set; }
     }
 
     internal struct StreamBlock
@@ -38,27 +44,34 @@ namespace Duplicati.Library.Main.Operation.Backup
         public string Path;
         public Stream Stream;
         public bool IsMetadata;
+        /// <summary>
+        /// True when the stream is a source of unknown length, read until it ends
+        /// </summary>
+        public bool IsStreamed;
         public CompressionHint Hint;
         public TaskCompletionSource<StreamProcessResult> Result;
 
-        public static async Task<StreamProcessResult> ProcessStream(IWriteChannel<StreamBlock> channel, string path, Stream stream, bool isMetadata, CompressionHint hint)
+        public static async Task<StreamProcessResult> ProcessStreamAsync(IWriteChannel<StreamBlock> channel, string path, Stream stream, bool isMetadata, CompressionHint hint)
         {
             var tcs = new TaskCompletionSource<StreamProcessResult>();
 
-            // limit the stream length to that found now, a fixed point in time
-            var limitedStream = new Library.Utility.ReadLimitLengthStream(stream, stream.Length);
-            
+            // limit the stream length to that found now, a fixed point in time;
+            // a streamed source has no length to limit to, and is read until it ends
+            var isStreamed = stream is IStreamedSourceStream;
+            var limitedStream = isStreamed ? stream : new Library.Utility.ReadLimitLengthStream(stream, stream.Length);
+
             var streamBlock = new StreamBlock
             {
                 Path = path,
                 Stream = limitedStream,
                 IsMetadata = isMetadata,
+                IsStreamed = isStreamed,
                 Hint = hint,
                 Result = tcs
             };
-            
+
             await channel.WriteAsync(streamBlock);
-            
+
             return await tcs.Task.ConfigureAwait(false);
         }
     }

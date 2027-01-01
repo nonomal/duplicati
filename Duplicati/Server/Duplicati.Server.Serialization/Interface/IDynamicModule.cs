@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -18,6 +18,8 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
+
+using System.Collections.Generic;
 
 namespace Duplicati.Server.Serialization.Interface
 {
@@ -42,7 +44,19 @@ namespace Duplicati.Server.Serialization.Interface
         /// <summary>
         /// The options supported by the module
         /// </summary>
-        Duplicati.Library.Interface.ICommandLineArgument[] Options { get; }
+        Library.Interface.ICommandLineArgument[] Options { get; }
+        /// <summary>
+        /// The lookups supported by the module
+        /// </summary>
+        IDictionary<string, IDictionary<string, string?>>? Lookups { get; }
+        /// <summary>
+        /// Indicated the module is deprecated
+        /// </summary>
+        bool IsDeprecated { get; }
+        /// <summary>
+        /// Indicated the module is untested
+        /// </summary>
+        bool IsUntested { get; }
     }
 }
 

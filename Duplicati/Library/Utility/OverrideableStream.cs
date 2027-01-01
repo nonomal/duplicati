@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -106,7 +106,8 @@ namespace Duplicati.Library.Utility
         protected override void Dispose(bool disposing)
         {
             m_basestream?.Dispose();
-            m_basestream = null;
+            // Cleared on dispose; a disposed stream is not used
+            m_basestream = null!;
             base.Dispose(disposing);
         }
 

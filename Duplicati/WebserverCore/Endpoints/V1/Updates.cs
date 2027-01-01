@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -30,6 +30,14 @@ public class Updates : IEndpointV1
     {
         group.MapPost("/updates/check",
             ([FromServices] UpdatePollThread updatePollThread) => Execute(updatePollThread))
+            .RequireAuthorization();
+
+        group.MapPost("/updates/install",
+            ([FromServices] IUpdateInstallService updateInstallService) => updateInstallService.BeginInstall())
+            .RequireAuthorization();
+
+        group.MapPost("/updates/cancel-install",
+            ([FromServices] IUpdateInstallService updateInstallService) => updateInstallService.CancelInstall())
             .RequireAuthorization();
     }
 

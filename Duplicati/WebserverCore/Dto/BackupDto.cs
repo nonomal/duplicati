@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -30,30 +30,59 @@ public sealed record BackupDto
     /// </summary>
     public required string ID { get; init; }
     /// <summary>
+    /// An external ID for tracking the backup, or null if not set
+    /// </summary>
+    public required string? ExternalID { get; init; }
+    /// <summary>
     /// The backup name
     /// </summary>
     public required string Name { get; init; }
     /// <summary>
     /// The backup description
     /// </summary>
-    public required string Description { get; init; }
+    public required string? Description { get; init; }
     /// <summary>
     /// The backup tags
     /// </summary>
-    public required string[] Tags { get; init; }
+    public required string[]? Tags { get; init; }
     /// <summary>
     /// The backup target url
     /// </summary>
     public required string TargetURL { get; init; }
     /// <summary>
+    /// The connection string ID, or -1 if not used
+    /// </summary>
+    public long ConnectionStringID { get; init; } = -1;
+    /// <summary>
+    /// The operation this backup performs when it runs.
+    /// </summary>
+    public Duplicati.Server.Serialization.OperationType OperationType { get; init; } = Duplicati.Server.Serialization.OperationType.Backup;
+    /// <summary>
+    /// Gets a value indicating whether the scheduler runs this backup
+    /// </summary>
+    public bool Enabled { get; init; } = true;
+    /// <summary>
+    /// The ID of the backup this backup runs after, or <c>null</c> if it does not follow another backup
+    /// </summary>
+    public required string? RunAfterBackupID { get; init; }
+    /// <summary>
+    /// The outcome the run of the other backup must have for this backup to run after it
+    /// </summary>
+    public required Duplicati.Server.Serialization.RunAfterCondition RunAfterCondition { get; init; }
+    /// <summary>
     /// The path to the local database
     /// </summary>
-    public required string DBPath { get; init; }
+    public required string? DBPath { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the database path exists
+    /// </summary>
+    public required bool DBPathExists { get; init; }
 
     /// <summary>
     /// The backup source folders and files
     /// </summary>
-    public required string[] Sources { get; init; }
+    public required string[]? Sources { get; init; }
 
     /// <summary>
     /// The backup settings
@@ -79,4 +108,10 @@ public sealed record BackupDto
     /// Gets a value indicating if backup is unencrypted or passphrase is stored
     /// </summary>
     public required bool IsUnencryptedOrPassphraseStored { get; init; }
+
+    /// <summary>
+    /// Additional target URLs for remote synchronization
+    /// These are separate from the primary TargetURL and are used by RemoteSynchronizationModule
+    /// </summary>
+    public required IEnumerable<TargetUrlDto> AdditionalTargetURLs { get; init; }
 }

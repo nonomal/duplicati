@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -27,7 +27,7 @@ namespace Duplicati.Library.Utility
 {
     public static class Sizeparser
     {
-        public static long ParseSize(string size, string defaultSuffix)
+        public static long ParseSize(string? size, string defaultSuffix)
         {
             if (string.IsNullOrEmpty(size))
                 return 0;
@@ -48,7 +48,7 @@ namespace Duplicati.Library.Utility
                 return ParseSize(size + " " + defaultSuffix);
         }
 
-        public static long ParseSize(string size)
+        public static long ParseSize(string? size)
         {
             if (string.IsNullOrEmpty(size))
                 return 0;
@@ -105,8 +105,15 @@ namespace Duplicati.Library.Utility
             long r;
             if (!long.TryParse(size, out r))
                 throw new Exception(Strings.Sizeparser.InvalidSizeValueError(origsize));
-            else
-                return factor * r;
+
+            try
+            {
+                return checked(factor * r);
+            }
+            catch (OverflowException ex)
+            {
+                throw new Exception(Strings.Sizeparser.InvalidSizeValueError(origsize), ex);
+            }
         }
     }
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,7 +19,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
 
 using System;
 using System.Collections.Generic;
@@ -65,11 +64,15 @@ namespace Duplicati.Library.Snapshots.USN
         /// <param name="skipFilesLargerThan"></param>
         /// <param name="prevJournalData">Journal-data of previous fileset</param>
         /// <param name="token"></param>
-        public UsnJournalService(ISnapshotService snapshot, IFilter emitFilter, FileAttributes fileAttributeFilter,
-            long skipFilesLargerThan, IEnumerable<USNJournalDataEntry> prevJournalData, CancellationToken token)
+        /// <param name="extraConfiguration">Further settings that decide which files are backed up. The journal
+        /// is only used when they are the same as for the previous fileset. Nothing is added when this is empty,
+        /// so the configuration of a backup without them is the same as before.</param>
+        public UsnJournalService(ISnapshotService snapshot, IFilter? emitFilter, FileAttributes fileAttributeFilter,
+            long skipFilesLargerThan, IEnumerable<USNJournalDataEntry> prevJournalData, CancellationToken token,
+            IEnumerable<string>? extraConfiguration = null)
         {
             m_snapshot = snapshot;
-            m_volumeDataDict = Initialize(emitFilter, fileAttributeFilter, skipFilesLargerThan, prevJournalData);
+            m_volumeDataDict = Initialize(emitFilter, fileAttributeFilter, skipFilesLargerThan, prevJournalData, extraConfiguration);
             m_token = token;
         }
 
@@ -85,9 +88,10 @@ namespace Duplicati.Library.Snapshots.USN
         /// <param name="fileAttributeFilter"></param>
         /// <param name="skipFilesLargerThan"></param>
         /// <param name="prevJournalData"></param>
+        /// <param name="extraConfiguration"></param>
         /// <returns></returns>
-        private Dictionary<string, VolumeData> Initialize(IFilter emitFilter, FileAttributes fileAttributeFilter, long skipFilesLargerThan,
-            IEnumerable<USNJournalDataEntry> prevJournalData)
+        private Dictionary<string, VolumeData> Initialize(IFilter? emitFilter, FileAttributes fileAttributeFilter, long skipFilesLargerThan,
+            IEnumerable<USNJournalDataEntry> prevJournalData, IEnumerable<string>? extraConfiguration)
         {
             if (prevJournalData == null)
                 throw new UsnJournalSoftFailureException(Strings.USNHelper.PreviousBackupNoInfo);
@@ -100,7 +104,7 @@ namespace Duplicati.Library.Snapshots.USN
                 string.Join("; ", m_snapshot.SourceEntries),
                 fileAttributeFilter.ToString(),
                 skipFilesLargerThan.ToString()
-            }));
+            }.Concat(extraConfiguration ?? []).ToArray()));
 
             // create lookup for journal data
             var journalDataDict = prevJournalData.ToDictionary(data => data.Volume);
@@ -155,8 +159,8 @@ namespace Duplicati.Library.Snapshots.USN
                     if (prevData.ConfigHash != nextData.ConfigHash)
                         throw new UsnJournalSoftFailureException(Strings.USNHelper.ConfigHashChanged);
 
-                    var changedFiles = new HashSet<string>(Utility.Utility.ClientFilenameStringComparer);
-                    var changedFolders = new HashSet<string>(Utility.Utility.ClientFilenameStringComparer);
+                    var changedFiles = new Dictionary<string, string>(Utility.Utility.ClientFilenameStringComparer);
+                    var changedFolders = new Dictionary<string, string>(Utility.Utility.ClientFilenameStringComparer);
 
                     // obtain changed files and folders, per volume
                     foreach (var source in volumeSources)
@@ -169,11 +173,13 @@ namespace Duplicati.Library.Snapshots.USN
 
                             if (entry.Item2.HasFlag(USNJournal.EntryType.File))
                             {
-                                changedFiles.Add(entry.Item1);
+                                // Retain the new path, but overwrite previous path (case-preserving)
+                                changedFiles[entry.Item1] = entry.Item1;
                             }
                             else
                             {
-                                changedFolders.Add(Util.AppendDirSeparator(entry.Item1));
+                                var folder = Util.AppendDirSeparator(entry.Item1);
+                                changedFolders[folder] = folder;
                             }
                         }
                     }
@@ -186,13 +192,13 @@ namespace Duplicati.Library.Snapshots.USN
                     //
                     // 1. Simplify the folder list, such that it only contains the parent-most entries 
                     //     (e.g. { "C:\A\B\", "C:\A\B\C\", "C:\A\B\D\E\" } => { "C:\A\B\" }
-                    volumeData.Folders = Utility.Utility.SimplifyFolderList(changedFolders).ToList();
+                    volumeData.Folders = Utility.Utility.SimplifyFolderList(changedFolders.Values).ToList();
 
                     // 2. Our list of files may contain entries inside one of the simplified folders (from step 1., above).
                     //    Since that folder is going to be fully scanned, those files can be removed.
                     //    Note: it would be wrong to use the result from step 2. as the folder list! The entries removed
                     //          between 1. and 2. are *excluded* folders, and files below them are to be *excluded*, too.
-                    volumeData.Files = [.. Utility.Utility.GetFilesNotInFolders(changedFiles, volumeData.Folders)];
+                    volumeData.Files = new HashSet<string>(Utility.Utility.GetFilesNotInFolders(changedFiles.Values, volumeData.Folders), Utility.Utility.ClientFilenameStringComparer);
 
                     // Record success for volume
                     volumeData.IsFullScan = false;
@@ -203,7 +209,7 @@ namespace Duplicati.Library.Snapshots.USN
                     volumeData.Exception = e;
                     volumeData.IsFullScan = true;
                     volumeData.Folders = new List<string>();
-                    volumeData.Files = new HashSet<string>();
+                    volumeData.Files = new HashSet<string>(Utility.Utility.ClientFilenameStringComparer);
 
                     // use original sources
                     foreach (var path in volumeSources)
@@ -253,21 +259,35 @@ namespace Duplicati.Library.Snapshots.USN
 
                 if (volumeData.Files != null)
                 {
-                    foreach (var filePath in volumeData.Files)
+                    // The folder of a source file is recorded too, as in a scan without the journal (#6863)
+                    foreach (var entry in ParentFolderSourceEntry.WithFoldersOfFileSources(m_snapshot, GetSourceFiles(volumeData.Files)))
                     {
                         if (token.IsCancellationRequested)
                             yield break;
 
-                        var file = m_snapshot.GetFilesystemEntry(filePath, false);
-                        if (file != null)
-                            yield return file;
-                        else
-                            Logging.Log.WriteWarningMessage(FILTER_LOGTAG, "FolderLookupError", null, "No entry while locating source file {0}", filePath);
+                        yield return entry;
                     }
                 }
             }
         }
 
+
+        /// <summary>
+        /// Returns the entries of the given source files, and logs the ones that cannot be found
+        /// </summary>
+        /// <param name="filePaths">The paths of the source files</param>
+        /// <returns>The entries of the source files</returns>
+        private IEnumerable<ISourceProviderEntry> GetSourceFiles(IEnumerable<string> filePaths)
+        {
+            foreach (var filePath in filePaths)
+            {
+                var file = m_snapshot.GetFilesystemEntry(filePath, false);
+                if (file != null)
+                    yield return file;
+                else
+                    Logging.Log.WriteWarningMessage(FILTER_LOGTAG, "FolderLookupError", null, "No entry while locating source file {0}", filePath);
+            }
+        }
 
         /// <summary>
         /// Filters sources, returning sub-set having been modified since last
@@ -360,8 +380,13 @@ namespace Duplicati.Library.Snapshots.USN
                     if (!await filter(file))
                         continue;
 
+                    // A file that is itself a source is not below one, so its folders are not
+                    // checked, as in a full scan. Checking them would go on up to the drive root,
+                    // which is hidden and a system folder, and exclude the file.
+                    var isSource = cache.TryGetValue(file.Path, out var include) && include;
+
                     var parentPath = Utility.Utility.GetParent(file.Path, true);
-                    if (!string.IsNullOrWhiteSpace(parentPath))
+                    if (!isSource && !string.IsNullOrWhiteSpace(parentPath))
                     {
                         var parent = snapshot.GetFilesystemEntry(parentPath, true);
                         if (parent == null)
@@ -426,7 +451,7 @@ namespace Duplicati.Library.Snapshots.USN
         /// <summary>
         /// Tests if specified folder, or any of its ancestors, is excluded by the filter
         /// </summary>
-        /// <param name="folder">Folder to test</param>
+        /// <param name="inputFolder">Folder to test</param>
         /// <param name="filter">Filter</param>
         /// <param name="cache">Cache of excluded folders (optional)</param>
         /// <returns>True if excluded, false otherwise</returns>

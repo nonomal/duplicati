@@ -1,41 +1,60 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a 
-// copy of this software and associated documentation files (the "Software"), 
-// to deal in the Software without restriction, including without limitation 
-// the rights to use, copy, modify, merge, publish, distribute, sublicense, 
-// and/or sell copies of the Software, and to permit persons to whom the 
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
 // Software is furnished to do so, subject to the following conditions:
-// 
-// The above copyright notice and this permission notice shall be included in 
+//
+// The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS 
-// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, 
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE 
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
+using System.Net;
+using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Duplicati.Library.Backend.Backblaze.Model;
 using Duplicati.Library.Common.IO;
 using Duplicati.Library.Interface;
 using Duplicati.Library.Utility;
-using System.Net;
-using System.Net.Http.Headers;
-using System.Reflection;
-using Duplicati.Library.Backend.Backblaze.Model;
-using FileEntry = Duplicati.Library.Common.IO.FileEntry;
-using System.Runtime.CompilerServices;
 using Duplicati.Library.Utility.Options;
+using FileEntry = Duplicati.Library.Common.IO.FileEntry;
+using Duplicati.StreamUtil;
+
+[assembly: InternalsVisibleTo("Duplicati.UnitTest")]
 
 namespace Duplicati.Library.Backend.Backblaze;
 
 /// <summary>
+/// Lock mode options for B2 object lock
+/// </summary>
+public enum B2LockMode
+{
+    /// <summary>
+    /// Governance mode - allows privileged users to bypass retention
+    /// </summary>
+    Governance,
+
+    /// <summary>
+    /// Compliance mode - strict retention that cannot be bypassed
+    /// </summary>
+    Compliance
+}
+
+/// <summary>
 /// Backblaze B2 Backend
 /// </summary>
-public class B2 : IStreamingBackend
+public class B2 : IStreamingBackend, ILockingBackend, IRenameEnabledBackend
 {
     /// <summary>
     /// The option key for specifying the Backblaze B2 account ID
@@ -63,6 +82,11 @@ public class B2 : IStreamingBackend
     private const string B2_CREATE_BUCKET_TYPE_OPTION = "b2-create-bucket-type";
 
     /// <summary>
+    /// The option key for specifying the lock mode for the backend
+    /// </summary>
+    private const string B2_LOCK_MODE_OPTION = "b2-lock-mode";
+
+    /// <summary>
     /// The default bucket type for new buckets - set to private access
     /// </summary>
     private const string DEFAULT_BUCKET_TYPE = "allPrivate";
@@ -73,14 +97,19 @@ public class B2 : IStreamingBackend
     private const int DEFAULT_PAGE_SIZE = 500;
 
     /// <summary>
-    /// Recommended chunk size as per Backblaze B2 documentation (100MB)
+    /// The default lock mode for the backend
     /// </summary>
-    private const int B2_RECOMMENDED_CHUNK_SIZE = 100 * 1024 * 1024;
+    private const B2LockMode DEFAULT_LOCK_MODE = B2LockMode.Governance;
 
     /// <summary>
     /// Default retry-after time in seconds for B2 API requests
     /// </summary>
     private const int B2_RETRY_AFTER_SECONDS = 5;
+
+    /// <summary>
+    /// Maximum number of consecutive rate-limit retries for a single list request
+    /// </summary>
+    private const int B2_MAX_RATE_LIMIT_RETRIES = 5;
 
     /// <summary>
     /// The name of the B2 bucket being accessed
@@ -111,6 +140,11 @@ public class B2 : IStreamingBackend
     /// Custom download URL for the B2 service, if specified
     /// </summary>
     private readonly string? _downloadUrl;
+
+    /// <summary>
+    /// The lock mode to use for the backend
+    /// </summary>
+    private readonly B2LockMode _lockMode;
 
     /// <summary>
     /// Helper class for handling B2 authentication and API requests
@@ -168,23 +202,33 @@ public class B2 : IStreamingBackend
     /// <param name="url">URL in Duplicati Uri format</param>
     /// <param name="options">options to be used in the backend</param>
     public B2(string url, Dictionary<string, string?> options)
+        : this(url, options, null)
     {
-        var uri = new Utility.Uri(url);
+    }
 
-        _bucketName = uri.Host;
+    /// <summary>
+    /// Constructor that sends the requests through the given handler, used by the tests
+    /// </summary>
+    /// <param name="url">URL in Duplicati Uri format</param>
+    /// <param name="options">options to be used in the backend</param>
+    /// <param name="handler">The handler to send the requests through, or null for the default client</param>
+    internal B2(string url, Dictionary<string, string?> options, HttpMessageHandler? handler)
+    {
+        var uri = new Utility.RelaxedUri(url);
+
+        _bucketName = uri.Host ?? "";
         _prefix = Util.AppendDirSeparator("/" + uri.Path, "/");
 
         // For B2 we do not use a leading slash
-        while (_prefix.StartsWith("/", StringComparison.Ordinal))
-            _prefix = _prefix.Substring(1);
+        _prefix = _prefix.TrimStart('/');
 
-        _urlencodedPrefix = string.Join("/", _prefix.Split(new[] { '/' }).Select(x => Utility.Uri.UrlPathEncode(x)));
+        _urlencodedPrefix = string.Join("/", _prefix.Split(new[] { '/' }).Select(x => Utility.UrlEncoding.UrlPathEncode(x)));
 
         _bucketType = DEFAULT_BUCKET_TYPE;
         if (options.TryGetValue(B2_CREATE_BUCKET_TYPE_OPTION, out var option1))
             _bucketType = option1;
 
-        var auth = AuthOptionsHelper.ParseWithAlias(options, uri, B2_ID_OPTION, B2_KEY_OPTION);
+        var auth = AuthOptionsHelper.ParseWithAlias(options, uri.Username, uri.Password, B2_ID_OPTION, B2_KEY_OPTION);
 
         if (!auth.HasUsername)
             throw new UserInformationException(Strings.B2.NoB2UserIDError, "B2MissingUserID");
@@ -204,7 +248,10 @@ public class B2 : IStreamingBackend
         _downloadUrl = null;
         if (options.TryGetValue(B2_DOWNLOAD_URL_OPTION, out var option)) _downloadUrl = option;
 
-        _httpClient = HttpClientHelper.CreateClient();
+        // Parse lock mode option, default to Governance
+        _lockMode = Library.Utility.Utility.ParseEnumOption(options, B2_LOCK_MODE_OPTION, DEFAULT_LOCK_MODE);
+
+        _httpClient = handler == null ? HttpClientHelper.CreateClient() : new HttpClient(handler);
         _httpClient.Timeout = Timeout.InfiniteTimeSpan;
 
         _timeouts = TimeoutOptionsHelper.Parse(options);
@@ -305,6 +352,7 @@ public class B2 : IStreamingBackend
             new CommandLineArgument(B2_CREATE_BUCKET_TYPE_OPTION, CommandLineArgument.ArgumentType.String, Strings.B2.B2createbuckettypeDescriptionShort, Strings.B2.B2createbuckettypeDescriptionLong, DEFAULT_BUCKET_TYPE),
             new CommandLineArgument(B2_PAGESIZE_OPTION, CommandLineArgument.ArgumentType.Integer, Strings.B2.B2pagesizeDescriptionShort, Strings.B2.B2pagesizeDescriptionLong, DEFAULT_PAGE_SIZE.ToString()),
             new CommandLineArgument(B2_DOWNLOAD_URL_OPTION, CommandLineArgument.ArgumentType.String, Strings.B2.B2downloadurlDescriptionShort, Strings.B2.B2downloadurlDescriptionLong),
+            new CommandLineArgument(B2_LOCK_MODE_OPTION, CommandLineArgument.ArgumentType.Enumeration, Strings.B2.B2lockmodeDescriptionShort, Strings.B2.B2lockmodeDescriptionLong, DEFAULT_LOCK_MODE.ToString(), null, Enum.GetNames(typeof(B2LockMode))),
             ..TimeoutOptionsHelper.GetOptions()
         ]);
 
@@ -320,24 +368,28 @@ public class B2 : IStreamingBackend
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, uploadUrlData.UploadUrl);
-            using var timeoutStream = stream.ObserveReadTimeout(_timeouts.ReadWriteTimeout, false);
 
             request.Headers.TryAddWithoutValidation("Authorization", uploadUrlData.AuthorizationToken);
             request.Headers.Add("X-Bz-Content-Sha1", sha1);
-            request.Headers.Add("X-Bz-File-Name", _urlencodedPrefix + Utility.Uri.UrlPathEncode(remotename));
-            request.Content = new StreamContent(timeoutStream, B2_RECOMMENDED_CHUNK_SIZE);
+            request.Headers.Add("X-Bz-File-Name", _urlencodedPrefix + Utility.UrlEncoding.UrlPathEncode(remotename));
 
-            request.Content.Headers.Add("Content-Type", "application/octet-stream");
-            request.Content.Headers.Add("Content-Length", timeoutStream.Length.ToString());
+            HttpResponseMessage? result = null;
+            await Utility.Utility.WithUploadTimeout(stream, _timeouts.ReadWriteTimeout, _timeouts.UploadCompletionTimeout, cancelToken, async (timeoutStream, ct) =>
+            {
+                request.Content = new StreamContent(timeoutStream);
+                request.Content.Headers.Add("Content-Type", "application/octet-stream");
+                request.Content.Headers.Add("Content-Length", timeoutStream.Length.ToString());
 
-            var response = await _httpClient.UploadStream(request, cancelToken).ConfigureAwait(false);
-            var rdata = await response.Content.ReadAsStreamAsync(cancelToken).ConfigureAwait(false);
+                result = await _httpClient.UploadStream(request, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
 
-            UploadFileResponse fileinfo;
-            using (var tr = new StreamReader(rdata))
-            await using (var jr = new Newtonsoft.Json.JsonTextReader(tr))
-                fileinfo = new Newtonsoft.Json.JsonSerializer().Deserialize<UploadFileResponse>(jr)
-                    ?? throw new Exception("Failed to parse response");
+            using var response = result!;
+            B2AuthHelper.ThrowIfTooManyRequests(response);
+            response.EnsureSuccessStatusCode();
+
+            await using var rdata = await response.Content.ReadAsStreamAsync(cancelToken).ConfigureAwait(false);
+            var fileinfo = await JsonSerializer.DeserializeAsync<UploadFileResponse>(rdata, JsonWebHelperHttpClient.JsonOptions, cancelToken).ConfigureAwait(false)
+                ?? throw new Exception("Failed to parse response");
 
             // Delete old versions
             if (_filecache!.ContainsKey(remotename))
@@ -359,9 +411,12 @@ public class B2 : IStreamingBackend
         {
             _filecache = null;
 
-            var code = (int)B2AuthHelper.GetExceptionStatusCode(ex);
-            if (code is >= 500 and <= 599)
-                _uploadUrl = null;
+            // B2 requires a new upload URL after any failed upload (401, 408, 429, 5xx, timeouts and connection errors)
+            _uploadUrl = null;
+
+            // An expired upload token can also mean the account token has expired
+            if (B2AuthHelper.GetExceptionStatusCode(ex) == HttpStatusCode.Unauthorized)
+                _b2AuthHelper.InvalidateAuthorization();
 
             throw;
         }
@@ -381,12 +436,13 @@ public class B2 : IStreamingBackend
             await RebuildFileCache(cancellationToken).ConfigureAwait(false);
 
         var config = await _b2AuthHelper.GetConfigAsync(cancellationToken).ConfigureAwait(false);
+        var downloadUrl = string.IsNullOrWhiteSpace(_downloadUrl) ? config.DownloadUrl : _downloadUrl.TrimEnd('/');
 
         using var request = _filecache != null && _filecache.ContainsKey(remotename)
             ? await _b2AuthHelper.CreateRequestAsync(
-                $"{config.DownloadUrl}/b2api/v1/b2_download_file_by_id?fileId={Utility.Uri.UrlEncode(await GetFileId(remotename, cancellationToken))}", HttpMethod.Get, cancellationToken).ConfigureAwait(false)
+                $"{downloadUrl}/b2api/v1/b2_download_file_by_id?fileId={Utility.UrlEncoding.UrlEncode(await GetFileId(remotename, cancellationToken))}", HttpMethod.Get, cancellationToken).ConfigureAwait(false)
             : await _b2AuthHelper.CreateRequestAsync(
-                $"{config.DownloadUrl}/{_urlencodedPrefix}{Utility.Uri.UrlPathEncode(remotename)}", HttpMethod.Get, cancellationToken).ConfigureAwait(false);
+                $"{downloadUrl}/{_urlencodedPrefix}{Utility.UrlEncoding.UrlPathEncode(remotename)}", HttpMethod.Get, cancellationToken).ConfigureAwait(false);
 
         HttpResponseMessage? response = null;
         try
@@ -395,7 +451,7 @@ public class B2 : IStreamingBackend
                 .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var timeoutStream = responseStream.ObserveReadTimeout(_timeouts.ReadWriteTimeout, false);
+            using var timeoutStream = responseStream.ObserveReadTimeout(_timeouts.ReadWriteTimeout, false, TimeoutMode.Call);
             await timeoutStream.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -412,6 +468,29 @@ public class B2 : IStreamingBackend
         }
     }
 
+    /// <inheritdoc />
+    public async Task<DateTime?> GetObjectLockUntilAsync(string remotename, CancellationToken cancellationToken)
+    {
+        var fileId = await GetFileId(remotename, cancellationToken).ConfigureAwait(false);
+        var config = await _b2AuthHelper.GetConfigAsync(cancellationToken).ConfigureAwait(false);
+
+        var response = await Utility.Utility.WithTimeout(_timeouts.ShortTimeout, cancellationToken, async ct
+            => await _b2AuthHelper.PostAndGetJsonDataAsync<GetFileInfoResponse>(
+                $"{config.APIUrl}/b2api/v2/b2_get_file_info",
+                new GetFileInfoRequest
+                {
+                    FileId = fileId
+                },
+                ct
+            ).ConfigureAwait(false)
+        ).ConfigureAwait(false);
+
+        if (response?.FileRetention?.Value?.RetainUntilTimestamp is long timestamp && timestamp > 0)
+            return Utility.Utility.EPOCH.AddMilliseconds(timestamp);
+
+        return null;
+    }
+
     /// <summary>
     /// Implementation of interface method for listing remote folder contents
     /// </summary>
@@ -426,8 +505,9 @@ public class B2 : IStreamingBackend
         var listVersionUrl = $"{config.APIUrl}/b2api/v1/b2_list_file_versions";
 
         var listRetryHelper = RetryAfterHelper.CreateOrGetRetryAfterHelper(listVersionUrl);
+        var rateLimitRetries = 0;
 
-        do
+        while (true)
         {
             try
             {
@@ -447,6 +527,7 @@ public class B2 : IStreamingBackend
                     ).ConfigureAwait(false)
                 ).ConfigureAwait(false);
 
+                rateLimitRetries = 0;
                 nextFileId = resp.NextFileID;
                 nextFileName = resp.NextFileName;
 
@@ -470,9 +551,15 @@ public class B2 : IStreamingBackend
                         cache[name] = lst = new System.Collections.Generic.List<FileEntity>(1);
                     lst.Add(file);
                 }
+
+                if (nextFileId == null)
+                    break;
             }
-            catch (TooManyRequestException tex)
+            catch (TooManyRequestException tex) when (rateLimitRetries < B2_MAX_RATE_LIMIT_RETRIES)
             {
+                // Once the limit is reached the filter lets the exception escape, so the caller's retry logic takes over
+                rateLimitRetries++;
+
                 // Backblaze's B2 API rate limit reached. Presently they don't add Retry-After headers, we will default to a delay, but respect it if present.
                 if (tex.RetryAfter == null || (tex.RetryAfter.Date == null && tex.RetryAfter.Delta == null))
                     listRetryHelper.SetRetryAfter(
@@ -482,7 +569,7 @@ public class B2 : IStreamingBackend
 
                 await listRetryHelper.WaitForRetryAfterAsync(cancellationToken);
             }
-        } while (nextFileId != null);
+        }
 
         return _filecache = cache;
     }
@@ -566,12 +653,71 @@ public class B2 : IStreamingBackend
         }
     }
 
+    /// <inheritdoc />
+    public async Task SetObjectLockUntilAsync(string remotename, DateTime lockUntilUtc, CancellationToken cancellationToken)
+    {
+        var fileId = await GetFileId(remotename, cancellationToken).ConfigureAwait(false);
+        var config = await _b2AuthHelper.GetConfigAsync(cancellationToken).ConfigureAwait(false);
+
+        UpdateFileRetentionResponse res;
+        try
+        {
+            res = await Utility.Utility.WithTimeout(_timeouts.ShortTimeout, cancellationToken, async ct
+                => await _b2AuthHelper.PostAndGetJsonDataAsync<UpdateFileRetentionResponse>(
+                    $"{config.APIUrl}/b2api/v2/b2_update_file_retention",
+                    new UpdateFileRetentionRequest
+                    {
+                        FileId = fileId,
+                        FileName = _prefix + remotename,
+                        FileRetention = new FileRetention
+                        {
+                            Mode = _lockMode.ToString().ToLower(),
+                            RetainUntilTimestamp = (long)(lockUntilUtc.ToUniversalTime() - Utility.Utility.EPOCH).TotalMilliseconds
+                        },
+                        BypassGovernance = false
+                    },
+                    ct
+                ).ConfigureAwait(false)
+            ).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // B2 reports a bucket without file lock as a plain bad_request,
+            // so check the bucket configuration before reporting the failure
+            if (await IsFileLockDisabledAsync(cancellationToken).ConfigureAwait(false))
+                throw new ObjectLockNotSupportedException($"File lock is not enabled for bucket {_bucketName}: {ex.Message}", ex);
+            throw;
+        }
+
+        if (res.FileRetention?.RetainUntilTimestamp == null)
+            throw new Exception("Failed to set object lock, call succeeded but no retention info returned");
+    }
+
+    /// <summary>
+    /// Checks if the bucket reports that file lock is disabled
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token</param>
+    /// <returns><c>true</c> if the bucket reports file lock as disabled, <c>false</c> if it is enabled or the state cannot be determined</returns>
+    private async Task<bool> IsFileLockDisabledAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var bucket = await GetBucketAsync(cancellationToken).ConfigureAwait(false);
+            return bucket.FileLockConfiguration?.Value?.IsFileLockEnabled == false;
+        }
+        catch
+        {
+            // Unable to determine the state, report the original error
+            return false;
+        }
+    }
+
     /// <summary>
     /// Performs test with backend (internally it uses the List() command, which by definition means the backend is working)
     /// </summary>
     /// <param name="cancelToken">Cancellation Token</param>
-    public Task TestAsync(CancellationToken cancelToken)
-        => this.TestListAsync(cancelToken);
+    public Task TestAsync(bool alsoWrite, CancellationToken cancelToken)
+        => this.TestBackendAsync(alsoWrite, cancelToken);
 
     /// <summary>
     /// Create remote folder
@@ -581,6 +727,18 @@ public class B2 : IStreamingBackend
     /// <exception cref="Exception"></exception>
     public async Task CreateFolderAsync(CancellationToken cancellationToken)
     {
+        // B2 has no folders, so a path in the bucket needs nothing created; only a missing bucket does.
+        // Creating a bucket that already exists fails with "Bucket name is already in use", which a sync
+        // job hit each time it made sure a folder existed on the destination.
+        try
+        {
+            await GetBucketAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        catch (FolderMissingException)
+        {
+        }
+
         var config = await _b2AuthHelper.GetConfigAsync(cancellationToken);
         _bucket = await Utility.Utility.WithTimeout(_timeouts.ShortTimeout, cancellationToken, async ct
             => await _b2AuthHelper.PostAndGetJsonDataAsync<BucketEntity>(
@@ -606,6 +764,9 @@ public class B2 : IStreamingBackend
     public string Description => Strings.B2.Description;
 
     /// <inheritdoc/>
+    public bool SupportsStreaming => true;
+
+    /// <inheritdoc/>
     public async Task<string[]> GetDNSNamesAsync(CancellationToken cancelToken)
     {
         var config = await _b2AuthHelper.GetConfigAsync(cancelToken);
@@ -617,6 +778,23 @@ public class B2 : IStreamingBackend
         .Select(x => new System.Uri(x).Host)
         .Distinct()
         .ToArray();
+    }
+
+    public async Task RenameAsync(string oldname, string newname, CancellationToken cancellationToken)
+    {
+        var sourceFileId = await GetFileId(oldname, cancellationToken).ConfigureAwait(false);
+        var config = await _b2AuthHelper.GetConfigAsync(cancellationToken).ConfigureAwait(false);
+
+        // Copy file
+        await Utility.Utility.WithTimeout(_timeouts.ShortTimeout, cancellationToken, async ct =>
+            await _b2AuthHelper.PostAndGetJsonDataAsync<FileEntity>(
+                $"{config.APIUrl}/b2api/v1/b2_copy_file",
+                new CopyFileRequest(sourceFileId, _prefix + newname),
+                ct).ConfigureAwait(false)
+        ).ConfigureAwait(false);
+
+        // Delete old file
+        await DeleteAsync(oldname, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

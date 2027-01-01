@@ -1,22 +1,22 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
-// 
-// Permission is hereby granted, free of charge, to any person obtaining a 
-// copy of this software and associated documentation files (the "Software"), 
-// to deal in the Software without restriction, including without limitation 
-// the rights to use, copy, modify, merge, publish, distribute, sublicense, 
-// and/or sell copies of the Software, and to permit persons to whom the 
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
 // Software is furnished to do so, subject to the following conditions:
-// 
-// The above copyright notice and this permission notice shall be included in 
+//
+// The above copyright notice and this permission notice shall be included in
 // all copies or substantial portions of the Software.
-// 
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS 
-// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, 
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE 
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER 
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+// OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
 using Duplicati.Library.Common.IO;
@@ -24,43 +24,129 @@ using Duplicati.Library.Interface;
 using Duplicati.Library.Utility;
 using Duplicati.Library.Utility.Options;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
+using Duplicati.StreamUtil;
+
+[assembly: InternalsVisibleTo("Duplicati.UnitTest")]
 
 namespace Duplicati.Library.Backend
 {
     // ReSharper disable once UnusedMember.Global
     // This class is instantiated dynamically in the BackendLoader.
-    public class File : IBackend, IStreamingBackend, IQuotaEnabledBackend, IRenameEnabledBackend
+    /// <summary>
+    /// The file backend implementation
+    /// </summary>
+    public class File : IBackend, IStreamingBackend, IQuotaEnabledBackend, IRenameEnabledBackend, IFolderEnabledBackend, ILinkEnabledBackend, IFolderDeleteEnabledBackend, IModificationTimeEnabledBackend, IFileInfoEnabledBackend
     {
+        /// <summary>
+        /// The tag used for logging
+        /// </summary>
+        private static readonly string LOGTAG = Logging.Log.LogTagFromType<File>();
+        /// <summary>
+        /// The option key for the destination marker file
+        /// </summary>
         private const string OPTION_DESTINATION_MARKER = "alternate-destination-marker";
+        /// <summary>
+        /// The option key for the alternate target paths
+        /// </summary>
         private const string OPTION_ALTERNATE_PATHS = "alternate-target-paths";
+        /// <summary>
+        /// The option key for moving files instead of copying them
+        /// </summary>
         private const string OPTION_MOVE_FILE = "use-move-for-put";
+        /// <summary>
+        /// The option key for linking downloaded files instead of copying them
+        /// </summary>
+        private const string OPTION_HARDLINK_GET = "use-hardlink-for-get";
+        /// <summary>
+        /// The option key for forcing reauthentication against the remote share
+        /// </summary>
         private const string OPTION_FORCE_REAUTH = "force-smb-authentication";
+        /// <summary>
+        /// The option key for disabling length verification
+        /// </summary>
         private const string OPTION_DISABLE_LENGTH_VERIFICATION = "disable-length-verification";
+        /// <summary>
+        /// The option key for disabling filename sanitization
+        /// </summary>
+        private const string OPTION_DISABLE_FILENAME_SANITIZATION = "disable-filename-sanitation";
 
+        /// <summary>
+        /// The path to the remote file storage (i.e., the directory where files are stored)
+        /// </summary>
         private readonly string m_path;
+        /// <summary>
+        /// The username for authentication against the remote share
+        /// </summary>
         private string? m_username;
+        /// <summary>
+        /// The password for authentication against the remote share
+        /// </summary>
         private string? m_password;
+        /// <summary>
+        /// Flag to indicate if the file should be moved instead of copied
+        /// </summary>
         private readonly bool m_moveFile;
+        /// <summary>
+        /// Flag to indicate if a downloaded file should be a hard link to the stored file instead of a copy
+        /// </summary>
+        private readonly bool m_hardlinkGet;
+        /// <summary>
+        /// Flag to indicate if the backend has already authenticated
+        /// </summary>
         private bool m_hasAutenticated;
+        /// <summary>
+        /// Flag to indicate if the backend should force reauthentication
+        /// </summary>
         private readonly bool m_forceReauth;
+        /// <summary>
+        /// Flag to indicate if the destination file length should be verified against the source file length
+        /// </summary>
         private readonly bool m_verifyDestinationLength;
+        /// <summary>
+        /// Flag to indicate if filename sanitization is disabled
+        /// </summary>
+        private readonly bool m_disableFilenameSanitization;
+        /// <summary>
+        /// The timeout options for the backend operations
+        /// </summary>
         private readonly TimeoutOptionsHelper.Timeouts m_timeouts;
 
-        private static readonly ISystemIO systemIO = SystemIO.IO_OS;
+        /// <summary>
+        /// The system IO abstraction used for file operations
+        /// </summary>
+        private readonly ISystemIO systemIO = SystemIO.IO_OS;
 
+        /// <summary>
+        /// Unused constructor for dynamic loading purposes
+        /// </summary>
         public File()
         {
             m_path = null!;
             m_timeouts = null!;
         }
 
+        /// <summary>
+        /// Constructs a file backend with the specified URL and options.
+        /// </summary>
+        /// <param name="url">The url to the remote file storage</param>
+        /// <param name="options">The options for the file backend</param>
         public File(string url, Dictionary<string, string?> options)
+            : this(url, options, SystemIO.IO_OS)
         {
-            var uri = new Utility.Uri(url);
+        }
+
+        /// <summary>
+        /// Constructs a file backend that uses the given file system, so tests can stand in for a share that stops answering.
+        /// </summary>
+        /// <param name="url">The url to the remote file storage</param>
+        /// <param name="options">The options for the file backend</param>
+        /// <param name="systemIO">The file system to use</param>
+        internal File(string url, Dictionary<string, string?> options, ISystemIO systemIO)
+        {
+            this.systemIO = systemIO;
+            var uri = new Utility.RelaxedUri(url);
             var path = uri.HostAndPath;
-            var auth = AuthOptionsHelper.Parse(options, uri);
+            var auth = AuthOptionsHelper.Parse(options, uri.Username, uri.Password);
             m_timeouts = TimeoutOptionsHelper.Parse(options);
             m_username = auth.Username;
             m_password = auth.Password;
@@ -69,12 +155,14 @@ namespace Duplicati.Library.Backend
                 path = systemIO.PathGetFullPath(path);
 
             var altPaths = options.GetValueOrDefault(OPTION_ALTERNATE_PATHS);
-            if (!string.IsNullOrWhiteSpace(altPaths))
+            var markerfile = options.GetValueOrDefault(OPTION_DESTINATION_MARKER);
+            // A marker alone guards the one path, such as a mount point that exists while the share is not mounted
+            if (!string.IsNullOrWhiteSpace(altPaths) || !string.IsNullOrWhiteSpace(markerfile))
             {
                 List<string> paths =
                 [
                     path,
-                    .. altPaths.Split(new string[] {Path.PathSeparator.ToString() }, StringSplitOptions.RemoveEmptyEntries),
+                    .. (altPaths ?? "").Split(new string[] {Path.PathSeparator.ToString() }, StringSplitOptions.RemoveEmptyEntries),
                 ];
 
                 //On windows we expand the drive letter * to all drives
@@ -96,7 +184,6 @@ namespace Duplicati.Library.Backend
 
                 //If there is a marker file, we do not allow the primary target path
                 // to be accepted, unless it contains the marker file
-                var markerfile = options.GetValueOrDefault(OPTION_DESTINATION_MARKER);
                 if (!string.IsNullOrWhiteSpace(markerfile))
                     path = null;
 
@@ -104,7 +191,7 @@ namespace Duplicati.Library.Backend
                 {
                     try
                     {
-                        if (systemIO.DirectoryExists(p) && (markerfile == null || systemIO.FileExists(systemIO.PathCombine(p, markerfile))))
+                        if (systemIO.DirectoryExists(new PathString(p)) && (markerfile == null || systemIO.FileExists(new PathString(systemIO.PathCombine(p, markerfile)))))
                         {
                             path = p;
                             break;
@@ -121,11 +208,16 @@ namespace Duplicati.Library.Backend
 
             m_path = path;
             m_moveFile = Utility.Utility.ParseBoolOption(options, OPTION_MOVE_FILE);
+            m_hardlinkGet = Utility.Utility.ParseBoolOption(options, OPTION_HARDLINK_GET);
             m_forceReauth = Utility.Utility.ParseBoolOption(options, OPTION_FORCE_REAUTH);
             m_verifyDestinationLength = !Utility.Utility.ParseBoolOption(options, OPTION_DISABLE_LENGTH_VERIFICATION);
+            m_disableFilenameSanitization = Utility.Utility.ParseBoolOption(options, OPTION_DISABLE_FILENAME_SANITIZATION);
             m_hasAutenticated = false;
         }
 
+        /// <summary>
+        /// Pre-authenticates against the remote share if necessary.
+        /// </summary>
         private void PreAuthenticate()
         {
             if (!OperatingSystem.IsWindows())
@@ -143,47 +235,198 @@ namespace Duplicati.Library.Backend
             { }
         }
 
+        /// <summary>
+        /// Sanitizes the filenames if filename sanitization is enabled.
+        /// </summary>
+        /// <param name="filename">The filename to sanitize</param>
+        /// <returns>The sanitized filename</returns>
+        private string SanitizeFilename(string filename)
+        {
+            if (m_disableFilenameSanitization)
+                return filename;
+
+            // Trim null characters due to issue with Sharepoint mounted folders
+            return filename.Trim('\0');
+        }
+
+        /// <summary>
+        /// Gets the remote path for the specified file. The name can come from the local
+        /// database or from another storage, so it is resolved under the backend root: a
+        /// rooted name or a name with a ".." segment cannot read, write, delete or rename
+        /// a file outside the configured destination.
+        /// </summary>
+        /// <param name="remotename">The remote filename</param>
+        /// <returns>The remote path for the specified file</returns>
         private string GetRemoteName(string remotename)
         {
             PreAuthenticate();
 
-            if (!systemIO.DirectoryExists(m_path))
+            if (!systemIO.DirectoryExists(new PathString(m_path)))
                 throw new FolderMissingException(Strings.FileBackend.FolderMissingError(m_path));
 
-            return systemIO.PathCombine(m_path, remotename);
+            if (string.IsNullOrWhiteSpace(remotename))
+                throw new ArgumentException("The remote filename is empty", nameof(remotename));
+
+            return ResolveContainedPath(SanitizeFilename(remotename));
         }
 
         #region IBackendInterface Members
 
+        /// <inheritdoc />
         public string DisplayName => Strings.FileBackend.DisplayName;
 
-        public string ProtocolKey => "file";
+        /// <inheritdoc />
+        public virtual string ProtocolKey => "file";
+
+        /// <inheritdoc/>
+        // The local filesystem follows the operating system, which is the default
+        public bool HasCaseSensitivePaths => false;
+
+        // Moving and linking work on whole files, so both need the file-based transfers
+        public bool SupportsStreaming => !m_moveFile && !m_hardlinkGet;
 
         /// <inheritdoc />
         public async IAsyncEnumerable<IFileEntry> ListAsync([EnumeratorCancellation] CancellationToken cancelToken)
         {
             PreAuthenticate();
 
-            if (!systemIO.DirectoryExists(m_path))
-                throw new FolderMissingException(Strings.FileBackend.FolderMissingError(m_path));
-
             var res = await Utility.Utility.WithTimeout(m_timeouts.ListTimeout, cancelToken, _ =>
-                systemIO.EnumerateFileEntries(m_path)
-            ).ConfigureAwait(false);
+            {
+                if (!systemIO.DirectoryExists(new PathString(m_path)))
+                    throw new FolderMissingException(Strings.FileBackend.FolderMissingError(m_path));
+
+                return ReadFolder(m_path);
+            }).ConfigureAwait(false);
 
             foreach (var entry in res)
                 yield return entry;
         }
 
+        /// <summary>
+        /// Reads all entries of a folder. The entries are read here rather than when they are returned,
+        /// so a share that stops answering is caught by the timeout around the call.
+        /// </summary>
+        /// <param name="folder">The folder to read</param>
+        /// <returns>The entries of the folder</returns>
+        private List<IFileEntry> ReadFolder(string folder)
+            => systemIO.EnumerateFileEntries(new PathString(folder))
+                .Select(entry => (IFileEntry)new FileEntry(SanitizeFilename(entry.Name), entry.Size, entry.LastAccess, entry.LastModification, entry.IsFolder, entry.IsArchived))
+                .ToList();
+
+        /// <summary>
+        /// Resolves a relative sub-path (using '/' or the OS separator) against the
+        /// backend root <see cref="m_path"/>, returning the canonicalized absolute
+        /// filesystem path. The path is constrained to remain within the backend root:
+        /// segments that would escape it (<c>..</c>, absolute paths, or alternate
+        /// roots) are rejected to prevent directory traversal outside the configured
+        /// destination via backend-supplied or caller-supplied names.
+        /// </summary>
+        /// <param name="subPath">The relative sub-path to resolve; null/empty/whitespace returns the backend root.</param>
+        /// <returns>The canonicalized absolute path under <see cref="m_path"/>.</returns>
+        /// <exception cref="DirectoryNotFoundException">Thrown when <paramref name="subPath"/> would resolve to a path outside the backend root.</exception>
+        private string ResolveContainedPath(string? subPath)
+        {
+            if (string.IsNullOrWhiteSpace(subPath))
+                return m_path;
+
+            // Reject absolute or alternate-rooted paths before joining, since
+            // Path.Combine would replace m_path with them rather than append.
+            // On Windows a path like "C:\x" or "\x" is rooted; on Unix "/x" is.
+            if (System.IO.Path.IsPathRooted(subPath))
+                throw new DirectoryNotFoundException($"Refusing to resolve rooted path outside backend root: {subPath}");
+
+            // Normalize separators and trim leading/trailing separators, then reject
+            // any ".." segment. Path.Combine does not collapse "..", so a segment of
+            // ".." would resolve above m_path; rejecting it (rather than relying on a
+            // post-canonicalization check) keeps the intent explicit and cross-platform.
+            var sep = System.IO.Path.DirectorySeparatorChar;
+            var altSep = System.IO.Path.AltDirectorySeparatorChar;
+            var normalized = subPath.Replace(altSep, sep).Trim(sep);
+            var segments = normalized.Split(sep);
+            foreach (var segment in segments)
+                if (segment == "..")
+                    throw new DirectoryNotFoundException($"Refusing to resolve path containing a parent-directory segment ('..') outside backend root: {subPath}");
+
+            var combined = systemIO.PathCombine(m_path, normalized);
+
+            // Final containment guard: canonicalize both sides and verify the result
+            // remains under the backend root. This catches any remaining edge cases
+            // (e.g. future path shapes). Links are not resolved, so a link that is
+            // placed in the destination folder is followed, as it is for the root itself.
+            // The root is compared with a separator at the end, so a folder next to the
+            // root with a name that starts with the name of the root is not inside it.
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var fullCombined = systemIO.PathGetFullPath(combined);
+            var fullRoot = systemIO.PathGetFullPath(m_path).TrimEnd(sep, altSep);
+            if (!string.Equals(fullCombined.TrimEnd(sep, altSep), fullRoot, comparison) && !fullCombined.StartsWith(fullRoot + sep, comparison))
+                throw new DirectoryNotFoundException($"Refusing to resolve path outside backend root: {subPath}");
+
+            return combined;
+        }
+
+        /// <inheritdoc />
+        public async IAsyncEnumerable<IFileEntry> ListAsync(string? path, [EnumeratorCancellation] CancellationToken cancelToken)
+        {
+            PreAuthenticate();
+
+            // Resolve the folder to list: the backend root when path is null/empty,
+            // otherwise the subfolder joined onto the backend root. ResolveContainedPath
+            // constrains the result to remain within the backend root (rejecting ".."
+            // and absolute paths) so a caller-supplied or backend-supplied name cannot
+            // list outside the configured destination.
+            var listPath = ResolveContainedPath(path);
+
+            var res = await Utility.Utility.WithTimeout(m_timeouts.ListTimeout, cancelToken, _ =>
+            {
+                if (!systemIO.DirectoryExists(new PathString(m_path)))
+                    throw new FolderMissingException(Strings.FileBackend.FolderMissingError(m_path));
+                if (!systemIO.DirectoryExists(new PathString(listPath)))
+                    throw new FolderMissingException(Strings.FileBackend.FolderMissingError(listPath));
+
+                return ReadFolder(listPath);
+            }).ConfigureAwait(false);
+
+            foreach (var entry in res)
+                yield return entry;
+        }
+
+        /// <inheritdoc />
+        public Task<IFileEntry?> GetEntryAsync(string path, CancellationToken cancellationToken)
+        {
+            PreAuthenticate();
+
+            if (!systemIO.DirectoryExists(new PathString(m_path)))
+                throw new FolderMissingException(Strings.FileBackend.FolderMissingError(m_path));
+
+            // ResolveContainedPath constrains the result to remain within the backend
+            // root (rejecting ".." and absolute paths) so a caller-supplied or
+            // backend-supplied name cannot stat outside the configured destination.
+            var fullPath = ResolveContainedPath(SanitizeFilename(path));
+
+            if (systemIO.FileExists(new PathString(fullPath)))
+            {
+                var fi = new FileInfo(fullPath);
+                return Task.FromResult<IFileEntry?>(new FileEntry(SanitizeFilename(fi.Name), fi.Length, fi.LastAccessTime, fi.LastWriteTime, false, (fi.Attributes & System.IO.FileAttributes.Archive) != 0));
+            }
+
+            if (systemIO.DirectoryExists(new PathString(fullPath)))
+            {
+                var di = new DirectoryInfo(fullPath);
+                return Task.FromResult<IFileEntry?>(new FileEntry(SanitizeFilename(di.Name), 0, di.LastAccessTime, di.LastWriteTime, true, false));
+            }
+
+            return Task.FromResult<IFileEntry?>(null);
+        }
+
 #if DEBUG_RETRY
-        private static Random random = new Random();
+        /// <inheritdoc />
         public async Task Put(string remotename, System.IO.Stream stream, CancellationToken cancelToken)
         {
             try
             {
-                using(System.IO.FileStream writestream = systemIO.FileCreate(GetRemoteName(remotename)))
+                using(var writestream = systemIO.FileCreate(GetRemoteName(remotename)))
                 {
-                    if (random.NextDouble() > 0.6666)
+                    if (Random.Shared.NextDouble() > 0.6666)
                         throw new Exception("Random upload failure");
                     await Utility.Utility.CopyStreamAsync(stream, writestream, cancelToken).ConfigureAwait(false);
                 }
@@ -196,14 +439,15 @@ namespace Duplicati.Library.Backend
 
         }
 #else
+        /// <inheritdoc />
         public async Task PutAsync(string targetFilename, Stream sourceStream, CancellationToken cancelToken)
         {
             try
             {
                 string targetFilePath = GetRemoteName(targetFilename);
                 long copiedBytes = 0;
-                using (var targetStream = systemIO.FileCreate(targetFilePath))
-                using (var timeoutStream = targetStream.ObserveWriteTimeout(m_timeouts.ReadWriteTimeout))
+                using (var targetStream = systemIO.FileCreate(new PathString(targetFilePath)))
+                using (var timeoutStream = targetStream.ObserveWriteTimeout(m_timeouts.ReadWriteTimeout, false, TimeoutMode.Call))
                     copiedBytes = await Utility.Utility.CopyStreamAsync(sourceStream, timeoutStream, true, cancelToken).ConfigureAwait(false);
 
                 VerifyMatchingSize(targetFilePath, sourceStream, copiedBytes);
@@ -217,13 +461,51 @@ namespace Duplicati.Library.Backend
         }
 #endif
 
+        /// <inheritdoc />
+        public async Task PutAsync(string targetFilename, Stream sourceStream, DateTime lastModifiedUtc, CancellationToken cancelToken)
+        {
+            await PutAsync(targetFilename, sourceStream, cancelToken).ConfigureAwait(false);
+            try
+            {
+                systemIO.FileSetLastWriteTimeUtc(new PathString(GetRemoteName(targetFilename)), lastModifiedUtc.Kind == DateTimeKind.Local ? lastModifiedUtc.ToUniversalTime() : lastModifiedUtc);
+            }
+            catch (Exception ex)
+            {
+                MapException(ex);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Opens a remote file for reading within the read-write timeout. A share can stop answering
+        /// while the file is opened, which on a WebDAV drive is also when the file is downloaded.
+        /// </summary>
+        /// <param name="remotename">The remote filename</param>
+        /// <param name="cancelToken">The cancellation token</param>
+        /// <returns>The opened file</returns>
+        private async Task<Stream> OpenReadWithTimeoutAsync(string remotename, CancellationToken cancelToken)
+        {
+            var open = Task.Run(() => (Stream)systemIO.FileOpenRead(new PathString(GetRemoteName(remotename))));
+            try
+            {
+                return await Utility.Utility.WithTimeout(m_timeouts.ReadWriteTimeout, cancelToken, _ => open).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+            {
+                // The open is left to finish on its own; close the file if it does
+                _ = open.ContinueWith(t => t.Result.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
+                throw;
+            }
+        }
+
+        /// <inheritdoc />
         public async Task GetAsync(string remotename, Stream stream, CancellationToken cancelToken)
         {
             try
             {
                 // FileOpenRead has flags System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.Read
-                using (var readstream = systemIO.FileOpenRead(GetRemoteName(remotename)))
-                using (var timeoutStream = readstream.ObserveReadTimeout(m_timeouts.ReadWriteTimeout))
+                using (var readstream = await OpenReadWithTimeoutAsync(remotename, cancelToken).ConfigureAwait(false))
+                using (var timeoutStream = readstream.ObserveReadTimeout(m_timeouts.ReadWriteTimeout, false, TimeoutMode.Call))
                     await Utility.Utility.CopyStreamAsync(timeoutStream, stream, true, cancelToken).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -234,6 +516,7 @@ namespace Duplicati.Library.Backend
 
         }
 
+        /// <inheritdoc />
         public Task PutAsync(string targetFilename, string sourceFilePath, CancellationToken cancelToken)
         {
             try
@@ -241,19 +524,19 @@ namespace Duplicati.Library.Backend
                 string targetFilePath = GetRemoteName(targetFilename);
                 if (m_moveFile)
                 {
-                    if (systemIO.FileExists(targetFilePath))
-                        systemIO.FileDelete(targetFilePath);
+                    if (systemIO.FileExists(new PathString(targetFilePath)))
+                        systemIO.FileDelete(new PathString(targetFilePath));
 
                     var sourceFileInfo = new FileInfo(sourceFilePath);
                     var sourceFileLength = sourceFileInfo.Exists ? (long?)sourceFileInfo.Length : null;
 
-                    systemIO.FileMove(sourceFilePath, targetFilePath);
+                    systemIO.FileMove(new PathString(sourceFilePath), new PathString(targetFilePath));
                     if (m_verifyDestinationLength)
                         VerifyMatchingSize(targetFilePath, null, sourceFileLength);
                 }
                 else
                 {
-                    systemIO.FileCopy(sourceFilePath, targetFilePath, true);
+                    systemIO.FileCopy(new PathString(sourceFilePath), new PathString(targetFilePath), true);
                     if (m_verifyDestinationLength)
                         VerifyMatchingSize(targetFilePath, sourceFilePath);
                 }
@@ -268,11 +551,14 @@ namespace Duplicati.Library.Backend
 
         }
 
+        /// <inheritdoc />
         public Task GetAsync(string remotename, string filename, CancellationToken cancelToken)
         {
             try
             {
-                systemIO.FileCopy(GetRemoteName(remotename), filename, true);
+                var source = GetRemoteName(remotename);
+                if (!m_hardlinkGet || !TryCreateHardLink(source, filename))
+                    systemIO.FileCopy(new PathString(source), new PathString(filename), true);
                 return Task.CompletedTask;
             }
             catch (Exception ex)
@@ -282,13 +568,60 @@ namespace Duplicati.Library.Backend
             }
         }
 
+        /// <summary>
+        /// Replaces the target file with a hard link to the source file.
+        /// </summary>
+        /// <param name="source">The stored file</param>
+        /// <param name="target">The file to replace with the link</param>
+        /// <returns>True if the link was created; false if the caller should copy instead</returns>
+        private bool TryCreateHardLink(string source, string target)
+        {
+            try
+            {
+                // Neither CreateHardLink nor link() overwrites an existing file
+                if (systemIO.FileExists(new PathString(target)))
+                    systemIO.FileDelete(new PathString(target));
+
+                var created = OperatingSystem.IsWindows()
+                    ? CreateHardLinkW(target, source, IntPtr.Zero)
+                    : Mono.Unix.Native.Syscall.link(source, target) == 0;
+
+                if (!created)
+                    Logging.Log.WriteVerboseMessage(LOGTAG, "HardLinkFailed", null, "Could not link {0} to {1}, copying it instead", target, source);
+                return created;
+            }
+            catch (Exception ex)
+            {
+                Logging.Log.WriteVerboseMessage(LOGTAG, "HardLinkFailed", ex, "Could not link {0} to {1}, copying it instead", target, source);
+                return false;
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        private static extern bool CreateHardLinkW(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
+
+        /// <inheritdoc />
         public async Task DeleteAsync(string remotename, CancellationToken cancelToken)
         {
             await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, _
-                => systemIO.FileDelete(GetRemoteName(remotename))
+                => systemIO.FileDelete(new PathString(GetRemoteName(remotename)))
             ).ConfigureAwait(false);
         }
 
+        /// <inheritdoc />
+        public async Task<IFileEntry?> GetFileInfoAsync(string remotename, CancellationToken cancelToken)
+            => await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, _ =>
+            {
+                var path = GetRemoteName(remotename);
+                if (!systemIO.FileExists(new PathString(path)))
+                    return (IFileEntry?)null;
+
+                var fi = new FileInfo(path);
+                return new FileEntry(remotename, fi.Length, fi.LastAccessTime, fi.LastWriteTime, false, (fi.Attributes & System.IO.FileAttributes.Archive) != 0);
+            }).ConfigureAwait(false);
+
+        /// <inheritdoc />
         public IList<ICommandLineArgument> SupportedCommands
         {
             get
@@ -304,7 +637,9 @@ namespace Duplicati.Library.Backend
                     new CommandLineArgument(OPTION_DESTINATION_MARKER, CommandLineArgument.ArgumentType.String, Strings.FileBackend.AlternateDestinationMarkerShort, Strings.FileBackend.AlternateDestinationMarkerLong(OPTION_ALTERNATE_PATHS)),
                     new CommandLineArgument(OPTION_ALTERNATE_PATHS, CommandLineArgument.ArgumentType.Path, Strings.FileBackend.AlternateTargetPathsShort, Strings.FileBackend.AlternateTargetPathsLong(OPTION_DESTINATION_MARKER, System.IO.Path.PathSeparator)),
                     new CommandLineArgument(OPTION_MOVE_FILE, CommandLineArgument.ArgumentType.Boolean, Strings.FileBackend.UseMoveForPutShort, Strings.FileBackend.UseMoveForPutLong),
+                    new CommandLineArgument(OPTION_HARDLINK_GET, CommandLineArgument.ArgumentType.Boolean, Strings.FileBackend.UseHardlinkForGetShort, Strings.FileBackend.UseHardlinkForGetLong),
                     new CommandLineArgument(OPTION_DISABLE_LENGTH_VERIFICATION, CommandLineArgument.ArgumentType.Boolean, Strings.FileBackend.DisableLengthVerificationShort, Strings.FileBackend.DisableLengthVerificationLong),
+                    new CommandLineArgument(OPTION_DISABLE_FILENAME_SANITIZATION, CommandLineArgument.ArgumentType.Boolean, Strings.FileBackend.DisableFilenameSanitizationShort, Strings.FileBackend.DisableFilenameSanitizationLong),
                     .. TimeoutOptionsHelper.GetOptions()
                 ]);
 
@@ -312,18 +647,23 @@ namespace Duplicati.Library.Backend
             }
         }
 
+        /// <inheritdoc />
         public string Description => Strings.FileBackend.Description;
 
-        public Task TestAsync(CancellationToken cancelToken)
-            => this.TestListAsync(cancelToken);
+        /// <inheritdoc />
+        public Task TestAsync(bool alsoWrite, CancellationToken cancelToken)
+            => this.TestBackendAsync(alsoWrite, cancelToken);
 
+        /// <inheritdoc />
         public async Task CreateFolderAsync(CancellationToken cancelToken)
         {
-            if (systemIO.DirectoryExists(m_path))
+            if (systemIO.DirectoryExists(new PathString(m_path)))
                 throw new FolderAreadyExistedException();
+            if (systemIO.FileExists(new PathString(Path.TrimEndingDirectorySeparator(m_path))))
+                throw new FolderIsAFileException();
 
             await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancelToken, _
-                => systemIO.DirectoryCreate(m_path)
+                => systemIO.DirectoryCreate(new PathString(m_path))
             ).ConfigureAwait(false);
         }
 
@@ -331,6 +671,7 @@ namespace Duplicati.Library.Backend
 
         #region IDisposable Members
 
+        /// <inheritdoc />
         public void Dispose()
         {
             m_username = null;
@@ -339,6 +680,10 @@ namespace Duplicati.Library.Backend
 
         #endregion
 
+        /// <summary>
+        /// Maps System.IO exceptions to Duplicati specific exceptions.
+        /// </summary>
+        /// <param name="ex">The exception to map.</param>
         private static void MapException(Exception ex)
         {
             if (ex is DirectoryNotFoundException)
@@ -347,117 +692,81 @@ namespace Duplicati.Library.Backend
                 throw new FileMissingException(Strings.FileBackend.FileNotFoundError(ex.Message), ex);
         }
 
-        private DriveInfo? GetDrive()
+        /// <inheritdoc />
+        public virtual Task<IQuotaInfo?> GetQuotaInfoAsync(CancellationToken cancelToken)
         {
-            string root;
-            if (!OperatingSystem.IsWindows())
-            {
-                string path = Util.AppendDirSeparator(systemIO.PathGetFullPath(m_path));
-
-                // If the built-in .NET DriveInfo works, use it
-                try { return new DriveInfo(path); }
-                catch { }
-
-                root = "/";
-
-                //Find longest common prefix from mounted devices
-                //TODO: Can trick this with symlinks, where the symlink is on one mounted volume,
-                // and the actual storage is on another
-                foreach (var di in DriveInfo.GetDrives())
-                    if (path.StartsWith(Util.AppendDirSeparator(di.Name), StringComparison.Ordinal) && di.Name.Length > root.Length)
-                        root = di.Name;
-            }
-            else
-            {
-                root = systemIO.GetPathRoot(m_path);
-            }
-
-            // On Windows, DriveInfo is only valid for lettered drives. (e.g., not for UNC paths and shares)
-            // So only attempt to get it if we aren't on Windows or if the root starts with a letter.
-            if (!OperatingSystem.IsWindows() || (root.Length > 0 && char.IsLetter(root[0])))
-            {
-                try
-                {
-                    return new DriveInfo(root);
-                }
-                catch (ArgumentException)
-                {
-                    // If there was a problem, fall back to returning null
-                }
-            }
-
-            return null;
-        }
-
-        public Task<IQuotaInfo?> GetQuotaInfoAsync(CancellationToken cancelToken)
-        {
-            var driveInfo = this.GetDrive();
-            if (driveInfo != null)
-            {
-                // Check that the total space is above 0, because Mono sometimes reports 0 for unknown file systems
-                // If the drive actually has a total size of 0, this should be obvious immediately due to write errors
-                if (driveInfo.TotalSize > 0)
-                {
-                    return Task.FromResult<IQuotaInfo?>(new QuotaInfo(driveInfo.TotalSize, driveInfo.AvailableFreeSpace));
-                }
-            }
-
-            if (OperatingSystem.IsWindows())
-            {
-                // If we can't get the DriveInfo on Windows, fallback to GetFreeDiskSpaceEx
-                // https://stackoverflow.com/questions/2050343/programmatically-determining-space-available-from-unc-path
-                return Task.FromResult<IQuotaInfo?>(GetDiskFreeSpace(m_path));
-            }
+            var spaceInfo = Utility.Utility.GetFreeSpaceForPath(m_path);
+            if (spaceInfo != null)
+                return Task.FromResult<IQuotaInfo?>(new QuotaInfo(spaceInfo.Value.TotalSpace, spaceInfo.Value.FreeSpace));
 
             return Task.FromResult<IQuotaInfo?>(null);
         }
 
+        /// <inheritdoc />
         public Task<string[]> GetDNSNamesAsync(CancellationToken cancelToken) => Task.FromResult(Array.Empty<string>());
 
+        /// <inheritdoc />
         public Task RenameAsync(string oldname, string newname, CancellationToken cancellationToken)
         {
             var source = GetRemoteName(oldname);
             var target = GetRemoteName(newname);
-            if (systemIO.FileExists(target))
-                systemIO.FileDelete(target);
-            systemIO.FileMove(source, target);
+            if (systemIO.FileExists(new PathString(target)))
+                systemIO.FileDelete(new PathString(target));
+            systemIO.FileMove(new PathString(source), new PathString(target));
 
             return Task.CompletedTask;
         }
 
+        /// <inheritdoc />
+        public async Task CreateHardLinkAsync(string existingName, string targetName, CancellationToken cancellationToken)
+        {
+            PreAuthenticate();
+
+            if (!systemIO.DirectoryExists(new PathString(m_path)))
+                throw new FolderMissingException(Strings.FileBackend.FolderMissingError(m_path));
+
+            // Both names come from the caller and are resolved under the backend root, so
+            // a link can neither read from nor write to a place outside the destination.
+            var source = ResolveContainedPath(SanitizeFilename(existingName));
+            var target = ResolveContainedPath(SanitizeFilename(targetName));
+
+            try
+            {
+                await Utility.Utility.WithTimeout(m_timeouts.ShortTimeout, cancellationToken, _
+                    => systemIO.FileCreateHardLink(new PathString(source), new PathString(target))
+                ).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                MapException(ex);
+                throw;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task DeleteFolderRecursiveAsync(string path, CancellationToken cancellationToken)
+        {
+            PreAuthenticate();
+
+            if (string.IsNullOrWhiteSpace(path))
+                throw new ArgumentException("Refusing to delete the backend root folder", nameof(path));
+
+            var folder = ResolveContainedPath(SanitizeFilename(path));
+            if (string.Equals(systemIO.PathGetFullPath(folder).TrimEnd(System.IO.Path.DirectorySeparatorChar), systemIO.PathGetFullPath(m_path).TrimEnd(System.IO.Path.DirectorySeparatorChar), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new ArgumentException("Refusing to delete the backend root folder", nameof(path));
+            if (!systemIO.DirectoryExists(new PathString(folder)))
+                return;
+
+            await Utility.Utility.WithTimeout(m_timeouts.ListTimeout, cancellationToken, _
+                => systemIO.DirectoryDelete(new PathString(folder), true)
+            ).ConfigureAwait(false);
+        }
+
         /// <summary>
-        /// Get the disk free space using the Win32 API's GetDiskFreeSpaceEx function.
+        /// Verifies that the target file size matches the source file size.
         /// </summary>
-        /// <param name="directory">Directory</param>
-        /// <returns>Quota info</returns>
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        [SupportedOSPlatform("windows")]
-        public static QuotaInfo? GetDiskFreeSpace(string directory)
-        {
-            ulong available;
-            ulong total;
-            if (WindowsDriveHelper.GetDiskFreeSpaceEx(directory, out available, out total, out _))
-            {
-                return new QuotaInfo((long)total, (long)available);
-            }
-            else
-            {
-                return null;
-            }
-        }
-
-        [SupportedOSPlatform("windows")]
-        private static class WindowsDriveHelper
-        {
-            [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-            [return: MarshalAs(UnmanagedType.Bool)]
-            public static extern bool GetDiskFreeSpaceEx(
-                string lpDirectoryName,
-                out ulong lpFreeBytesAvailable,
-                out ulong lpTotalNumberOfBytes,
-                out ulong lpTotalNumberOfFreeBytes);
-        }
-
+        /// <param name="targetFilePath">The path to the target file</param>
+        /// <param name="sourceFilePath"> The path to the source file</param>
         private static void VerifyMatchingSize(string targetFilePath, string sourceFilePath)
         {
             try
@@ -480,6 +789,12 @@ namespace Duplicati.Library.Backend
             }
         }
 
+        /// <summary>
+        /// Verifies that the target file size matches the source stream length or expected length.
+        /// </summary>
+        /// <param name="targetFilePath">The path to the target file</param>
+        /// <param name="sourceStream">The source stream to check the length against</param>
+        /// <param name="expectedLength">The expected length of the file</param>
         private static void VerifyMatchingSize(string targetFilePath, Stream? sourceStream, long? expectedLength)
         {
             try

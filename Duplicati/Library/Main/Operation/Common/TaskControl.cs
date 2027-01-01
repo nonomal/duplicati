@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -39,7 +39,7 @@ namespace Duplicati.Library.Main.Operation.Common
         /// Gets the progress state, waiting if the state is paused, throws if terminated
         /// </summary>
         /// <returns><c>true</c> if the progress should continue, <c>false</c> if it should stop</returns>
-        Task<bool> ProgressRendevouz();
+        Task<bool> ProgressRendevouzAsync();
 
         /// <summary>
         /// A cancellation token that can be used to monitor transfer abort
@@ -50,14 +50,19 @@ namespace Duplicati.Library.Main.Operation.Common
         /// Gets the transfer state, waiting if the state is paused, throws if terminated
         /// </summary>
         /// <returns><c>true</c> if the transfer should continue, <c>false</c> if it should stop</returns>
-        Task<bool> TransferRendevouz();
+        Task<bool> TransferRendevouzAsync();
+
+        /// <summary>
+        /// A cancellation token that can be used to monitor stop requests
+        /// </summary>
+        CancellationToken StopToken { get; }
 
 #if DEBUG
         /// <summary>
         /// Callback for testing the task control
         /// </summary>
         /// <param name="path">The path being processed</param>
-        Action<string> TestMethodCallback { get; set; }
+        Action<string>? TestMethodCallback { get; set; }
 #endif
 
     }
@@ -143,6 +148,11 @@ namespace Duplicati.Library.Main.Operation.Common
         private readonly CancellationTokenSource m_transferTcs = new();
 
         /// <summary>
+        /// Cancellation token source that is cancelled if the operation is stopped
+        /// </summary>
+        private readonly CancellationTokenSource m_stopTcs = new CancellationTokenSource();
+
+        /// <summary>
         /// The control lock instance
         /// </summary>
         private readonly object m_lock = new object();
@@ -168,6 +178,11 @@ namespace Duplicati.Library.Main.Operation.Common
         public CancellationToken TransferToken => m_transferTcs.Token;
 
         /// <summary>
+        /// A cancellation token that is cancelled if the operation is stopped
+        /// </summary>
+        public CancellationToken StopToken => m_stopTcs.Token;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="Duplicati.Library.Main.Operation.Common.TaskControl"/> class.
         /// </summary>
         public TaskControl()
@@ -179,7 +194,7 @@ namespace Duplicati.Library.Main.Operation.Common
         /// Gets the progress state, waiting if the state is paused
         /// </summary>
         /// <returns><c>true</c> if the progress should continue, <c>false</c> if it should stop</returns>
-        public async Task<bool> ProgressRendevouz()
+        public async Task<bool> ProgressRendevouzAsync()
         {
             var res = await m_progress.Task.ConfigureAwait(false);
             lock (m_lock)
@@ -191,7 +206,7 @@ namespace Duplicati.Library.Main.Operation.Common
         /// Gets the transfer state, waiting if the state is paused
         /// </summary>
         /// <returns><c>true</c> if the transfer should continue, <c>false</c> if it should stop</returns>
-        public async Task<bool> TransferRendevouz()
+        public async Task<bool> TransferRendevouzAsync()
         {
             var res = await m_transfer.Task.ConfigureAwait(false);
             lock (m_lock)
@@ -269,6 +284,8 @@ namespace Duplicati.Library.Main.Operation.Common
                     m_transfer.SetResult(false);
                     m_transferstate = State.Stopped;
                 }
+
+                m_stopTcs.Cancel();
             }
         }
 
@@ -298,6 +315,8 @@ namespace Duplicati.Library.Main.Operation.Common
                     m_transferstate = State.Terminated;
                     m_transferTcs.Cancel();
                 }
+
+                m_stopTcs.Cancel();
             }
         }
 
@@ -309,7 +328,7 @@ namespace Duplicati.Library.Main.Operation.Common
 
 #if DEBUG
         /// <inheritdoc />
-        public Action<string> TestMethodCallback { get; set; }
+        public Action<string>? TestMethodCallback { get; set; }
 #endif
     }
 }

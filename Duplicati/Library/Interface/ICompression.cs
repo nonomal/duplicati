@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -68,14 +68,14 @@ namespace Duplicati.Library.Interface
         /// </summary>
         /// <param name="prefix">An optional prefix for limiting the files returned</param>
         /// <returns>All files in the archive, matching the prefix, if any</returns>
-        string[] ListFiles(string prefix);
+        string[] ListFiles(string? prefix);
 
         /// <summary>
         /// Returns all files in the archive, matching the prefix, if any.
         /// </summary>
         /// <param name="prefix">An optional prefix for limiting the files returned</param>
         /// <returns>All files in the archive, matching the prefix, if any</returns>
-        IEnumerable<KeyValuePair<string, long>> ListFilesWithSize(string prefix);
+        IEnumerable<KeyValuePair<string, long>> ListFilesWithSize(string? prefix);
 
         /// <summary>
         /// Returns a stream with data from the given file in archive.
@@ -83,7 +83,7 @@ namespace Duplicati.Library.Interface
         /// <param name="file">The file to read the data from</param>
         /// <returns>A stream with data from the given file</returns>
         /// <remarks>This method has slightly strange logic, in that it will return a null value if the file does not exist, instead of throwing an exception</remarks>
-        System.IO.Stream OpenRead(string file);
+        System.IO.Stream? OpenRead(string file);
 
         /// <summary>
         /// Returns the last modification time for the file
@@ -98,6 +98,14 @@ namespace Duplicati.Library.Interface
         /// <param name="file">The name of the file to examine</param>
         /// <returns>True if the file exists, false otherwise</returns>
         bool FileExists(string file);
+
+        /// <summary>
+        /// Returns how a file was stored, so it can be copied into another archive the same way
+        /// </summary>
+        /// <param name="file">The name of the file to examine</param>
+        /// <returns><see cref="CompressionHint.Noncompressible"/> if the file was stored without compression,
+        /// <see cref="CompressionHint.Compressible"/> if it was compressed, and <see cref="CompressionHint.Default"/> if the archive cannot tell</returns>
+        CompressionHint GetCompressionHint(string file) => CompressionHint.Default;
     }
 
     public interface IArchiveWriter
@@ -130,6 +138,12 @@ namespace Duplicati.Library.Interface
     /// </summary>
     public interface ICompression : IDynamicModule, IDisposable, IArchiveReader, IArchiveWriter
     {
+        /// <summary>
+        /// The internal option that tells a module the name of the archive it reads, for log messages.
+        /// The module itself only gets a stream, usually of a temporary file. Not set by the user.
+        /// </summary>
+        const string ARCHIVE_NAME_OPTION = "internal-archive-name";
+
         /// <summary>
         /// The total size of the archive.
         /// </summary>

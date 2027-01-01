@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -35,7 +35,7 @@ namespace Duplicati.Library.Utility
         /// </summary>
         /// <param name="datestring">The time interval string</param>
         /// <returns>The calculated TimeSpan</returns>
-        public static TimeSpan ParseTimeSpan(string datestring)
+        public static TimeSpan ParseTimeSpan(string? datestring)
             => ParseTimeSpan(datestring, false);
 
         /// <summary>
@@ -44,7 +44,7 @@ namespace Duplicati.Library.Utility
         /// <param name="datestring">The time interval string</param>
         /// <param name="negate">True if the interval should be negated from the input</param>
         /// <returns>The calculated TimeSpan</returns>
-        public static TimeSpan ParseTimeSpan(string datestring, bool negate)
+        public static TimeSpan ParseTimeSpan(string? datestring, bool negate)
         {
             var multiplier = negate ? -1 : 1;
             var offset = TimeSpan.Zero;
@@ -91,7 +91,7 @@ namespace Duplicati.Library.Utility
         /// <summary>
         /// Matches a time interval string
         /// </summary>
-        private static readonly Regex _timeIntervalRegex = new Regex(@"^(\d+[smhDWMY])+$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex _timeIntervalRegex = new Regex(@"^\s*(\d+\s*[smhDWMY]\s*)+$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         /// <summary>
         /// Parses a time interval string and returns a DateTime object
@@ -100,7 +100,7 @@ namespace Duplicati.Library.Utility
         /// <param name="offset">>The base time to add the interval to</param>
         /// <returns>The calculated DateTime</returns>
         /// <remarks>Note: The offset is assumed to be in local time if unspecified</remarks>
-        public static DateTime ParseTimeInterval(string datestring, DateTime offset)
+        public static DateTime ParseTimeInterval(string? datestring, DateTime offset)
             => ParseTimeInterval(datestring, offset, false);
 
         /// <summary>
@@ -111,10 +111,16 @@ namespace Duplicati.Library.Utility
         /// <param name="negate">True if the interval should be subtracted</param>
         /// <returns>>The calculated DateTime</returns>
         /// <remarks>Note: The offset is assumed to be in local time if unspecified</remarks>
-        public static DateTime ParseTimeInterval(string datestring, DateTime offset, bool negate)
+        public static DateTime ParseTimeInterval(string? datestring, DateTime offset, bool negate)
         {
             if (string.IsNullOrEmpty(datestring))
                 return offset;
+
+            // ParseTimeSpan trims each part of an interval, so an option value with
+            // surrounding whitespace reaches this method and has to be read the same way.
+            // The interval regex allows the whitespace, but TryDeserializeDateTime below
+            // is a TryParseExact and rejects a serialized date that still carries it
+            datestring = datestring.Trim();
 
             if (offset.Kind == DateTimeKind.Unspecified)
                 offset = new DateTime(offset.Ticks, DateTimeKind.Local);
@@ -175,7 +181,7 @@ namespace Duplicati.Library.Utility
         /// Parses a time interval string with a timezone offset, retaining the local time
         /// </summary>
         /// <param name="datestring">The repeating interval string</param>
-        /// <param name="offset">The base time to add the interval to</param>
+        /// <param name="rawoffset">The base time to add the interval to</param>
         /// <param name="timeZoneInfo">The timezone to use for the calculation</param>
         /// <param name="negate">True if the interval should be subtracted</param>
         /// <returns>The calculated time</returns>
@@ -184,7 +190,11 @@ namespace Duplicati.Library.Utility
             if (string.IsNullOrEmpty(datestring))
                 return rawoffset;
 
-            var result = new DateTimeOffset(rawoffset.Kind == DateTimeKind.Local ? rawoffset.ToUniversalTime() : rawoffset, TimeSpan.Zero);
+            datestring = datestring.Trim();
+
+            // Months and years are counted on the calendar of the timezone, as the date there can
+            // be in another month than the UTC date
+            var result = TimeZoneInfo.ConvertTime(new DateTimeOffset(rawoffset.Kind == DateTimeKind.Local ? rawoffset.ToUniversalTime() : rawoffset, TimeSpan.Zero), timeZoneInfo);
 
             int multiplier = negate ? -1 : 1;
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -29,28 +29,28 @@ namespace ReleaseBuilder;
 class Program
 {
     /// <summary>
-    /// The supported build packages
+    /// The build packages that are produced when no targets are requested
     /// </summary>
-    public static readonly IReadOnlyList<PackageTarget> SupportedPackageTargets = new[] {
+    public static readonly IReadOnlyList<PackageTarget> DefaultPackageTargets = new[] {
         "win-x64-gui.zip",
         "win-x64-gui.msi",
-        "win-x86-gui.zip",
-        "win-x86-gui.msi",
         "win-arm64-gui.zip",
         "win-arm64-gui.msi",
-        "win-x64-agent.msi", // Missing window service support
-        "win-arm64-agent.msi", // Missing window service support
+        "win-x64-agent.msi",
+        "win-arm64-agent.msi",
         "win-x64-agent.zip",
         "win-arm64-agent.zip",
 
         "linux-x64-gui.zip",
         "linux-x64-gui.deb",
         "linux-x64-gui.rpm",
+        "linux-x64-gui.appimage",
         "linux-x64-cli.zip",
         "linux-x64-cli.deb",
         "linux-x64-cli.rpm",
         "linux-x64-cli.docker",
-        // "linux-x64-cli.spk", // Need to add new integration with DSM WebUI
+        "linux-x64-cli.spk",
+        "linux-x64-cli.qpkg",
         "linux-x64-agent.zip",
         "linux-x64-agent.deb",
         "linux-x64-agent.rpm",
@@ -58,37 +58,61 @@ class Program
 
         "linux-arm7-gui.zip",
         "linux-arm7-gui.deb",
+        "linux-arm7-gui.appimage",
         "linux-arm7-cli.zip",
         "linux-arm7-cli.deb",
         "linux-arm7-cli.docker",
+        "linux-arm7-cli.spk",
+        "linux-arm7-cli.qpkg",
         "linux-arm7-agent.zip",
         "linux-arm7-agent.deb",
 
         "linux-arm64-gui.zip",
         "linux-arm64-gui.deb",
         "linux-arm64-gui.rpm",
+        "linux-arm64-gui.appimage",
         "linux-arm64-cli.zip",
         "linux-arm64-cli.deb",
         "linux-arm64-cli.rpm",
         "linux-arm64-cli.docker",
-        // "linux-arm64-cli.spk",  // Need to add new integration with DSM WebUI
+        "linux-arm64-cli.spk",
+        "linux-arm64-cli.qpkg",
         "linux-arm64-agent.zip",
         "linux-arm64-agent.deb",
         "linux-arm64-agent.rpm",
         "linux-arm64-agent.docker",
 
-        "osx-x64-gui.dmg",
-        "osx-x64-gui.pkg",
-        "osx-x64-agent.pkg",
-        "osx-x64-cli.pkg",
-        "osx-arm64-gui.dmg",
-        "osx-arm64-gui.pkg",
-        "osx-arm64-agent.pkg",
-        "osx-arm64-cli.pkg",
+        "macos-x64-gui.dmg",
+        "macos-x64-gui.pkg",
+        "macos-x64-agent.pkg",
+        "macos-x64-cli.pkg",
+        "macos-arm64-gui.dmg",
+        "macos-arm64-gui.pkg",
+        "macos-arm64-agent.pkg",
+        "macos-arm64-cli.pkg",
     }
     .Select(x => PackageTarget.ParsePackageId(x))
     .Distinct()
     .ToList();
+
+    /// <summary>
+    /// The build packages that can be requested explicitly but are not built by default
+    /// </summary>
+    public static readonly IReadOnlyList<PackageTarget> OptionalPackageTargets = new[] {
+        "win-x86-gui.zip",
+        "win-x86-gui.msi",
+    }
+    .Select(x => PackageTarget.ParsePackageId(x))
+    .Distinct()
+    .ToList();
+
+    /// <summary>
+    /// All supported build packages, both default and optional
+    /// </summary>
+    public static readonly IReadOnlyList<PackageTarget> SupportedPackageTargets = DefaultPackageTargets
+        .Concat(OptionalPackageTargets)
+        .Distinct()
+        .ToList();
 
     /// <summary>
     /// The return code of the application; shared state
@@ -104,11 +128,13 @@ class Program
     {
         try
         {
-            ReturnCode = await new RootCommand("Build tool for Duplicati")
+            var rootCommand = new RootCommand("Build tool for Duplicati")
             {
                 Build.Command.Create(),
                 CreateKey.Command.Create(),
-            }.InvokeAsync(args);
+            };
+
+            ReturnCode = await rootCommand.Parse(args).InvokeAsync();
         }
         catch (Exception ex)
         {

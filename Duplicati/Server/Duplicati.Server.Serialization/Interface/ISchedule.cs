@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -35,7 +35,7 @@ namespace Duplicati.Server.Serialization.Interface
         /// <summary>
         /// The tags that this schedule affects
         /// </summary>
-        string[] Tags { get; set; }
+        string[]? Tags { get; set; }
         /// <summary>
         /// The time this schedule is based on
         /// </summary>
@@ -43,7 +43,7 @@ namespace Duplicati.Server.Serialization.Interface
         /// <summary>
         /// How often the backup is repeated
         /// </summary>
-        string Repeat { get; set; }
+        string? Repeat { get; set; }
         /// <summary>
         /// The time this schedule was last executed
         /// </summary>
@@ -52,11 +52,11 @@ namespace Duplicati.Server.Serialization.Interface
         /// <summary>
         /// The rule that is parsed to figure out when to run this backup next time
         /// </summary>
-        string Rule { get; set; }
+        string? Rule { get; set; }
         /// <summary>
         /// The days that the backup is allowed to run
         /// </summary>
-        DayOfWeek[] AllowedDays { get; set; }
+        DayOfWeek[]? AllowedDays { get; set; }
     }
 }
 

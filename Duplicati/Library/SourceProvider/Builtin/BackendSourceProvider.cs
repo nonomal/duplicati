@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -28,7 +28,8 @@ namespace Duplicati.Library.SourceProvider;
 /// </summary>
 /// <param name="backend">The backend to wrap</param>
 /// <param name="mountedPath">The path to mount the backend</param>
-public class BackendSourceProvider(IFolderEnabledBackend backend, string mountedPath) : ISourceProvider, ISourceProviderModule
+/// <param name="url">The url the backend was created from</param>
+public class BackendSourceProvider(IFolderEnabledBackend backend, string mountedPath, string url) : ISourceProvider, ISourceProviderModule
 {
     /// <summary>
     /// The wrapped backend
@@ -40,6 +41,16 @@ public class BackendSourceProvider(IFolderEnabledBackend backend, string mounted
     /// </summary>
     public string MountedPath => mountedPath;
 
+    /// <summary>
+    /// The number of times a streamed download is started again after it fails or ends early
+    /// </summary>
+    public int ResumeAttempts { get; set; } = 5;
+
+    /// <summary>
+    /// The time to wait before a streamed download is started again
+    /// </summary>
+    public TimeSpan ResumeDelay { get; set; } = TimeSpan.FromSeconds(1);
+
     /// <inheritdoc/>
     public string Key => backend.ProtocolKey;
 
@@ -47,7 +58,53 @@ public class BackendSourceProvider(IFolderEnabledBackend backend, string mounted
     public string DisplayName => backend.DisplayName;
 
     /// <inheritdoc/>
+    public string Description => backend.Description;
+
+    /// <inheritdoc/>
     public IList<ICommandLineArgument> SupportedCommands => backend.SupportedCommands;
+
+    /// <inheritdoc />
+    public bool NeedsStoredMetadata => true;
+    /// <inheritdoc />
+    public bool NeedsCaseSensitiveFilters => backend.HasCaseSensitivePaths;
+
+    /// <summary>
+    /// The metadata key prefix used by this provider
+    /// </summary>
+    public const string METADATA_PREFIX = "backend:";
+
+    /// <summary>
+    /// The version of the metadata written to the entries
+    /// </summary>
+    public const string METADATA_VERSION = "1";
+
+    /// <summary>
+    /// The type written to the metadata of the root entry
+    /// </summary>
+    public const string METADATA_ROOT_TYPE = "BackendSourceProvider";
+
+    /// <summary>
+    /// The host suffix of the backend, if it is a known public server.
+    /// Private hostnames are not kept, so they do not end up in the metadata.
+    /// </summary>
+    private readonly string? hostSuffix = Utility.Utility.GuessHostSuffixSafe(url);
+
+    /// <summary>
+    /// Gets the minor metadata for the root entry, describing the wrapped backend
+    /// </summary>
+    /// <returns>The root metadata</returns>
+    internal Dictionary<string, string?> GetRootMetadata()
+        // The caller adds to the result, so it must be a new instance on each call
+        => new Dictionary<string, string?>()
+            {
+                { METADATA_PREFIX + "v", METADATA_VERSION },
+                { METADATA_PREFIX + "Type", METADATA_ROOT_TYPE },
+                { METADATA_PREFIX + "Name", backend.DisplayName },
+                { METADATA_PREFIX + "Protocol", backend.ProtocolKey },
+                { METADATA_PREFIX + "Host", hostSuffix },
+            }
+            .Where(kv => !string.IsNullOrEmpty(kv.Value))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
 
     /// <summary>
     /// The prepared root entry, if any
@@ -67,7 +124,7 @@ public class BackendSourceProvider(IFolderEnabledBackend backend, string mounted
         => new BackendSourceFileEntry(this, "", true, true, new DateTime(0), new DateTime(0), 0);
 
     /// <inheritdoc/>
-    public async Task Initialize(CancellationToken cancellationToken)
+    public async Task InitializeAsync(CancellationToken cancellationToken)
     {
         // Only allow a single intiiialization call
         if (Interlocked.Exchange(ref isInitialized, 1) != 0)
@@ -80,14 +137,30 @@ public class BackendSourceProvider(IFolderEnabledBackend backend, string mounted
     }
 
     /// <inheritdoc/>
-    public IAsyncEnumerable<ISourceProviderEntry> Enumerate(CancellationToken cancellationToken)
+    public Task TestAsync(CancellationToken cancellationToken)
+        => backend.TestAsync(false, cancellationToken);
+
+    /// <inheritdoc/>
+    public IAsyncEnumerable<ISourceProviderEntry> EnumerateAsync(CancellationToken cancellationToken)
         => new[] { Interlocked.Exchange(ref preparedRoot, null) ?? CreateRoot() }.ToAsyncEnumerable();
 
     /// <inheritdoc/>
-    public async Task<ISourceProviderEntry?> GetEntry(string path, bool isFolder, CancellationToken cancellationToken)
+    /// <remarks>
+    /// The path may be given as reported by <see cref="BackendSourceFileEntry.Path"/>,
+    /// that is, rooted or prefixed with the mount point. The backend is always
+    /// given the path relative to the mount point.
+    /// </remarks>
+    public async Task<ISourceProviderEntry?> GetEntryAsync(string path, bool isFolder, CancellationToken cancellationToken)
     {
-        var entry = await backend.GetEntryAsync(BackendSourceFileEntry.NormalizePathTo(path, '/'), cancellationToken).ConfigureAwait(false);
-        return entry == null ? null : BackendSourceFileEntry.FromFileEntry(this, path, entry);
+        var relativePath = path;
+        if (!string.IsNullOrEmpty(mountedPath) && relativePath.StartsWith(mountedPath, StringComparison.Ordinal))
+            relativePath = relativePath.Substring(mountedPath.Length);
+        relativePath = relativePath.TrimStart('/', '\\');
+
+        var entry = await backend.GetEntryAsync(BackendSourceFileEntry.NormalizePathTo(relativePath, '/'), cancellationToken).ConfigureAwait(false);
+        return entry == null
+            ? null
+            : new BackendSourceFileEntry(this, relativePath, entry.IsFolder, false, entry.Created, entry.LastModification, entry.Size);
     }
 
     /// <inheritdoc/>

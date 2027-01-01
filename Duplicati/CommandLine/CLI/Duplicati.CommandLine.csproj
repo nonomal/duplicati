@@ -1,11 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
     <Description>A commandline version of Duplicati</Description>
     <AssemblyName>Duplicati.CommandLine.Implementation</AssemblyName>
     <ApplicationIcon>TrayWarning.ico</ApplicationIcon>
-    <Copyright>Copyright © 2025 Team Duplicati, MIT license</Copyright>
+    <Copyright>Copyright © 2026 Team Duplicati, MIT license</Copyright>
   </PropertyGroup>
 
   <ItemGroup>
@@ -14,6 +15,7 @@
     <ProjectReference Include="..\..\Library\DynamicLoader\Duplicati.Library.DynamicLoader.csproj" />
     <ProjectReference Include="..\..\Library\Logging\Duplicati.Library.Logging.csproj" />
     <ProjectReference Include="..\..\Library\Main\Duplicati.Library.Main.csproj" />
+    <ProjectReference Include="..\..\Library\SourceProvider\DiskImage\Duplicati.Library.SourceProvider.DiskImage.csproj" />
     <ProjectReference Include="..\..\License\Duplicati.License.csproj" />
     <ProjectReference Include="..\BackendTool\Duplicati.CommandLine.BackendTool.csproj" />
     <ProjectReference Include="..\BackendTester\Duplicati.CommandLine.BackendTester.csproj" />
@@ -27,6 +29,10 @@
 
   <ItemGroup>
     <EmbeddedResource Include="help.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="StreamJsonRpc" Version="2.26.154" />
   </ItemGroup>
 
 </Project>

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,9 +19,9 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
 
 using System.Net.Http;
+using System.Threading;
 
 namespace Duplicati.Library.Utility;
 
@@ -36,7 +36,7 @@ public static class HttpClientHelper
     /// Reference to the HttpClientFactory instance so we can create specific clients
     /// when the singleton pattnern is not desirable.
     /// </summary>
-    private static IHttpClientFactory? _factory { get; set; }
+    private static IHttpClientFactory? _factory;
 
     /// <summary>
     /// Sets the factory reference.
@@ -45,6 +45,16 @@ public static class HttpClientHelper
     public static void Configure(IHttpClientFactory factory)
     {
         _factory = factory;
+    }
+
+    /// <summary>
+    /// Removes the factory reference, if it is still the configured one,
+    /// so clients are created without a factory once its owner is disposed.
+    /// </summary>
+    /// <param name="factory">The IHttpClientFactory instance that is no longer usable</param>
+    public static void Unconfigure(IHttpClientFactory factory)
+    {
+        Interlocked.CompareExchange(ref _factory, null, factory);
     }
 
     /// <summary>
@@ -71,14 +81,20 @@ public static class HttpClientHelper
     /// Configures the httphandler with the certificate validator, if needed.
     ///
     /// The parameters indicate if it should accept all certificates or only the ones specified in the
-    /// hashes array.
+    /// hashes array, and whether revocation check failures should be ignored.
     /// </summary>
     /// <param name="handler">The HttpClientHandler to be configured</param>
     /// <param name="acceptAllCertificates">If all certificates will be considered valid</param>
     /// <param name="acceptSpecificCertificateHashes">List of hashes of certificates that will be accepted</param>
-    public static void ConfigureHandlerCertificateValidator(HttpClientHandler handler, bool acceptAllCertificates, string[]? acceptSpecificCertificateHashes)
+    /// <param name="ignoreRevocationFailure">If revocation check failures (offline or unknown status) should be ignored</param>
+    public static void ConfigureHandlerCertificateValidator(HttpClientHandler handler, bool acceptAllCertificates, string[]? acceptSpecificCertificateHashes, bool ignoreRevocationFailure)
     {
-        var validator = new SslCertificateValidator(acceptAllCertificates, acceptSpecificCertificateHashes);
+        // If no special handling is applied, use the OS default validation.
+        // The parsed options give an empty hash list when no hash is set, so treat it like null.
+        if (!acceptAllCertificates && (acceptSpecificCertificateHashes == null || acceptSpecificCertificateHashes.Length == 0) && !ignoreRevocationFailure)
+            return;
+
+        var validator = new SslCertificateValidator(acceptAllCertificates, acceptSpecificCertificateHashes, ignoreRevocationFailure);
         handler.ServerCertificateCustomValidationCallback = validator.ValidateServerCertificate;
     }
 }

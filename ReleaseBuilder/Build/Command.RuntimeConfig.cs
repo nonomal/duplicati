@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -87,6 +87,32 @@ public static partial class Command
                 : _pfxPassword;
 
         /// <summary>
+        /// The cached GPG ID and passphrase
+        /// </summary>
+        private (string GpgId, string GpgPassphrase)? _gpgIdAndPassphrase = null;
+
+        /// <summary>
+        /// Gets the GPG ID and passphrase and throws if not possible
+        /// </summary>
+        public (string GpgId, string GpgPassphrase) GpgIdAndPassphrase
+            => _gpgIdAndPassphrase ??= GetGpgIdAndPassphrase(KeyfilePassword);
+
+        /// <summary>
+        /// Reads the secrets for the enabled signing methods, so they are cached for the rest of the build.
+        /// MacOS can revoke a running process' access to protected folders, such as a Dropbox folder,
+        /// so reading the files late in a long build can fail.
+        /// </summary>
+        public void PreloadSigningSecrets()
+        {
+            if (UseAuthenticodeSigning && !UseJsingToolForAuthenticode)
+                _ = PfxPassword;
+
+            // No packages are signed when only compiling
+            if (UseGPGSigning && !Input.CompileOnly)
+                _ = GpgIdAndPassphrase;
+        }
+
+        /// <summary>
         /// Cache value for checking if authenticode signing is enabled
         /// </summary>
         private bool? _useAuthenticodeSigning;
@@ -122,7 +148,7 @@ public static partial class Command
                     {
                         var signKeyPin = EnvHelper.GetEnvKey("SIGNKEY_PIN", "");
                         if (string.IsNullOrWhiteSpace(signKeyPin))
-                            signKeyPin = ConsoleHelper.ReadPassword("Enter the pin for the signing key");
+                            signKeyPin = ConsoleHelper.ReadPassword("Enter the pin for the signing key: ");
                         input = input with { SignkeyPin = signKeyPin };
                     }
 
@@ -143,6 +169,15 @@ public static partial class Command
 
                 throw new Exception("Configuration is not set up for jsign/signtool/osslsigncode");
             }
+        }
+
+        /// <summary>
+        /// Disables Authenticode signing
+        /// </summary>
+        public void DisableAuthenticodeSigning()
+        {
+            _useAuthenticodeSigning = false;
+            _useJsignToolForAuthenticode = false;
         }
 
         /// <summary>
@@ -178,6 +213,22 @@ public static partial class Command
                     throw new Exception("Configuration is not set up for signcode");
                 }
             }
+        }
+
+        /// <summary>
+        /// Disables codesign signing
+        /// </summary>
+        public void DisableSignCodeSigning()
+        {
+            _useCodeSignSigning = false;
+        }
+
+        /// <summary>
+        /// Disables notarize signing
+        /// </summary>
+        public void DisableNotarizeSigning()
+        {
+            _useNotarizeSigning = false;
         }
 
         /// <summary>
@@ -355,6 +406,36 @@ public static partial class Command
         }
 
         /// <summary>
+        /// Cache value for checking if the Github pull request merge is enabled
+        /// </summary>
+        private bool? _useGithubPullRequestMerge;
+
+        /// <summary>
+        /// Checks if the release branch should be merged back through a Github pull request.
+        /// This is only done for debug and canary builds, and only if the branch is pushed.
+        /// </summary>
+        /// <param name="channel">The release channel to use</param>
+        public void ToggleGithubPullRequestMerge(ReleaseChannel channel)
+        {
+            if (!_useGithubPullRequestMerge.HasValue)
+            {
+                if (Input.DisableGithubPullRequestMerge || !Input.GitStashPush || (channel != ReleaseChannel.Debug && channel != ReleaseChannel.Canary))
+                {
+                    _useGithubPullRequestMerge = false;
+                    return;
+                }
+
+                if (Configuration.IsGithubUploadPossible())
+                    _useGithubPullRequestMerge = true;
+                else
+                {
+                    Console.WriteLine("Configuration is missing a Github token, the release branch will not be merged automatically");
+                    _useGithubPullRequestMerge = false;
+                }
+            }
+        }
+
+        /// <summary>
         /// Cache value for checking if update server reload is enabled
         /// </summary>
         private bool? _useUpdateServerReload;
@@ -400,7 +481,7 @@ public static partial class Command
         {
             if (!_useDiscourseAnnounce.HasValue)
             {
-                if (Input.DisableDiscordAnnounce || channel == ReleaseChannel.Debug || channel == ReleaseChannel.Nightly)
+                if (Input.DisableDiscourseAnnounce || channel == ReleaseChannel.Debug || channel == ReleaseChannel.Nightly)
                 {
                     _useDiscourseAnnounce = false;
                     return;
@@ -462,6 +543,11 @@ public static partial class Command
         public bool UseGithubUpload => _useGithubUpload!.Value;
 
         /// <summary>
+        /// Returns a value indicating if the Github pull request merge is enabled
+        /// </summary>
+        public bool UseGithubPullRequestMerge => _useGithubPullRequestMerge!.Value;
+
+        /// <summary>
         /// Returns a value indicating if update server reload is enabled
         /// </summary>
         public bool UseUpdateServerReload => _useUpdateServerReload!.Value;
@@ -493,6 +579,18 @@ public static partial class Command
         /// <returns>The Authenticode password</returns>
         private string GetAuthenticodePassword(string keyfilepassword)
             => EncryptionHelper.DecryptPasswordFile(Configuration.ConfigFiles.AuthenticodePasswordFile, keyfilepassword).Trim();
+
+        /// <summary>
+        /// Decrypts the GPG keyfile and returns the GPG ID and passphrase
+        /// </summary>
+        /// <param name="keyfilepassword">Password for the GPG keyfile</param>
+        /// <returns>The GPG ID and passphrase</returns>
+        private (string GpgId, string GpgPassphrase) GetGpgIdAndPassphrase(string keyfilepassword)
+        {
+            var parts = EncryptionHelper.DecryptPasswordFile(Configuration.ConfigFiles.GpgKeyfile, keyfilepassword)
+                .Split('\n', 2, StringSplitOptions.RemoveEmptyEntries);
+            return (parts[0], parts[1]);
+        }
 
         /// <summary>
         /// Performs authenticode signing if enabled

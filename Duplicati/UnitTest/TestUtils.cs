@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -33,11 +33,72 @@ using Duplicati.Library.Interface;
 using System.Data;
 using System.Text;
 using Duplicati.Library.Main.Database;
+using System.Security.Cryptography.X509Certificates;
 
 namespace Duplicati.UnitTest
 {
     public static class TestUtils
     {
+        /// <summary>
+        /// Subject fragments of the certificates created by the certificate generator
+        /// </summary>
+        private static readonly string[] GeneratedCertificateSubjectFragments = ["Duplicati Local CA", "Duplicati Server"];
+
+        /// <summary>
+        /// Counts the Duplicati certificates generated during tests that were persisted to the
+        /// per-user certificate store. Certificate generation uses X509KeyStorageFlags.PersistKeySet,
+        /// which on macOS writes each generated certificate into the user's login keychain.
+        /// </summary>
+        /// <param name="createdAfter">Only certificates with a not-before timestamp after this time are counted, so pre-existing certificates are ignored</param>
+        /// <returns>The number of matching certificates in the store</returns>
+        public static int CountPersistedGeneratedCertificates(DateTimeOffset createdAfter)
+        {
+            try
+            {
+                using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser, OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+                // The generator backdates not-before by 5 minutes for clock skew; apply a margin
+                var notBeforeAfter = createdAfter.LocalDateTime.AddMinutes(-10);
+                return store.Certificates.Count(c =>
+                    c.NotBefore >= notBeforeAfter
+                    && GeneratedCertificateSubjectFragments.Any(s => c.Subject.Contains(s, StringComparison.Ordinal)));
+            }
+            catch
+            {
+                // Best effort: the store may not exist or be accessible on all platforms
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// Removes Duplicati certificates generated during tests from the per-user certificate
+        /// store. Certificate generation uses X509KeyStorageFlags.PersistKeySet, which on macOS
+        /// writes each generated certificate into the user's login keychain; without cleanup the
+        /// keychain accumulates entries on every test run.
+        /// </summary>
+        /// <param name="createdAfter">Only certificates with a not-before timestamp after this time are removed, so pre-existing certificates are left alone</param>
+        /// <returns>The number of certificates removed</returns>
+        public static int RemovePersistedGeneratedCertificates(DateTimeOffset createdAfter)
+        {
+            try
+            {
+                using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser, OpenFlags.ReadWrite | OpenFlags.OpenExistingOnly);
+                // The generator backdates not-before by 5 minutes for clock skew; apply a margin
+                var notBeforeAfter = createdAfter.LocalDateTime.AddMinutes(-10);
+                var matches = store.Certificates
+                    .Where(c => c.NotBefore >= notBeforeAfter
+                        && GeneratedCertificateSubjectFragments.Any(s => c.Subject.Contains(s, StringComparison.Ordinal)))
+                    .ToList();
+                foreach (var cert in matches)
+                    store.Remove(cert);
+                return matches.Count;
+            }
+            catch
+            {
+                // Best effort: the store may not exist or be writable on all platforms
+                return 0;
+            }
+        }
+
         public static Dictionary<string, string> DefaultOptions
         {
             get
@@ -52,7 +113,7 @@ namespace Duplicati.UnitTest
             }
         }
 
-        public static async Task GrowingFile(string testFile, CancellationToken token)
+        public static async Task GrowingFileAsync(string testFile, CancellationToken token)
         {
             try
             {
@@ -168,8 +229,8 @@ namespace Duplicati.UnitTest
         {
             var localMessage = $"{contextMessage}, in directories {expectedDir} and {actualDir}";
             // Assert that expectedDir and actualDir contain the same directories
-            var expectedSubdirs = SystemIO.IO_OS.EnumerateDirectories(expectedDir).OrderBy(SystemIO.IO_OS.PathGetFileName);
-            var actualSubdirs = SystemIO.IO_OS.EnumerateDirectories(actualDir).OrderBy(SystemIO.IO_OS.PathGetFileName);
+            var expectedSubdirs = SystemIO.IO_OS.EnumerateDirectories(new PathString(expectedDir)).OrderBy(SystemIO.IO_OS.PathGetFileName);
+            var actualSubdirs = SystemIO.IO_OS.EnumerateDirectories(new PathString(actualDir)).OrderBy(SystemIO.IO_OS.PathGetFileName);
             Assert.That(expectedSubdirs.Select(SystemIO.IO_OS.PathGetFileName), Is.EquivalentTo(actualSubdirs.Select(SystemIO.IO_OS.PathGetFileName)), localMessage);
             // Recursively compare the contained directories
             var expectedSubdirsEnumerator = expectedSubdirs.GetEnumerator();
@@ -179,8 +240,8 @@ namespace Duplicati.UnitTest
                 AssertDirectoryTreesAreEquivalent(expectedSubdirsEnumerator.Current, actualSubdirsEnumerator.Current, verifymetadata, contextMessage);
             }
             // Assert that expectedDir and actualDir contain the same files
-            var expectedFiles = SystemIO.IO_OS.EnumerateFiles(expectedDir).OrderBy(SystemIO.IO_OS.PathGetFileName);
-            var actualFiles = SystemIO.IO_OS.EnumerateFiles(actualDir).OrderBy(SystemIO.IO_OS.PathGetFileName);
+            var expectedFiles = SystemIO.IO_OS.EnumerateFiles(new PathString(expectedDir)).OrderBy(SystemIO.IO_OS.PathGetFileName);
+            var actualFiles = SystemIO.IO_OS.EnumerateFiles(new PathString(actualDir)).OrderBy(SystemIO.IO_OS.PathGetFileName);
             Assert.That(expectedFiles.Select(SystemIO.IO_OS.PathGetFileName), Is.EquivalentTo(actualFiles.Select(SystemIO.IO_OS.PathGetFileName)), localMessage);
             // Assert that the files are equal
             var expectedFilesEnumerator = expectedFiles.GetEnumerator();
@@ -200,8 +261,8 @@ namespace Duplicati.UnitTest
         /// <param name="contextMessage">Context information to include in an assert message.</param>
         public static void AssertFilesAreEqual(string expectedFile, string actualFile, bool verifymetadata, string contextMessage)
         {
-            using (var expectedFileStream = SystemIO.IO_OS.FileOpenRead(expectedFile))
-            using (var actualFileStream = SystemIO.IO_OS.FileOpenRead(actualFile))
+            using (var expectedFileStream = SystemIO.IO_OS.FileOpenRead(new PathString(expectedFile)))
+            using (var actualFileStream = SystemIO.IO_OS.FileOpenRead(new PathString(actualFile)))
             {
                 // Compare file lengths
                 var expectedFileStreamLength = expectedFileStream.Length;
@@ -235,12 +296,12 @@ namespace Duplicati.UnitTest
                 // Maybe a bug in .net?
                 int granularity = OperatingSystem.IsMacOS() ? 2999 : 1;
                 Assert.That(
-                    SystemIO.IO_OS.GetLastWriteTimeUtc(actualFile),
-                    Is.EqualTo(SystemIO.IO_OS.GetLastWriteTimeUtc(expectedFile)).Within(granularity).Milliseconds,
+                    SystemIO.IO_OS.GetLastWriteTimeUtc(new PathString(actualFile)),
+                    Is.EqualTo(SystemIO.IO_OS.GetLastWriteTimeUtc(new PathString(expectedFile))).Within(granularity).Milliseconds,
                     $"{contextMessage}, last write time mismatch for {expectedFile} and {actualFile}");
                 Assert.That(
-                    SystemIO.IO_OS.GetCreationTimeUtc(actualFile),
-                    Is.EqualTo(SystemIO.IO_OS.GetCreationTimeUtc(expectedFile)).Within(granularity).Milliseconds,
+                    SystemIO.IO_OS.GetCreationTimeUtc(new PathString(actualFile)),
+                    Is.EqualTo(SystemIO.IO_OS.GetCreationTimeUtc(new PathString(expectedFile))).Within(granularity).Milliseconds,
                     $"{contextMessage}, creation time mismatch for {expectedFile} and {actualFile}");
             }
         }
@@ -270,7 +331,7 @@ namespace Duplicati.UnitTest
         /// </summary>
         public static void WriteFile(string path, byte[] contents)
         {
-            using (FileStream fileStream = SystemIO.IO_OS.FileOpenWrite(path))
+            using (FileStream fileStream = SystemIO.IO_OS.FileOpenWrite(new PathString(path)))
             {
                 Utility.CopyStream(new MemoryStream(contents), fileStream);
             }
@@ -287,15 +348,15 @@ namespace Duplicati.UnitTest
         {
         }
 
-        public static void AssertResults(IBasicResults results)
+        public static void AssertResults(IBasicResults results, params string[] ignoredWarnings)
         {
-            string operation = "Result";
+            var operation = "Result";
+            ignoredWarnings ??= [];
+
             // Use dynamic property access for MainOperation, because it is only exposed in internal classes
-            PropertyInfo operationProperty = results.GetType().GetProperty("MainOperation", typeof(Library.Main.OperationMode));
+            var operationProperty = results.GetType().GetProperty("MainOperation", typeof(Library.Interface.OperationMode));
             if (operationProperty != null)
-            {
-                operation = ((Library.Main.OperationMode)operationProperty.GetValue(results)).ToString();
-            }
+                operation = ((Library.Interface.OperationMode)operationProperty.GetValue(results)).ToString();
 
             if (results is ITestResults testResults)
             {
@@ -330,11 +391,12 @@ namespace Duplicati.UnitTest
                 throw new TestVerificationException(sb.ToString());
             }
 
-            if (results.Warnings.Count() != 0)
+            var remainingWarnings = results.Warnings.Where(w => !ignoredWarnings.Any(ignored => w.Contains(ignored)));
+            if (remainingWarnings.Any())
             {
                 var sb = new StringBuilder();
                 sb.AppendLine($"Warnings - {operation}:");
-                foreach (var w in results.Warnings)
+                foreach (var w in remainingWarnings)
                     sb.AppendLine(w.ToString());
                 throw new TestVerificationException(sb.ToString());
             }

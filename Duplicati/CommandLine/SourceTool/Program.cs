@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,8 +19,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 using System.CommandLine;
-using System.CommandLine.Builder;
-using System.CommandLine.Parsing;
 using Duplicati.Library.Interface;
 using Duplicati.Library.Utility;
 
@@ -36,9 +34,9 @@ public static class Program
     /// </summary>
     /// <param name="args">The arguments</param>
     /// <returns>The return code</returns>
-    public static Task<int> Main(string[] args)
+    public static async Task<int> Main(string[] args)
     {
-        Library.AutoUpdater.PreloadSettingsLoader.ConfigurePreloadSettings(ref args, Library.AutoUpdater.PackageHelper.NamedExecutable.ServerUtil);
+        Library.AutoUpdater.PreloadSettingsLoader.ConfigurePreloadSettings(ref args, Library.AutoUpdater.PackageHelper.NamedExecutable.SourceTool);
 
         var rootCmd = new RootCommand("Source CLI tool for Duplicati")
             {
@@ -46,23 +44,34 @@ public static class Program
                 Commands.Download.Create(),
             };
 
-        return new CommandLineBuilder(rootCmd)
-            .UseDefaults()
-            .UseExceptionHandler((ex, context) =>
-            {
-                if (ex is UserInformationException uie)
-                {
-                    Console.WriteLine(uie.Message);
-                    context.ExitCode = 2;
-                }
-                else
-                {
-                    Console.WriteLine(ex.ToString());
-                    context.ExitCode = 1;
-                }
-            })
-            .UseAdditionalHelpAliases()
-            .Build()
-            .InvokeAsync(args);
+        var oauthAllowedServersOption = new Option<string?>($"--{OAuthServerAllowList.OAUTH_ALLOWED_SERVERS_OPTION}")
+        {
+            Description = "The urls of additional OAuth servers that an AuthID may be sent to, separated with commas. Only the built-in OAuth servers are used if this is not set.",
+            DefaultValueFactory = _ => null,
+            Recursive = true
+        };
+        rootCmd.Options.Add(oauthAllowedServersOption);
+
+        rootCmd.UseAdditionalHelpAliases();
+
+        try
+        {
+            var parseResult = rootCmd.Parse(args);
+
+            // An AuthID is only sent to the built-in OAuth servers and the ones listed in the option
+            OAuthServerAllowList.Restrict(parseResult.GetValue(oauthAllowedServersOption));
+
+            return await parseResult.InvokeAsync(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
+        }
+        catch (UserInformationException uie)
+        {
+            Console.WriteLine(uie.Message);
+            return 2;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex.ToString());
+            return 1;
+        }
     }
 }

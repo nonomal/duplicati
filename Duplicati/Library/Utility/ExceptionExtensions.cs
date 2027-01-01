@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,15 +19,17 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
 
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using Duplicati.Library.Common.IO;
 
 namespace Duplicati.Library.Utility;
 
@@ -58,12 +60,20 @@ public static class ExceptionExtensions
     }
 
     /// <summary>
+    /// Finds the rate limit that caused a failure, if any
+    /// </summary>
+    /// <param name="ex">The exception to inspect</param>
+    /// <returns>The rate limit, or <c>null</c> if the failure was not caused by one</returns>
+    public static Interface.TooManyRequestException? FindRateLimit(Exception? ex)
+        => FlattenException(ex).OfType<Interface.TooManyRequestException>().FirstOrDefault();
+
+    /// <summary>
     /// Checks if an exception is a stop, cancel or timeout exception
     /// </summary>
     /// <param name="ex">The operation to check</param>
     /// <returns><c>true</c> if the exception is a stop or cancel exception, <c>false</c> otherwise</returns>
     public static bool IsAbortOrCancelException(this Exception ex)
-        => ex is OperationCanceledException || ex is ThreadAbortException || ex is TaskCanceledException || ex is TimeoutException;
+        => ex is OperationCanceledException || ex is TaskCanceledException || ex is TimeoutException;
 
     /// <summary>
     /// Checks if an exception is a stop exception
@@ -71,7 +81,7 @@ public static class ExceptionExtensions
     /// <param name="ex">The operation to check</param>
     /// <returns><c>true</c> if the exception is a stop exception, <c>false</c> otherwise</returns>
     public static bool IsAbortException(this Exception ex)
-        => ex is OperationCanceledException || ex is ThreadAbortException;
+        => ex is OperationCanceledException;
 
     /// <summary>
     /// List of Windows error codes that indicate a permission denied error
@@ -157,6 +167,11 @@ public static class ExceptionExtensions
         if (ex is Win32Exception win32Ex && OperatingSystem.IsWindows())
             return WindowsPermissionDeniedCodes.Contains(win32Ex.NativeErrorCode);
 
+        // PosixException is an IOException that carries the errno in a field and not in HResult,
+        // so it must be checked before the generic IOException handling
+        if ((OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) && IsPosixPermissionDeniedException(ex))
+            return true;
+
         if (ex is IOException ioEx)
         {
             if (ioEx.HResult == unchecked((int)0x80070005)) // E_ACCESSDENIED
@@ -175,6 +190,19 @@ public static class ExceptionExtensions
 
         return false;
     }
+
+    /// <summary>
+    /// Checks if an exception is a <see cref="PosixFile.PosixException"/> with a permission denied errno.
+    /// This is kept in a separate non-inlined method, because the PosixException type references Mono.Unix,
+    /// and the calling method must be usable on Windows without loading that assembly.
+    /// </summary>
+    /// <param name="ex">The exception to check</param>
+    /// <returns><c>true</c> if the exception is a Posix permission denied error, <c>false</c> otherwise</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("macOS")]
+    private static bool IsPosixPermissionDeniedException(Exception? ex)
+        => ex is PosixFile.PosixException posixEx && PosixPermissionErrnos.Contains(posixEx.ErrorCode);
 
     /// <summary>
     /// Checks if an exception is a file lock error

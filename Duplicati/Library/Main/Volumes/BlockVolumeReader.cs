@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -34,23 +34,49 @@ namespace Duplicati.Library.Main.Volumes
         {
         }
 
-        public BlockVolumeReader(string compressor, string file, Options options)
-            : base(compressor, file, options)
+        /// <summary>
+        /// Creates a reader for a block volume that is already open.
+        /// </summary>
+        /// <param name="compression">The archive to read.</param>
+        /// <param name="options">The options.</param>
+        /// <param name="disposeCompression">True if the reader takes ownership of the archive and disposes it.</param>
+        public BlockVolumeReader(ICompression compression, Options options, bool disposeCompression)
+            : base(compression, options, disposeCompression)
+        {
+        }
+
+        public BlockVolumeReader(string compressor, string file, Options options, string? remoteName = null)
+            : base(compressor, file, options, remoteName)
         {
         }
 
         public int ReadBlock(string hash, byte[] blockbuffer)
         {
-            using (var fs = m_compression.OpenRead(Library.Utility.Utility.Base64PlainToBase64Url(hash)))
+            // A volume that does not hold the block gives no stream, which happens when the database places the block in the wrong volume
+            using (var fs = m_compression.OpenRead(Library.Utility.Utility.Base64PlainToBase64Url(hash))
+                ?? throw new InvalidDataException(string.Format("The block {0} is not in the block volume", hash)))
                 return Library.Utility.Utility.ForceStreamRead(fs, blockbuffer, blockbuffer.Length);
         }
+
+        /// <summary>
+        /// Returns how a block was stored, so it can be written into another volume the same way
+        /// </summary>
+        /// <param name="hash">The hash of the block</param>
+        /// <returns>The compression hint of the stored block</returns>
+        public CompressionHint GetCompressionHint(string hash)
+            => m_compression.GetCompressionHint(Library.Utility.Utility.Base64PlainToBase64Url(hash));
 
         public IEnumerable<string> ReadBlocklist(string hash, long hashsize)
         {
             return ReadBlocklistUnverified(m_compression, Library.Utility.Utility.Base64PlainToBase64Url(hash), hashsize);
         }
 
-        public Stream ReadBlocklistRaw(string hash)
+        /// <summary>
+        /// Opens the blocklist with the given hash without checking its contents
+        /// </summary>
+        /// <param name="hash">The hash of the blocklist</param>
+        /// <returns>The stream with the blocklist, or null if the volume does not hold it, which callers handle as a damaged volume</returns>
+        public Stream? ReadBlocklistRaw(string hash)
         {
             return m_compression.OpenRead(Library.Utility.Utility.Base64PlainToBase64Url(hash));
         }

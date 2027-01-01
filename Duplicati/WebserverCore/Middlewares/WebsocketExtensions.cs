@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,12 +20,24 @@
 // DEALINGS IN THE SOFTWARE.
 using System.Net.WebSockets;
 using System.Text;
+using Duplicati.Library.Logging;
+using Duplicati.WebserverCore.Abstractions;
 using Duplicati.WebserverCore.Abstractions.Notifications;
+using Duplicati.WebserverCore.Mcp;
+using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.Extensions.Options;
 
 namespace Duplicati.WebserverCore.Middlewares;
 
 public static class WebsocketExtensions
 {
+    private static readonly string LOGTAG = Log.LogTagFromType(typeof(WebsocketExtensions));
+
+    /// <summary>
+    /// The time a client is given to answer the close message when the server stops
+    /// </summary>
+    private static readonly TimeSpan StopCloseTimeout = TimeSpan.FromSeconds(2);
+
     public static IApplicationBuilder UseNotifications(this IApplicationBuilder app, string notificationPath)
     {
         var opts = new WebSocketOptions();
@@ -41,20 +53,36 @@ public static class WebsocketExtensions
             }
             else
             {
-                if (context.User.Identity?.IsAuthenticated == false)
+                var hostnameValidator = context.RequestServices.GetRequiredService<IHostnameValidator>();
+                var corsPolicy = context.RequestServices.GetService<IOptions<CorsOptions>>()?.Value.GetPolicy(DuplicatiWebserver.CorsPolicyName);
+                var rejection = McpServerSetup.GetRejection(context.Request, hostnameValidator, PreSharedKeyFilter.PreSharedKey, corsPolicy);
+                if (rejection != null)
                 {
-                    using var webSocket = await context.WebSockets.AcceptWebSocketAsync();
-                    await webSocket.CloseAsync((WebSocketCloseStatus)4401, "User is not authenticated!",
-                        CancellationToken.None);
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    context.Response.ContentType = "text/plain";
+                    await context.Response.WriteAsync(rejection);
                     return;
                 }
 
-                var websocketAccessor = context.RequestServices.GetRequiredService<IWebsocketAccessor>();
+                if (context.User.Identity?.IsAuthenticated == false)
+                {
+                    if (context.WebSockets.IsWebSocketRequest)
+                    {
+                        await HandleWebSocketAsync(context, webSocket =>
+                            context.RequestServices.GetRequiredService<IWebsocketAuthenticator>().AddConnectionAsync(webSocket));
+                    }
+                    else
+                    {
+                        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    }
+                    return;
+                }
+
                 if (context.WebSockets.IsWebSocketRequest)
                 {
-                    using var webSocket = await context.WebSockets.AcceptWebSocketAsync();
-                    await websocketAccessor.AddConnection(webSocket);
-                    await HandleClientData(webSocket, websocketAccessor);
+                    var tokenFamily = context.RequestServices.GetRequiredService<IJWTTokenProvider>().GetTokenFamily(context.User);
+                    await HandleWebSocketAsync(context, webSocket =>
+                        context.RequestServices.GetRequiredService<IWebsocketAccessor>().AddConnectionAsync(webSocket, true, tokenFamily));
                 }
                 else
                 {
@@ -64,46 +92,57 @@ public static class WebsocketExtensions
         });
     }
 
-    private static async Task HandleClientData(WebSocket webSocket, IWebsocketAccessor websocketAccessor,
-        CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Accepts the websocket and handles it until it is closed or the server stops.
+    /// The web server waits for its open requests when it stops, and a websocket is a request
+    /// that is open until the client leaves, so it has to be closed here.
+    /// </summary>
+    /// <param name="context">The context of the upgrade request</param>
+    /// <param name="handler">Handles the connection, and returns when it is closed</param>
+    private static async Task HandleWebSocketAsync(HttpContext context, Func<WebSocket, Task> handler)
     {
-        var buffer = new byte[1024 * 4];
+        var stopping = context.RequestServices.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+        using var webSocket = await context.WebSockets.AcceptWebSocketAsync();
+        using var handled = new CancellationTokenSource();
+        var handledToken = handled.Token;
+        using var registration = stopping.Register(() => _ = CloseForStopAsync(webSocket, handledToken));
 
-        var result = await ReceiveAsync();
-
-        while (!result?.CloseStatus.HasValue == true)
+        try
         {
-            result = await ReceiveAsync();
+            await handler(webSocket);
         }
-
-        if (result?.CloseStatus is not null)
+        catch (Exception ex) when (stopping.IsCancellationRequested)
         {
-            await webSocket.CloseAsync(result.CloseStatus.Value, result.CloseStatusDescription, CancellationToken.None);
+            Log.WriteVerboseMessage(LOGTAG, "WebsocketClosedByStop", ex, "The websocket connection was closed because the server is stopping");
         }
-
-        return;
-
-        async Task<WebSocketReceiveResult?> ReceiveAsync()
+        finally
         {
-            WebSocketReceiveResult? receiveResult;
-            try
-            {
-                receiveResult = await webSocket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken);
-            }
-            catch (WebSocketException e)
-                when (e is { WebSocketErrorCode: WebSocketError.ConnectionClosedPrematurely })
-            {
-                Console.WriteLine("[WebSocket] Client closed connection prematurely.");
-                receiveResult = null;
-            }
+            handled.Cancel();
+        }
+    }
 
-            if (receiveResult?.CloseStatus is not null)
-            {
-                var message = Encoding.Default.GetString(buffer[..receiveResult.Count]);
-                await websocketAccessor.HandleClientMessage(message);
-            }
+    /// <summary>
+    /// Tells the client that the server is stopping, and drops the connection if the client does not answer
+    /// </summary>
+    /// <param name="webSocket">The connection to close</param>
+    /// <param name="handled">Cancelled when the connection is no longer handled</param>
+    private static async Task CloseForStopAsync(WebSocket webSocket, CancellationToken handled)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(handled);
+            timeout.CancelAfter(StopCloseTimeout);
+            await webSocket.CloseOutputAsync(WebSocketCloseStatus.EndpointUnavailable, "The server is stopping", timeout.Token);
+            await Task.Delay(Timeout.InfiniteTimeSpan, timeout.Token);
+        }
+        catch (Exception ex)
+        {
+            // The wait always ends here, either as the client answered, or as the time is up
+            if (handled.IsCancellationRequested)
+                return;
 
-            return receiveResult;
+            Log.WriteVerboseMessage(LOGTAG, "WebsocketStopCloseFailed", ex, "The websocket client did not answer the close message, dropping the connection");
+            webSocket.Abort();
         }
     }
 }

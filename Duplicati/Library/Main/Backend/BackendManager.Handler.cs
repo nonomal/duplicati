@@ -1,5 +1,3 @@
-#nullable enable
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -8,13 +6,17 @@ using System.Threading;
 using System.Threading.Tasks;
 using CoCoL;
 using Duplicati.Library.Interface;
+using Duplicati.Library.Utility;
 
 namespace Duplicati.Library.Main.Backend;
 
 partial class BackendManager
 {
     /// <summary>
-    /// Wrapper class for making a backend disposable and reclaimable
+    /// Wrapper class for making a backend disposable and reclaimable.
+    /// Backends are pooled by the URL they were created for, so that a backend
+    /// bound to a sub-folder URL is only reused for operations targeting that
+    /// same sub-folder (see <see cref="Handler.CreateBackend"/>).
     /// </summary>
     private sealed class ReclaimableBackend : IDisposable
     {
@@ -28,9 +30,14 @@ partial class BackendManager
         /// </summary>
         public IBackend Backend { get; }
         /// <summary>
-        /// The pool where the backend should be returned to
+        /// The URL the backend was created for; used as the pool key so the
+        /// backend is returned to the queue for the same URL.
         /// </summary>
-        private readonly ConcurrentQueue<IBackend> pool;
+        private readonly string backendUrl;
+        /// <summary>
+        /// The URL-keyed pool where the backend should be returned to
+        /// </summary>
+        private readonly ConcurrentDictionary<string, ConcurrentQueue<IBackend>> pool;
         /// <summary>
         /// Whether the backend should be reused
         /// </summary>
@@ -44,11 +51,13 @@ partial class BackendManager
         /// Creates a new instance of the <see cref="ReclaimableBackend"/> class
         /// </summary>
         /// <param name="backend">The backend to wrap</param>
-        /// <param name="pool">The pool where the backend should be returned to</param>
+        /// <param name="backendUrl">The URL the backend was created for</param>
+        /// <param name="pool">The URL-keyed pool where the backend should be returned to</param>
         /// <param name="reuse">Whether the backend should be reused or disposed</param>
-        public ReclaimableBackend(IBackend backend, ConcurrentQueue<IBackend> pool, bool reuse)
+        public ReclaimableBackend(IBackend backend, string backendUrl, ConcurrentDictionary<string, ConcurrentQueue<IBackend>> pool, bool reuse)
         {
             Backend = backend;
+            this.backendUrl = backendUrl;
             this.pool = pool;
             this.reuse = reuse;
         }
@@ -71,7 +80,15 @@ partial class BackendManager
             disposed = true;
 
             if (reuse)
-                pool.Enqueue(Backend);
+            {
+                // Return the backend to the pool queue for the URL it was created for.
+                if (!pool.TryGetValue(backendUrl, out var queue))
+                {
+                    queue = new ConcurrentQueue<IBackend>();
+                    queue = pool.GetOrAdd(backendUrl, queue);
+                }
+                queue.Enqueue(Backend);
+            }
             else
                 try { Backend.Dispose(); }
                 catch (Exception ex) { Logging.Log.WriteWarningMessage(LOGTAG, "BackendDisposeError", ex, "Failed to dispose backend instance: {0}", ex.Message); }
@@ -97,9 +114,14 @@ partial class BackendManager
         /// </summary>
         private readonly List<Task> activeUploads = [];
         /// <summary>
-        /// The pool of backends currently created
+        /// The pool of backends currently created, keyed by the URL each backend was
+        /// created for. The base URL is the default key; backends bound to a sub-folder
+        /// URL (for non-folder-enabled backends, see
+        /// <see cref="BackendManager.ApplyPathTranslation"/>) are keyed by that
+        /// sub-folder URL so they are only reused for operations targeting the same
+        /// sub-folder.
         /// </summary>
-        private readonly ConcurrentQueue<IBackend> backendPool = new();
+        private readonly ConcurrentDictionary<string, ConcurrentQueue<IBackend>> backendPool = new();
         /// <summary>
         /// The URL of the backend
         /// </summary>
@@ -140,6 +162,10 @@ partial class BackendManager
         /// Whether any files have been downloaded
         /// </summary>
         private bool anyDownloaded;
+        /// <summary>
+        /// Whether a listing has found files, which shows the folder was there
+        /// </summary>
+        private bool anyListed;
 
         /// <summary>
         /// Creates and runs with an instance of the <see cref="Handler"/> class
@@ -153,7 +179,7 @@ partial class BackendManager
                 async self =>
                 {
                     using var handler = new Handler(backendUrl, context);
-                    await handler.Run(self.requestChannel);
+                    await handler.RunAsync(self.requestChannel);
                 });
 
         /// <summary>
@@ -168,7 +194,7 @@ partial class BackendManager
 
             // TODO Currently, only the restore process uses parallel downloads. If others need it as well, maybe use another option.
             maxParallelDownloads = Math.Max(1, context.Options.RestoreVolumeDownloaders);
-            maxParallelUploads = Math.Max(1, context.Options.AsynchronousConcurrentUploadLimit);
+            maxParallelUploads = GetMaxParallelUploads(context.Options.GetAsynchronousConcurrentUploadLimit(backendUrl));
             maxRetries = context.Options.NumberOfRetries;
             retryDelay = context.Options.RetryDelay;
             retryWithExponentialBackoff = context.Options.RetryWithExponentialBackoff;
@@ -177,17 +203,27 @@ partial class BackendManager
         }
 
         /// <summary>
-        /// Creates a new backend instance or reuses an existing one
+        /// Creates a new backend instance or reuses an existing one. The backend is
+        /// created for (and pooled by) the URL the operation targets: the base backend
+        /// URL by default, or the operation's <see cref="PendingOperationBase.BackendUrlOverride"/>
+        /// when set (used to point non-folder backends at a sub-folder).
         /// </summary>
+        /// <param name="op">The operation the backend is created for, used to resolve the target URL.</param>
         /// <returns>The backend instance</returns>
-        private ReclaimableBackend CreateBackend()
+        private ReclaimableBackend CreateBackend(PendingOperationBase op)
         {
-            backendPool.TryDequeue(out var backend);
+            var url = op.BackendUrlOverride ?? backendUrl;
+
+            // Reuse a pooled backend for this URL if one is available; otherwise create one.
+            var queue = backendPool.GetOrAdd(url, _ => new ConcurrentQueue<IBackend>());
+            queue.TryDequeue(out var backend);
             if (backend == null)
-                backend = DynamicLoader.BackendLoader.GetBackend(backendUrl, context.Options.RawOptions);
+                backend = DynamicLoader.BackendLoader.GetBackend(url, context.Options.RawOptions)
+                    ?? throw new UserInformationException(string.Format("Backend not supported: {0}", Library.Utility.Utility.GetUrlWithoutCredentials(url)), "BackendNotSupported");
 
             return new ReclaimableBackend(
                 backend,
+                url,
                 backendPool,
                 allowBackendReuse
             );
@@ -198,7 +234,7 @@ partial class BackendManager
         /// </summary>
         /// <param name="tasks">The list of tasks to reclaim</param>
         /// <returns>An awaitable task</returns>
-        private static async Task ReclaimCompletedTasks(List<Task> tasks)
+        private static async Task ReclaimCompletedTasksAsync(List<Task> tasks)
         {
             for (int i = tasks.Count - 1; i >= 0; i--)
             {
@@ -216,11 +252,19 @@ partial class BackendManager
         /// Reclaims completed tasks from uploads and downloads
         /// </summary>
         /// <returns>An awaitable task</returns>
-        private async Task ReclaimCompletedTasks()
+        private async Task ReclaimCompletedTasksAsync()
         {
-            await ReclaimCompletedTasks(activeUploads);
-            await ReclaimCompletedTasks(activeDownloads);
+            await ReclaimCompletedTasksAsync(activeUploads);
+            await ReclaimCompletedTasksAsync(activeDownloads);
         }
+
+        /// <summary>
+        /// Gets the number of uploads allowed at once; zero means no limit, as the option's help says
+        /// </summary>
+        /// <param name="limit">The configured upload limit</param>
+        /// <returns>The number of uploads allowed at once</returns>
+        private static int GetMaxParallelUploads(int limit)
+            => limit == 0 ? int.MaxValue : Math.Max(1, limit);
 
         /// <summary>
         /// Ensures that there are at most N - 1 active tasks
@@ -228,12 +272,12 @@ partial class BackendManager
         /// <param name="n">The maximum number of active tasks</param>
         /// <param name="tasks">The list of active tasks</param>
         /// <returns>An awaitable task</returns>
-        private static async Task EnsureAtMostNActiveTasks(int n, List<Task> tasks)
+        private static async Task EnsureAtMostNActiveTasksAsync(int n, List<Task> tasks)
         {
             while (tasks.Count >= n)
             {
                 await Task.WhenAny(tasks).ConfigureAwait(false);
-                await ReclaimCompletedTasks(tasks).ConfigureAwait(false);
+                await ReclaimCompletedTasksAsync(tasks).ConfigureAwait(false);
             }
         }
 
@@ -243,10 +287,12 @@ partial class BackendManager
         /// <param name="uploads">The number of active uploads</param>
         /// <param name="downloads">The number of active downloads</param>
         /// <returns>An awaitable task</returns>        
-        private async Task EnsureAtMostNActiveTasks(int uploads, int downloads)
+        private async Task EnsureAtMostNActiveTasksAsync(int uploads, int downloads)
         {
-            await EnsureAtMostNActiveTasks(uploads, activeUploads).ConfigureAwait(false);
-            await EnsureAtMostNActiveTasks(downloads, activeDownloads).ConfigureAwait(false);
+            context.ProgressHandler?.SetIsBlocking(true);
+            await EnsureAtMostNActiveTasksAsync(uploads, activeUploads).ConfigureAwait(false);
+            await EnsureAtMostNActiveTasksAsync(downloads, activeDownloads).ConfigureAwait(false);
+            context.ProgressHandler?.SetIsBlocking(false);
         }
 
         /// <summary>
@@ -254,7 +300,7 @@ partial class BackendManager
         /// </summary>
         /// <param name="requestChannel">The channel for pending operations</param>
         /// <returns>An awaitable task</returns>
-        private async Task Run(IReadChannel<PendingOperationBase> requestChannel)
+        private async Task RunAsync(IReadChannel<PendingOperationBase> requestChannel)
         {
             using var tcs = new CancellationTokenSource();
             try
@@ -267,33 +313,33 @@ partial class BackendManager
                     try
                     {
                         // Clean up completed uploads, if any
-                        await ReclaimCompletedTasks().ConfigureAwait(false);
+                        await ReclaimCompletedTasksAsync().ConfigureAwait(false);
 
                         // Allow PUT operations to be queued, if requested
                         if (op is PutOperation putOp && !putOp.WaitForComplete)
                         {
                             // Wait for any active downloads to complete before starting an upload
-                            await EnsureAtMostNActiveTasks(maxParallelUploads, 1).ConfigureAwait(false);
+                            await EnsureAtMostNActiveTasksAsync(maxParallelUploads, 1).ConfigureAwait(false);
 
                             // Operation is accepted into queue, so we can signal completion
                             putOp.SetComplete(true);
-                            activeUploads.Add(ExecuteWithRetry(putOp, tcs.Token));
+                            activeUploads.Add(ExecuteWithRetryAsync(putOp, tcs.Token));
                         }
                         else if (op is GetOperation getOp)
                         {
                             // Wait for any active uploads to complete before starting a download
-                            await EnsureAtMostNActiveTasks(1, maxParallelDownloads).ConfigureAwait(false);
+                            await EnsureAtMostNActiveTasksAsync(1, maxParallelDownloads).ConfigureAwait(false);
 
                             // Operation is accepted into queue, so we can signal completion
-                            activeDownloads.Add(ExecuteWithRetry(getOp, tcs.Token));
+                            activeDownloads.Add(ExecuteWithRetryAsync(getOp, tcs.Token));
                         }
                         else
                         {
                             // Wait for all of the active uploads and downloads to complete
-                            await EnsureAtMostNActiveTasks(1, 1).ConfigureAwait(false);
+                            await EnsureAtMostNActiveTasksAsync(1, 1).ConfigureAwait(false);
 
                             // Execute the operation
-                            await ExecuteWithRetry(op, tcs.Token).ConfigureAwait(false);
+                            await ExecuteWithRetryAsync(op, tcs.Token).ConfigureAwait(false);
                         }
                     }
                     catch (Exception ex)
@@ -308,16 +354,25 @@ partial class BackendManager
             finally
             {
                 // Terminate any active uploads and downloads. Exceptions thrown by the downloads should be captured by the callers.
-                tcs.Cancel();
+                await tcs.CancelAsync();
 
-                await WaitForPendingItems("upload", activeUploads).ConfigureAwait(false);
-                await WaitForPendingItems("download", activeDownloads).ConfigureAwait(false);
+                await WaitForPendingItemsAsync("upload", activeUploads).ConfigureAwait(false);
+                await WaitForPendingItemsAsync("download", activeDownloads).ConfigureAwait(false);
 
-                // Dispose of any remaining backends
-                while (backendPool.TryDequeue(out var backend))
+                // Dispose of any remaining backends across all pooled URLs.
+                DrainBackendPool();
+            }
+        }
+
+        /// <summary>
+        /// Disposes every backend currently held in the URL-keyed pool, across all URLs.
+        /// </summary>
+        private void DrainBackendPool()
+        {
+            foreach (var queue in backendPool.Values)
+                while (queue.TryDequeue(out var backend))
                     try { backend.Dispose(); }
                     catch (Exception ex) { Logging.Log.WriteWarningMessage(LOGTAG, "BackendManagerDisposeError", ex, "Failed to dispose backend instance: {0}", ex.Message); }
-            }
         }
 
         /// <summary>
@@ -326,7 +381,7 @@ partial class BackendManager
         /// <param name="description"></param>
         /// <param name="tasks"></param>
         /// <returns></returns>
-        private static async Task WaitForPendingItems(string description, List<Task> tasks)
+        private static async Task WaitForPendingItemsAsync(string description, List<Task> tasks)
         {
             // If we have tasks that have completed successfully, remove them from the list
             // as they should not trigger any warnings
@@ -365,12 +420,16 @@ partial class BackendManager
         }
 
         /// <summary>
-        /// Tries to create a folder, handling errors
+        /// Tries to create a folder, handling errors. The folder is created at the
+        /// URL the operation targets (its <see cref="PendingOperationBase.BackendUrlOverride"/>,
+        /// or the base backend URL), so that auto-creating folders works for non-folder
+        /// backends pointed at a sub-folder too.
         /// </summary>
+        /// <param name="op">The operation whose target folder should be created.</param>
         /// <returns><c>true</c> if the folder was created, <c>false</c> otherwise</returns>
-        private async Task<bool> TryCreateFolder()
+        private async Task<bool> TryCreateFolderAsync(PendingOperationBase op)
         {
-            using var backend = CreateBackend();
+            using var backend = CreateBackend(op);
             try
             {
                 // If we successfully create the folder, we can re-use the connection
@@ -393,7 +452,7 @@ partial class BackendManager
         /// <param name="op">The operation to execute</param>
         /// <param name="cancellationToken">The cancellation token</param>
         /// <returns>An awaitable task</returns>
-        private async Task ExecuteWithRetry(PendingOperationBase op, CancellationToken cancellationToken)
+        private async Task ExecuteWithRetryAsync(PendingOperationBase op, CancellationToken cancellationToken)
         {
             // Once in this method, we MUST set the op result,
             // or the program will hang waiting for the operation to complete
@@ -401,12 +460,15 @@ partial class BackendManager
             int retries = 0;
             Exception? lastException = null;
 
+            // The size and hash of the content of an earlier download that failed verification
+            string? previousFailedVerification = null;
+
             do
             {
                 try
                 {
                     // Happy case is execute and return
-                    await Execute(op, cancellationToken).ConfigureAwait(false);
+                    await ExecuteAsync(op, cancellationToken).ConfigureAwait(false);
                     return;
                 }
                 catch (Exception ex)
@@ -422,16 +484,51 @@ partial class BackendManager
                         return;
                     }
 
+                    // Object locking or hard links being unavailable is a permanent condition, so retrying cannot help
+                    // A file that is refused for not being encrypted is refused by its name, which stays the same
+                    // A link whose source file is gone will not appear by waiting; the caller uploads the file instead
+                    // A file that has the name of a folder stays there until it is deleted
+                    if (Library.Utility.ExceptionExtensions.FlattenException(ex).Any(x => x is ObjectLockNotSupportedException or HardLinkNotSupportedException or FolderIsAFileException or GetOperation.UnencryptedRemoteFileException
+                        || (op is CreateHardLinkOperation && x is FileMissingException or System.IO.FileNotFoundException)))
+                    {
+                        context.Statwriter.SendEvent(op.Operation, BackendEventType.Failed, op.RemoteFilename, op.Size);
+                        break;
+                    }
+
+                    // A download that fails verification can be a transfer error, so it is tried again.
+                    // A transfer error does not give the same wrong content twice, so when it does,
+                    // the remote file itself is damaged and more attempts cannot help.
+                    var failedVerification = op is GetOperation getOp && Library.Utility.ExceptionExtensions.FlattenException(ex).Any(x => x is SharpAESCrypt.HashMismatchException)
+                        ? getOp.FailedVerificationSignature
+                        : null;
+                    if (failedVerification != null)
+                    {
+                        if (failedVerification == previousFailedVerification)
+                        {
+                            lastException = new SharpAESCrypt.HashMismatchException(Strings.Controller.RemoteFileDamagedError(op.RemoteFilename, ex.Message));
+                            Logging.Log.WriteWarningMessage(LOGTAG, "RemoteFileDamaged", null, "Not retrying the download of {0}: two downloads gave the same wrong content", op.RemoteFilename);
+                            context.Statwriter.SendEvent(op.Operation, BackendEventType.Failed, op.RemoteFilename, op.Size);
+                            break;
+                        }
+
+                        previousFailedVerification = failedVerification;
+                    }
+
                     // Refresh DNS name if we fail to connect in order to prevent issues with incorrect DNS entries
-                    var dnsFailure = Library.Utility.ExceptionExtensions.FlattenException(ex).Any(x => x is System.Net.WebException wex && wex.Status == System.Net.WebExceptionStatus.NameResolutionFailure);
+                    var dnsFailure = Library.Utility.ExceptionExtensions.FlattenException(ex)
+                    .Any(x =>
+                        (x is System.Net.WebException wex && wex.Status == System.Net.WebExceptionStatus.NameResolutionFailure)
+                        ||
+                        (x is System.Net.Sockets.SocketException sockEx && sockEx.SocketErrorCode == System.Net.Sockets.SocketError.HostNotFound)
+                    );
                     if (dnsFailure)
                     {
                         try
                         {
-                            using (var backend = CreateBackend())
+                            using (var backend = CreateBackend(op))
                                 foreach (var name in await backend.Backend.GetDNSNamesAsync(context.TaskReader.TransferToken).ConfigureAwait(false) ?? [])
                                     if (!string.IsNullOrWhiteSpace(name))
-                                        System.Net.Dns.GetHostEntry(name);
+                                        await System.Net.Dns.GetHostEntryAsync(name);
                         }
                         catch
                         {
@@ -443,22 +540,62 @@ partial class BackendManager
                     // Check if we can recover from the error
                     var recovered = false;
 
-                    // Check if this was a folder missing exception and we are allowed to autocreate folders
-                    if (!(anyDownloaded || anyUploaded) && context.Options.AutocreateFolders && Library.Utility.ExceptionExtensions.FlattenException(ex).Any(x => x is FolderMissingException))
+                    // Check if this was a folder missing exception and we are allowed to autocreate folders.
+                    // A folder that held files has gone away, as an unplugged drive does, and creating it again
+                    // would send the backup to a new, empty folder in its place.
+                    if (!(anyDownloaded || anyUploaded || anyListed) && context.Options.AutocreateFolders && Library.Utility.ExceptionExtensions.FlattenException(ex).Any(x => x is FolderMissingException))
                     {
-                        if (await TryCreateFolder().ConfigureAwait(false))
+                        if (await TryCreateFolderAsync(op).ConfigureAwait(false))
                             recovered = true;
                     }
 
                     // We did not recover, so wait or give up
-                    if (!recovered && retries <= maxRetries && retryDelay.Ticks != 0)
+                    // A server that rate limits the requests may say how long to wait, and retrying sooner only extends the limit
+                    // Waiting gives a server time to recover, which does nothing for content that failed verification
+                    var delay = recovered || retries > maxRetries || failedVerification != null
+                        ? TimeSpan.Zero
+                        : Library.Utility.Utility.GetRetryDelay(retryDelay, retries, retryWithExponentialBackoff, ex, DateTimeOffset.UtcNow);
+                    if (delay > TimeSpan.Zero)
                     {
-                        var delay = Library.Utility.Utility.GetRetryDelay(retryDelay, retries, retryWithExponentialBackoff);
-                        await Task.Delay(delay, context.TaskReader.ProgressToken).ConfigureAwait(false);
+                        using var ct = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, context.TaskReader.ProgressToken, context.TaskReader.TransferToken, context.TaskReader.StopToken);
+                        try
+                        {
+                            await Task.Delay(delay, ct.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            // The wait ended because of a stop or an abort, which is handled below
+                        }
                     }
                 }
 
-            } while (retries <= maxRetries);
+                // The operation has failed for good, also if there is a stop
+                if (retries > maxRetries)
+                    break;
+
+                // An abort cancels the wait instead of returning false
+                bool proceed;
+                try
+                {
+                    proceed = await context.TaskReader.ProgressRendevouzAsync().ConfigureAwait(false) && !cancellationToken.IsCancellationRequested;
+                }
+                catch (OperationCanceledException)
+                {
+                    op.SetCancelled();
+                    return;
+                }
+
+                if (!proceed)
+                {
+                    // An upload that is not waited for is already reported as done, so the failure has to be raised here
+                    if (op is PutOperation && !op.WaitForComplete)
+                        break;
+
+                    op.SetCancelled();
+                    return;
+                }
+
+            } while (true);
 
             // If we have a last exception, we failed
             if (lastException != null)
@@ -469,7 +606,7 @@ partial class BackendManager
                 // Stop processing tasks if the operation failed and is not being waited for
                 // Delete operations can be retried later, so we don't stop processing
                 if (!op.WaitForComplete && op is not DeleteOperation)
-                    throw lastException;
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(lastException).Throw();
             }
         }
 
@@ -481,31 +618,49 @@ partial class BackendManager
         /// <param name="op">The operation to execute</param>
         /// <param name="cancellationToken">The cancellation token</param>
         /// <returns>An awaitable task</returns>
-        private async Task Execute(PendingOperationBase op, CancellationToken cancellationToken)
+        private async Task ExecuteAsync(PendingOperationBase op, CancellationToken cancellationToken)
         {
-            await context.TaskReader.ProgressRendevouz().ConfigureAwait(false);
+            await context.TaskReader.ProgressRendevouzAsync().ConfigureAwait(false);
             using (new Logging.Timer(LOGTAG, $"RemoteOperation{op.Operation}", $"RemoteOperation{op.Operation}"))
                 switch (op)
                 {
                     case PutOperation putOp:
-                        await Execute(putOp, cancellationToken).ConfigureAwait(false);
+                        await ExecuteAsync(putOp, cancellationToken).ConfigureAwait(false);
                         anyUploaded = true;
                         return;
                     case GetOperation getOp:
-                        await Execute(getOp, cancellationToken).ConfigureAwait(false);
+                        await ExecuteAsync(getOp, cancellationToken).ConfigureAwait(false);
                         anyDownloaded = true;
                         return;
                     case DeleteOperation deleteOp:
-                        await Execute(deleteOp, cancellationToken).ConfigureAwait(false);
+                        await ExecuteAsync(deleteOp, cancellationToken).ConfigureAwait(false);
                         return;
                     case ListOperation listOp:
-                        await Execute(listOp, cancellationToken).ConfigureAwait(false);
+                        await ExecuteAsync(listOp, cancellationToken).ConfigureAwait(false);
+                        var listing = listOp.GetResultAsync();
+                        if (listing.IsCompletedSuccessfully && listing.Result.Count > 0)
+                            anyListed = true;
                         return;
                     case QuotaInfoOperation quotaOp:
-                        await Execute(quotaOp, cancellationToken).ConfigureAwait(false);
+                        await ExecuteAsync(quotaOp, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case CreateFolderOperation createFolderOp:
+                        await ExecuteAsync(createFolderOp, cancellationToken).ConfigureAwait(false);
                         return;
                     case WaitForEmptyOperation waitOp:
                         waitOp.SetComplete(true);
+                        return;
+                    case SetObjectLockOperation setLockOp:
+                        await ExecuteAsync(setLockOp, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case GetObjectLockOperation getLockOp:
+                        await ExecuteAsync(getLockOp, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case CreateHardLinkOperation linkOp:
+                        await ExecuteAsync(linkOp, cancellationToken).ConfigureAwait(false);
+                        return;
+                    case DeleteFolderOperation deleteFolderOp:
+                        await ExecuteAsync(deleteFolderOp, cancellationToken).ConfigureAwait(false);
                         return;
                     default:
                         throw new NotImplementedException($"Operation type {op.GetType()} is not supported");
@@ -519,21 +674,26 @@ partial class BackendManager
         /// <param name="op">The operation to execute</param>
         /// <param name="cancellationToken">The cancellation token</param>
         /// <returns>An awaitable task</returns>
-        private async Task Execute<TResult>(PendingOperation<TResult> op, CancellationToken cancellationToken)
+        private async Task ExecuteAsync<TResult>(PendingOperation<TResult> op, CancellationToken cancellationToken)
         {
-            using var backend = CreateBackend();
+            using var backend = CreateBackend(op);
             using var token = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, op.CancelToken, context.TaskReader.TransferToken);
 
             try
             {
-                // Start processing the operation
+                // Start processing the operation. The token is passed to the backend, and a backend
+                // that observes it ends the call itself; one that does not would otherwise hold this
+                // handler, the queue behind it and the whole operation until the destination gives up.
+                // A stop is a request to let go now, so the call is left to end on its own; reuse of
+                // the backend instance is prevented below and it is disposed, which closes the
+                // connection the call is stuck on where the backend implements that.
                 var task = op.ExecuteAsync(backend.Backend, token.Token);
 
                 if (typeof(TResult) == typeof(bool) && !op.WaitForComplete)
                 {
                     // Operation is accepted into queue, so we can signal completion
                     op.SetComplete((TResult)(object)true);
-                    await task.ConfigureAwait(false);
+                    await task.UntilCancelledAsync(token.Token).ConfigureAwait(false);
                 }
                 else
                 {
@@ -541,7 +701,7 @@ partial class BackendManager
                         throw new NotImplementedException($"WaitForComplete is required for operations returning a value: {op.GetType().FullName}");
 
                     // Wait for the operation to complete
-                    op.SetComplete(await task.ConfigureAwait(false));
+                    op.SetComplete(await task.UntilCancelledAsync(token.Token).ConfigureAwait(false));
                 }
             }
             catch
@@ -554,7 +714,7 @@ partial class BackendManager
 
         public void Dispose()
         {
-            while (backendPool.TryDequeue(out var backend)) backend?.Dispose();
+            DrainBackendPool();
         }
     }
 }

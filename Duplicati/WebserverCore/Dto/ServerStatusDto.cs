@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -31,6 +31,12 @@ public sealed record ServerStatusDto
     /// Gets or sets the active task.
     /// </summary>
     public required Tuple<long, string?>? ActiveTask { get; init; }
+
+    /// <summary>
+    /// Gets the IDs and backup IDs of all running tasks, in the order of the queue; the first is <see cref="ActiveTask"/>.
+    /// Not required, as a server without the feature does not report it.
+    /// </summary>
+    public IList<Tuple<long, string?>> ActiveTasks { get; init; } = [];
 
     /// <summary>
     /// Gets or sets the state of the program.
@@ -93,6 +99,18 @@ public sealed record ServerStatusDto
     public required UpdatePollerStates UpdaterState { get; init; }
 
     /// <summary>
+    /// Gets why the last update check could not be done, or null if it was done.
+    /// Not required, as a server without the feature does not report it.
+    /// </summary>
+    public string? UpdateCheckError { get; init; }
+
+    /// <summary>
+    /// Gets when the last update check finished, in UTC, or null if none has finished since the server started.
+    /// Not required, as a server without the feature does not report it.
+    /// </summary>
+    public DateTime? UpdateCheckFinished { get; init; }
+
+    /// <summary>
     /// Gets or sets the download link for the update.
     /// </summary>
     public required string? UpdateDownloadLink { get; set; }
@@ -101,4 +119,16 @@ public sealed record ServerStatusDto
     /// Gets the progress of the update download.
     /// </summary>
     public required double UpdateDownloadProgress { get; init; }
+
+    /// <summary>
+    /// Gets the action that is performed on the computer when the task queue has run empty.
+    /// Not required, as a server without the feature does not report it.
+    /// </summary>
+    public QueueCompletionAction QueueCompletionAction { get; init; } = QueueCompletionAction.None;
+
+    /// <summary>
+    /// Gets the type of the DTO, used for websocket messages.
+    /// </summary>
+    public string Type => "legacystatus";
+
 }

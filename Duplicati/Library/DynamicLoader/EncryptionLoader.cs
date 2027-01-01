@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -48,11 +48,6 @@ namespace Duplicati.Library.DynamicLoader
             }
 
             /// <summary>
-            /// Returns the subfolders searched for encryption modules
-            /// </summary>
-            protected override string[] Subfolders => ["encryption"];
-
-            /// <summary>
             /// The built-in modules
             /// </summary>
             protected override IEnumerable<IEncryption> BuiltInModules => EncryptionModules.BuiltInEncryptionModules;
@@ -64,7 +59,7 @@ namespace Duplicati.Library.DynamicLoader
             /// <param name="passphrase">The passphrase used to encrypt contents</param>
             /// <param name="options">The options to pass to the instance constructor</param>
             /// <returns>The instanciated encryption module or null if the file extension is not supported</returns>
-            public IEncryption GetModule(string fileExtension, string passphrase, Dictionary<string, string> options)
+            public IEncryption? GetModule(string? fileExtension, string? passphrase, Dictionary<string, string?> options)
             {
                 if (string.IsNullOrEmpty(fileExtension))
                     throw new ArgumentNullException(nameof(fileExtension));
@@ -74,7 +69,7 @@ namespace Duplicati.Library.DynamicLoader
                 lock (m_lock)
                 {
                     if (m_interfaces.ContainsKey(fileExtension))
-                        return (IEncryption)Activator.CreateInstance(m_interfaces[fileExtension].GetType(), passphrase, options);
+                        return (IEncryption?)Activator.CreateInstance(m_interfaces[fileExtension].GetType(), passphrase, options);
                     else
                         return null;
                 }
@@ -85,7 +80,7 @@ namespace Duplicati.Library.DynamicLoader
             /// </summary>
             /// <param name="key">The key to find commands for</param>
             /// <returns>The supported commands or null if the key was not found</returns>
-            public IReadOnlyList<ICommandLineArgument> GetSupportedCommands(string key)
+            public IReadOnlyList<ICommandLineArgument>? GetSupportedCommands(string key)
             {
                 if (string.IsNullOrEmpty(key))
                     throw new ArgumentNullException(nameof(key));
@@ -94,7 +89,7 @@ namespace Duplicati.Library.DynamicLoader
 
                 lock (m_lock)
                 {
-                    IEncryption b;
+                    IEncryption? b;
                     if (m_interfaces.TryGetValue(key, out b) && b != null)
                         return GetSupportedCommandsCached(b).ToList();
                     else
@@ -121,11 +116,21 @@ namespace Duplicati.Library.DynamicLoader
         public static string[] Keys { get { return _encryptionLoader.Keys; } }
 
         /// <summary>
+        /// Gets the key as reported by the encryption module, for a key that may differ in casing
+        /// </summary>
+        /// <param name="key">The key to look up</param>
+        /// <returns>The key reported by the module, or the unmodified key if no module matches</returns>
+        public static string GetCanonicalKey(string key)
+        {
+            return _encryptionLoader.GetCanonicalKey(key);
+        }
+
+        /// <summary>
         /// Gets the supported commands for a given encryption module
         /// </summary>
         /// <param name="key">The encryption module to find the commands for</param>
         /// <returns>The supported commands or null if the key is not supported</returns>
-        public static IReadOnlyList<ICommandLineArgument> GetSupportedCommands(string key)
+        public static IReadOnlyList<ICommandLineArgument>? GetSupportedCommands(string key)
         {
             return _encryptionLoader.GetSupportedCommands(key);
         }
@@ -138,11 +143,18 @@ namespace Duplicati.Library.DynamicLoader
         /// <param name="passphrase">The passphrase used to encrypt contents</param>
         /// <param name="options">The options to pass to the instance constructor</param>
         /// <returns>The instanciated encryption module or null if the file extension is not supported</returns>
-        public static IEncryption GetModule(string fileextension, string passphrase, Dictionary<string, string> options)
+        public static IEncryption? GetModule(string? fileextension, string? passphrase, Dictionary<string, string?> options)
         {
             return _encryptionLoader.GetModule(fileextension, passphrase, options);
         }
         #endregion
+
+        /// <summary>
+        /// Removes all encryption modules except the specified ones
+        /// </summary>
+        /// <param name="allowedModules">The module keys to keep, comma-separated</param>
+        public static void OnlyAllowModules(string allowedModules)
+            => _encryptionLoader.RemoveAllModulesExcept(allowedModules);
 
     }
 }

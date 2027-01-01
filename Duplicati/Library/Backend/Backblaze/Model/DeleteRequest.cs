@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,7 +19,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 
 namespace Duplicati.Library.Backend.Backblaze.Model;
 
@@ -33,13 +33,13 @@ internal class DeleteRequest
     /// Gets or sets the name of the file to be deleted.
     /// This is the full path of the file in the bucket.
     /// </summary>
-    [JsonProperty("fileName")]
+    [JsonPropertyName("fileName")]
     public string? FileName { get; set; }
 
     /// <summary>
     /// Gets or sets the unique identifier of the file to be deleted.
     /// This ID is assigned by Backblaze B2 when the file is uploaded.
     /// </summary>
-    [JsonProperty("fileId")]
+    [JsonPropertyName("fileId")]
     public string? FileId { get; set; }
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -23,9 +23,10 @@ using System.Collections.Generic;
 using System.Linq;
 using Duplicati.Library.Interface;
 using Duplicati.Library.Main;
-using Duplicati.Library.Main.Database;
+using Duplicati.Library.Main.Database.Local;
 using Duplicati.Library.Main.Operation;
 using NUnit.Framework;
+using NUnit.Framework.Legacy;
 
 namespace Duplicati.UnitTest
 {
@@ -38,6 +39,7 @@ namespace Duplicati.UnitTest
             public DateTime Time { get; }
             public long FileCount { get; }
             public long FileSizes { get; }
+            public string Label { get; }
 
             public Fileset(int version, int backupType, DateTime time)
             {
@@ -78,10 +80,10 @@ namespace Duplicati.UnitTest
             // Although version 1 is older than the specified TimeSpan, we do not delete
             // it because it is the most recent full backup.
             TimeSpan timeSpan = new TimeSpan(1, 0, 0, 0);
-            IListResultFileset[] expectedFilesetsToRemove = {filesets[0]};
+            IListResultFileset[] expectedFilesetsToRemove = { filesets[0] };
 
             Random random = new Random();
-            Options options = new Options(new Dictionary<string, string> {{"keep-time", $"{(int) timeSpan.TotalSeconds}s"}});
+            Options options = new Options(new Dictionary<string, string> { { "keep-time", $"{(int)timeSpan.TotalSeconds}s" } });
             KeepTimeRemover remover = new KeepTimeRemover(options);
             IListResultFileset[] filesetsToRemove = remover.GetFilesetsToDelete(filesets.OrderBy(x => random.Next())).ToArray();
             CollectionAssert.AreEquivalent(expectedFilesetsToRemove, filesetsToRemove);
@@ -110,7 +112,7 @@ namespace Duplicati.UnitTest
                 new Fileset(5, BackupType.PARTIAL_BACKUP, new DateTime(2000, 1, 6)),
             };
 
-            Options options = new Options(new Dictionary<string, string> {{"keep-versions", "2"}});
+            Options options = new Options(new Dictionary<string, string> { { "keep-versions", "2" } });
             IListResultFileset[] expectedFilesetsToRemove =
             {
                 filesets[0], // Delete; third oldest full backup.
@@ -129,7 +131,7 @@ namespace Duplicati.UnitTest
         [Category("DeleteHandler")]
         public void RetentionPolicyRemover()
         {
-            Options options = new Options(new Dictionary<string, string> {{"retention-policy", "1W:U,3M:1D,1Y:1W,U:1M"}});
+            Options options = new Options(new Dictionary<string, string> { { "retention-policy", "1W:U,3M:1D,1Y:1W,U:1M" } });
 
             DateTime now = DateTime.Now;
             IListResultFileset[] filesets =
@@ -194,6 +196,115 @@ namespace Duplicati.UnitTest
             CollectionAssert.AreEquivalent(expectedFilesetsToRemove, filesetsToRemove);
         }
 
+        /// <summary>
+        /// With --retention-policy-delete-partials a partial backup between two full backups is deleted, as --keep-versions
+        /// does, but not one in a time frame that keeps all versions, nor one with no full backup before it (issue #4317).
+        /// Without it, every partial backup in a time frame is kept, as before.
+        /// </summary>
+        [Test]
+        [Category("DeleteHandler")]
+        [TestCase(true, new long[] { 4, 6 })]
+        [TestCase(false, new long[0])]
+        public void RetentionPolicyCanDeletePartialBackupsBetweenFullBackups(bool deletePartials, long[] expectedVersionsToRemove)
+        {
+            Options options = new Options(new Dictionary<string, string>
+            {
+                { "retention-policy", "1W:U,1Y:1M" },
+                { "retention-policy-delete-partials", deletePartials ? "true" : "false" }
+            });
+
+            DateTime now = DateTime.Now;
+            IListResultFileset[] filesets =
+            {
+                new Fileset(0, BackupType.PARTIAL_BACKUP, now), // Keep; most recent backup
+                new Fileset(1, BackupType.PARTIAL_BACKUP, now.AddDays(-1)), // Keep; the past week keeps all versions
+                new Fileset(2, BackupType.FULL_BACKUP, now.AddDays(-2)),
+
+                // As in the issue: full backups a month apart, with partial backups a few days after the first
+                new Fileset(3, BackupType.FULL_BACKUP, now.AddDays(-40)), // Keep; first in interval
+                new Fileset(4, BackupType.PARTIAL_BACKUP, now.AddDays(-64)), // Delete; partial between full backups 5 and 3
+                new Fileset(5, BackupType.FULL_BACKUP, now.AddDays(-75)), // Keep; first in interval
+                new Fileset(6, BackupType.PARTIAL_BACKUP, now.AddDays(-65)), // Delete; partial between full backups 5 and 3
+
+                // The oldest backup is partial, so there is no full backup before it
+                new Fileset(7, BackupType.PARTIAL_BACKUP, now.AddDays(-100)), // Keep
+            };
+
+            RetentionPolicyRemover remover = new RetentionPolicyRemover(options);
+            long[] versionsToRemove = remover.GetFilesetsToDelete(filesets).Select(x => x.Version).ToArray();
+
+            CollectionAssert.AreEquivalent(expectedVersionsToRemove, versionsToRemove);
+        }
+
+        /// <summary>
+        /// A weekly scheduled backup can start a few seconds later than the week before, and that
+        /// must not make the retention policy delete it for being too close (issue #3987)
+        /// </summary>
+        [Test]
+        [Category("DeleteHandler")]
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RetentionPolicyAllowsATimeToleranceOnTheInterval(bool disableTimeTolerance)
+        {
+            Options options = new Options(new Dictionary<string, string>
+            {
+                { "retention-policy", "1Y:1W" },
+                { "disable-time-tolerance", disableTimeTolerance ? "true" : "false" }
+            });
+
+            DateTime now = DateTime.Now;
+            IListResultFileset[] filesets =
+            {
+                new Fileset(0, BackupType.FULL_BACKUP, now),
+                new Fileset(1, BackupType.FULL_BACKUP, now.AddDays(-16).AddSeconds(-10)),
+                new Fileset(2, BackupType.FULL_BACKUP, now.AddDays(-23).AddSeconds(-5)), // A week less five seconds after the one before it
+                new Fileset(3, BackupType.FULL_BACKUP, now.AddDays(-30)),
+            };
+
+            IListResultFileset[] expectedFilesetsToRemove = disableTimeTolerance
+                ? new[] { filesets[2] }
+                : Array.Empty<IListResultFileset>();
+
+            RetentionPolicyRemover remover = new RetentionPolicyRemover(options);
+            IListResultFileset[] filesetsToRemove = remover.GetFilesetsToDelete(filesets).ToArray();
+
+            CollectionAssert.AreEquivalent(expectedFilesetsToRemove, filesetsToRemove);
+        }
+
+        /// <summary>
+        /// With --retention-policy-minimum-versions the retention policy keeps the most recent of the
+        /// versions it would delete until enough full versions remain (issue #3076)
+        /// </summary>
+        [Test]
+        [Category("DeleteHandler")]
+        [TestCase(0, new[] { 1, 2, 4, 5 })]
+        [TestCase(3, new[] { 4, 5 })]
+        [TestCase(10, new int[0])]
+        public void RetentionPolicyKeepsMinimumVersions(int minimumVersions, int[] expectedVersionsToRemove)
+        {
+            Options options = new Options(new Dictionary<string, string>
+            {
+                { "retention-policy", "1W:U" },
+                { "retention-policy-minimum-versions", minimumVersions.ToString() }
+            });
+
+            DateTime now = DateTime.Now;
+            IListResultFileset[] filesets =
+            {
+                new Fileset(0, BackupType.FULL_BACKUP, now),
+                new Fileset(1, BackupType.FULL_BACKUP, now.AddDays(-10)),
+                new Fileset(2, BackupType.FULL_BACKUP, now.AddDays(-20)),
+                new Fileset(3, BackupType.PARTIAL_BACKUP, now.AddDays(-25)), // Only full versions count towards the minimum
+                new Fileset(4, BackupType.FULL_BACKUP, now.AddDays(-30)),
+                new Fileset(5, BackupType.FULL_BACKUP, now.AddDays(-40)),
+            };
+
+            RetentionPolicyRemover remover = new RetentionPolicyRemover(options);
+            long[] versionsToRemove = remover.GetFilesetsToDelete(filesets).Where(x => x.IsFullBackup == BackupType.FULL_BACKUP).Select(x => x.Version).ToArray();
+
+            CollectionAssert.AreEquivalent(expectedVersionsToRemove.Select(x => (long)x), versionsToRemove);
+        }
+
         [Test]
         [Category("DeleteHandler")]
         public void SpecificVersionsRemover()
@@ -207,7 +318,7 @@ namespace Duplicati.UnitTest
                 new Fileset(4, BackupType.FULL_BACKUP, new DateTime(2000, 1, 5))
             };
 
-            Options options = new Options(new Dictionary<string, string> {{"version", "0,3,4"}});
+            Options options = new Options(new Dictionary<string, string> { { "version", "0,3,4" } });
             IListResultFileset[] expectedFilesetsToRemove =
             {
                 filesets[0],

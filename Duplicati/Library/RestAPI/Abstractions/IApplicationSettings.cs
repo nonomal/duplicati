@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -18,7 +18,6 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING 
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
-#nullable enable
 
 using System;
 using System.Threading;
@@ -49,12 +48,22 @@ public interface IApplicationSettings
     /// <summary>
     /// The application exit event
     /// </summary>
-    ManualResetEvent ApplicationExitEvent { get; }
+    CancellationToken ApplicationExit { get; }
+
+    /// <summary>
+    /// Signal the application exit event to notify that the application is exiting
+    /// </summary>
+    void SignalApplicationExit();
 
     /// <summary>
     /// The shared secret provider from the server invocation
     /// </summary>
     ISecretProvider? SecretProvider { get; set; }
+
+    /// <summary>
+    /// The default secret provider used to store and retrieve the settings encryption key, if any
+    /// </summary>
+    ISecretProvider? DefaultSecretProvider { get; set; }
 
     /// <summary>
     /// Flag to indicate if the settings encryption key was provided externally

@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -28,13 +28,13 @@ namespace Duplicati.Server.Database
     public class Schedule : ISchedule
     {
         public long ID { get; set; }
-        public string[] Tags { get; set; }
+        public string[]? Tags { get; set; }
         public DateTime Time { get; set; }
-        public string Repeat { get; set; }
+        public string? Repeat { get; set; }
         public DateTime LastRun { get; set; }
-        public string Rule { get; set; }
+        public string? Rule { get; set; }
 
-        public DayOfWeek[] AllowedDays
+        public DayOfWeek[]? AllowedDays
         {
             get
             {
@@ -77,6 +77,19 @@ namespace Duplicati.Server.Database
 
                 this.Rule = string.Join(";", parts);
             }
+        }
+
+        public Schedule Clone()
+        {
+            return new Schedule
+            {
+                ID = this.ID,
+                Tags = this.Tags?.ToArray(),
+                Time = this.Time,
+                Repeat = this.Repeat,
+                LastRun = this.LastRun,
+                Rule = this.Rule
+            };
         }
     }
 }

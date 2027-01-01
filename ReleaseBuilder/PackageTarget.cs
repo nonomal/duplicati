@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -74,6 +74,10 @@ public enum PackageType
     /// </summary>
     Zip,
     /// <summary>
+    /// The AppImage package
+    /// </summary>
+    AppImage,
+    /// <summary>
     /// The Windows installer format
     /// </summary>
     MSI,
@@ -100,7 +104,11 @@ public enum PackageType
     /// <summary>
     /// The synology Spk format
     /// </summary>
-    SynologySpk
+    SynologySpk,
+    /// <summary>
+    /// The QNAP Qpkg format
+    /// </summary>
+    QnapQpkg
 }
 
 /// <summary>
@@ -147,6 +155,19 @@ public record PackageTarget(OSType OS, ArchType Arch, InterfaceType Interface, P
         };
 
     /// <summary>
+    /// Returns the string representation of the OS used in package type ids.
+    /// </summary>
+    /// <param name="os">The operating system</param>
+    /// <returns>The operating system id-string for package type ids</returns>
+    /// <remarks>This differs from the .Net RID for MacOS, which uses <c>osx</c></remarks>
+    private static string PackageOSToString(OSType os)
+        => os switch
+        {
+            OSType.MacOS => "macos",
+            _ => OSToString(os)
+        };
+
+    /// <summary>
     /// Returns a string representation of the CPU architecture
     /// </summary>
     /// <param name="arch">The architecture</param>
@@ -171,12 +192,14 @@ public record PackageTarget(OSType OS, ArchType Arch, InterfaceType Interface, P
         => package switch
         {
             PackageType.Zip => "zip",
+            PackageType.AppImage => "appimage",
             PackageType.MSI => "msi",
             PackageType.Deb => "deb",
             PackageType.RPM => "rpm",
             PackageType.DMG => "dmg",
             PackageType.MacPkg => "pkg",
             PackageType.SynologySpk => "spk",
+            PackageType.QnapQpkg => "qpkg",
             PackageType.Docker => "docker",
             _ => throw new Exception("Not supported package type")
         };
@@ -202,6 +225,11 @@ public record PackageTarget(OSType OS, ArchType Arch, InterfaceType Interface, P
     public string OSString => OSToString(OS);
 
     /// <summary>
+    /// Gets the id string for the operating system used in package type ids
+    /// </summary>
+    public string PackageOSString => PackageOSToString(OS);
+
+    /// <summary>
     /// Gets the RID string for the CPU architecture
     /// </summary>
     public string ArchString => ArchToString(Arch);
@@ -217,9 +245,12 @@ public record PackageTarget(OSType OS, ArchType Arch, InterfaceType Interface, P
     public string PackageString => PackageToString(Package);
 
     /// <summary>
-    /// String map of operating system RIDs
+    /// String map of operating system ids; accepts both the package type ids and the legacy RID-based ids
     /// </summary>
-    private static Dictionary<string, OSType> OSTypeParse = Enum.GetValues<OSType>().ToDictionary(OSToString, x => x, StringComparer.OrdinalIgnoreCase);
+    private static Dictionary<string, OSType> OSTypeParse = Enum.GetValues<OSType>()
+        .SelectMany(x => new[] { (Key: PackageOSToString(x), Value: x), (Key: OSToString(x), Value: x) })
+        .DistinctBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+        .ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
     /// <summary>
     /// String map of architecture RIDs
     /// </summary>
@@ -246,7 +277,20 @@ public record PackageTarget(OSType OS, ArchType Arch, InterfaceType Interface, P
     /// <summary>
     /// The package string for the updater
     /// </summary>
-    public string PackageTargetString => $"{BuildTargetString}.{PackageString}";
+    public string PackageTargetString => $"{PackageOSString}-{ArchString}-{InterfaceString}.{PackageString}";
+
+    /// <summary>
+    /// The package string that releases before the <c>macos</c> package type ids used; based on the RID
+    /// </summary>
+    public string LegacyPackageTargetString => $"{BuildTargetString}.{PackageString}";
+
+    /// <summary>
+    /// The package type ids to list this package under in the update manifest.
+    /// Clients released before the <c>macos</c> package type ids compare the ids exactly,
+    /// so a MacOS package is also listed under the legacy id for them to find it.
+    /// </summary>
+    public IEnumerable<string> ManifestPackageTypeIds
+        => new[] { PackageTargetString, LegacyPackageTargetString }.Distinct(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Parses a string representation of a package target

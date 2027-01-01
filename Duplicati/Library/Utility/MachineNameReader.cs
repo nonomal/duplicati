@@ -1,8 +1,6 @@
 using System;
-using System.Management;
 using System.Runtime.Versioning;
 
-#nullable enable
 
 namespace Duplicati.Library.Utility;
 

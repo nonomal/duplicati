@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -20,6 +20,7 @@
 // DEALINGS IN THE SOFTWARE.
 
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Duplicati.Library.Utility;
 using CoCoL;
@@ -30,9 +31,9 @@ namespace Duplicati.Library.Main.Operation.Backup
 {
     internal static class CountFilesHandler
     {
-        public static async Task Run(
+        public static async Task RunAsync(
             ISourceProvider sources,
-            UsnJournalService journalService,
+            UsnJournalService? journalService,
             BackupResults result,
             Options options,
             IFilter filter,
@@ -41,15 +42,17 @@ namespace Duplicati.Library.Main.Operation.Backup
             System.Threading.CancellationToken token
         )
         {
-            // Keep the log channel from the parent scope
-            using (Logging.Log.StartIsolatingScope(true))
+            // The backup goes through the same paths and logs the same messages, so the
+            // messages of this pass are kept out of the log. The scope must stay current
+            // for the enumeration started below, so it is not detached.
+            using (Logging.Log.StartIsolatingScope(false))
             {
                 Channels channels = new();
-                var enumeratorTask = FileEnumerationProcess.Run(
+                var enumeratorTask = FileEnumerationProcess.RunAsync(
                     channels, sources, journalService, options.FileAttributeFilter, filter,
-                    options.SymlinkPolicy, options.HardlinkPolicy,
-                    options.ExcludeEmptyFolders, options.IgnoreFilenames,
-                    blacklistPaths, options.ChangedFilelist, taskreader, null, token);
+                    options.SymlinkPolicy, options.HardlinkPolicy, options.DisableBackupExclusionXattr,
+                    options.ExcludeEmptyFolders, null, options.IgnoreFilenames, options.ExclusionFileName,
+                    blacklistPaths, options.ChangedFilelist, null, taskreader, null, token);
 
                 var counterTask = AutomationExtensions.RunTask(new
                 {
@@ -63,20 +66,29 @@ namespace Duplicati.Library.Main.Operation.Backup
 
                     try
                     {
-                        while (await taskreader.ProgressRendevouz() && !token.IsCancellationRequested)
+                        while (await taskreader.ProgressRendevouzAsync() && !token.IsCancellationRequested)
                         {
-                            var entry = await self.Input.ReadAsync();
-                            if (entry.IsFolder)
-                                continue;
-
-                            count++;
-
-                            try
+                            foreach (var entry in await self.Input.ReadAsync())
                             {
-                                size += entry.Size;
-                            }
-                            catch
-                            {
+                                if (entry.IsFolder)
+                                    continue;
+
+                                count++;
+
+                                try
+                                {
+                                    // Reading the size is a synchronous call that can get stuck on a source
+                                    // that stopped answering, so it is read on its own and not waited for
+                                    // once the counting is stopped. A size that is already read asks nothing.
+                                    var entrySize = entry is IReadAheadSizeEntry { IsSizeRead: true }
+                                        ? entry.Size
+                                        : await Task.Run(() => entry.Size, CancellationToken.None).UntilCancelledAsync(token).ConfigureAwait(false);
+                                    if (entrySize >= 0)
+                                        size += entrySize;
+                                }
+                                catch
+                                {
+                                }
                             }
 
                             result.OperationProgressUpdater.UpdatefileCount(count, size, false);

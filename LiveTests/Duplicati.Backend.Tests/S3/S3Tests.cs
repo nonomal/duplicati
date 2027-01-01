@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -36,41 +36,37 @@ public sealed class S3Tests : BaseTest
     {
         return TestS3WithClient("aws");
     }
-    
+
     /// <summary>
-    /// Perform tests using Minio Client
+    /// Performs tests with selected client.
+    /// Optionally set TESTCREDENTIAL_S3_SERVER_NAME to include s3-server-name in the tested URI,
+    /// e.g. "server.host:9000" or "https://server.host:9000".
     /// </summary>
-    /// <returns></returns>
-    [TestMethod]
-    public Task TestS3WithMinioClient()
-    {
-        return TestS3WithClient("minio");
-    }
-    
-    /// <summary>
-    /// Performs tests with selected client. The S3 tests don't have any additional parameters to be set or tested.
-    /// </summary>
-    /// <param name="client">client to be used, either aws or minio</param>
+    /// <param name="client">client to be used</param>
     /// <returns></returns>
     private Task TestS3WithClient(string client)
     {
         CheckRequiredEnvironment([
-            "TESTCREDENTIAL_S3_KEY", 
+            "TESTCREDENTIAL_S3_KEY",
             "TESTCREDENTIAL_S3_SECRET",
             "TESTCREDENTIAL_S3_BUCKETNAME",
             "TESTCREDENTIAL_S3_REGION"
-        ]); 
-        
-        Console.WriteLine( $"s3://{Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_BUCKETNAME")}/?s3-location-constraint={Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_REGION")}&s3-storage-class=&s3-client={client}&auth-username={Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_KEY")}&auth-password={Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_SECRET")}");
+        ]);
+
+        var testUri = $"s3://{Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_BUCKETNAME")}/?s3-location-constraint={Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_REGION")}&s3-storage-class=&s3-client={client}&auth-username={Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_KEY")}&auth-password={Uri.EscapeDataString(Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_SECRET")!)}";
+        var serverName = Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_SERVER_NAME");
+        if (!string.IsNullOrWhiteSpace(serverName))
+            testUri += $"&s3-server-name={Uri.EscapeDataString(serverName)}";
+
         var exitCode = CommandLine.BackendTester.Program.Main(
             new[]
             {
-                $"s3://{Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_BUCKETNAME")}/?s3-location-constraint={Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_REGION")}&s3-storage-class=&s3-client={client}&auth-username={Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_KEY")}&auth-password={Uri.EscapeDataString(Environment.GetEnvironmentVariable("TESTCREDENTIAL_S3_SECRET")!)}"
+                testUri
             }.Concat(Parameters.GlobalTestParameters).ToArray());
 
         if (exitCode != 0) Assert.Fail("BackendTester is returning non-zero exit code, check logs for details");
 
         return Task.CompletedTask;
     }
-    
+
 }

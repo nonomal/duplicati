@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -25,7 +25,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Collections.Generic;
 using System.IO.Compression;
+using System.Linq;
 using Duplicati.Library.Common.IO;
+using NUnit.Framework.Interfaces;
 using System.Timers;
 
 namespace Duplicati.UnitTest
@@ -94,11 +96,12 @@ namespace Duplicati.UnitTest
                 Console.SetOut(TestContext.Progress);
             }
 
-            systemIO.DirectoryCreate(BASEFOLDER);
+            systemIO.DirectoryCreate(new PathString(BASEFOLDER));
             this.BasicHelperTearDown();
         }
 
-        private static int count = 1;
+        private const int RetainedFailedTestLogs = 10;
+        private static int logArchiveSequence;
 
 
         private static Timer SetupTimer()
@@ -120,57 +123,156 @@ namespace Duplicati.UnitTest
         }
         private Timer memoryTimer = SetupTimer();
 
+        /// <summary>
+        /// The variables that SQLiteLoader points at TempFolder.SystemTempPath. They belong to
+        /// the whole process, so a test that redirects the temp folder would otherwise leave
+        /// Path.GetTempPath() inside its own test folder for every test that runs after it.
+        /// </summary>
+        private static readonly string[] TempEnvironmentVariables = ["TMP", "TEMP", "TMPDIR", "SQLITE_TMPDIR"];
+
+        /// <summary>
+        /// The values of <see cref="TempEnvironmentVariables"/> when the current test started
+        /// </summary>
+        private Dictionary<string, string> savedTempEnvironment;
+
         [SetUp]
         public void BasicHelperSetUp()
         {
+            savedTempEnvironment = TempEnvironmentVariables.ToDictionary(x => x, Environment.GetEnvironmentVariable);
             memoryTimer.Enabled = true;
             var me = Process.GetCurrentProcess();
             TestContext.Progress.WriteLine("Setup {0} {1}MB {2}MB", TestContext.CurrentContext.Test.Name, GC.GetTotalMemory(true) / 1000 / 1000, me.WorkingSet64 / 1000 / 1000);
-            systemIO.DirectoryCreate(this.DATAFOLDER);
-            systemIO.DirectoryCreate(this.TARGETFOLDER);
-            systemIO.DirectoryCreate(this.RESTOREFOLDER);
+            systemIO.DirectoryCreate(new PathString(this.DATAFOLDER));
+            systemIO.DirectoryCreate(new PathString(this.TARGETFOLDER));
+            systemIO.DirectoryCreate(new PathString(this.RESTOREFOLDER));
+        }
+
+        /// <summary>
+        /// Deletes a folder and everything in it. On Windows, the links to folders below it are
+        /// removed first, one at a time: a recursive delete that meets a junction tries to
+        /// unmount it, which is refused, and although the junction is removed anyway, the
+        /// delete then fails and leaves the rest of the folder in place.
+        /// </summary>
+        /// <param name="path">The folder to delete</param>
+        private static void DeleteFolderTree(string path)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var folders = new Stack<string>();
+                folders.Push(path);
+                while (folders.Count > 0)
+                    foreach (var folder in systemIO.EnumerateDirectories(new PathString(folders.Pop())).ToList())
+                        if (systemIO.GetFileAttributes(new PathString(folder)).HasFlag(FileAttributes.ReparsePoint))
+                            systemIO.DirectoryDelete(new PathString(folder), false);
+                        else
+                            folders.Push(folder);
+            }
+
+            systemIO.DirectoryDelete(new PathString(path), true);
+        }
+
+        /// <summary>
+        /// Deletes a file, trying again for a short while if it is in use. On the Windows CI
+        /// runner the database is sometimes still locked just after a test has closed it, with
+        /// no process holding it open, and the lock goes away within 100ms.
+        /// </summary>
+        /// <param name="path">The file to delete</param>
+        private static void DeleteFileWithRetry(string path)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    systemIO.FileDelete(new PathString(path));
+                    return;
+                }
+                catch (IOException) when (attempt < 10)
+                {
+                    // If there is a leaked handled somewhere, flush it
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    System.Threading.Thread.Sleep(100);
+                }
+            }
         }
 
         [TearDown]
         public void BasicHelperTearDown()
         {
             memoryTimer.Enabled = false;
+            if (savedTempEnvironment != null)
+            {
+                foreach (var entry in savedTempEnvironment)
+                    Environment.SetEnvironmentVariable(entry.Key, entry.Value);
+                savedTempEnvironment = null;
+            }
             if (TestContext.CurrentContext.Test.MethodName != null)
             {
                 var me = Process.GetCurrentProcess();
                 TestContext.Progress.WriteLine("TearDown {0} {1}MB {2}MB", TestContext.CurrentContext.Test.MethodName, GC.GetTotalMemory(true) / 1000 / 1000, me.WorkingSet64 / 1000 / 1000);
             }
-            if (systemIO.DirectoryExists(this.DATAFOLDER))
+            if (systemIO.DirectoryExists(new PathString(this.DATAFOLDER)))
             {
-                systemIO.DirectoryDelete(this.DATAFOLDER, true);
+                DeleteFolderTree(this.DATAFOLDER);
             }
-            if (systemIO.DirectoryExists(this.TARGETFOLDER))
+            if (systemIO.DirectoryExists(new PathString(this.TARGETFOLDER)))
             {
-                systemIO.DirectoryDelete(this.TARGETFOLDER, true);
+                DeleteFolderTree(this.TARGETFOLDER);
             }
-            if (systemIO.DirectoryExists(this.RESTOREFOLDER))
+            if (systemIO.DirectoryExists(new PathString(this.RESTOREFOLDER)))
             {
-                systemIO.DirectoryDelete(this.RESTOREFOLDER, true);
+                DeleteFolderTree(this.RESTOREFOLDER);
             }
-            if (systemIO.FileExists(this.DBFILE))
+            if (systemIO.FileExists(new PathString(this.DBFILE)))
             {
-                systemIO.FileDelete(this.DBFILE);
+                DeleteFileWithRetry(this.DBFILE);
             }
-            if (systemIO.FileExists($"{this.DBFILE}-journal"))
+            if (systemIO.FileExists(new PathString($"{this.DBFILE}-journal")))
             {
-                systemIO.FileDelete($"{this.DBFILE}-journal");
+                systemIO.FileDelete(new PathString($"{this.DBFILE}-journal"));
             }
-            if (systemIO.FileExists(this.LOGFILE))
+            // Left by a test that interrupts a recreate
+            Library.Main.Database.Local.LocalRecreateProgress.Delete(this.DBFILE);
+            if (systemIO.FileExists(new PathString(this.LOGFILE)))
             {
-                var source = new System.IO.FileStream(this.LOGFILE, System.IO.FileMode.Open, System.IO.FileAccess.Read);
-                var dest = new System.IO.FileStream($"{this.LOGFILE}.{count++}.gz", System.IO.FileMode.Create, System.IO.FileAccess.Write);
-                var gzip = new System.IO.Compression.GZipStream(dest, System.IO.Compression.CompressionMode.Compress);
-                source.CopyTo(gzip);
-                gzip.Flush();
-                source.Close();
-                gzip.Close();
-                dest.Close();
-                systemIO.FileDelete(this.LOGFILE);
+                CleanupLogFile(
+                    this.LOGFILE,
+                    TestContext.CurrentContext.Result.Outcome.Status == TestStatus.Failed,
+                    RetainedFailedTestLogs
+                );
+            }
+        }
+
+        internal static string CleanupLogFile(string logfile, bool retain, int retainedLogCount)
+        {
+            if (!File.Exists(logfile))
+                return null;
+
+            string archivePath = null;
+            try
+            {
+                if (!retain)
+                    return null;
+
+                var archiveSequence = System.Threading.Interlocked.Increment(ref logArchiveSequence);
+                archivePath = $"{logfile}.{DateTime.UtcNow:yyyyMMddHHmmssfffffff}.{archiveSequence:D10}.gz";
+                using (var source = new FileStream(logfile, FileMode.Open, FileAccess.Read))
+                using (var destination = new FileStream(archivePath, FileMode.Create, FileAccess.Write))
+                using (var gzip = new GZipStream(destination, CompressionMode.Compress))
+                    source.CopyTo(gzip);
+
+                var logDirectory = Path.GetDirectoryName(logfile);
+                var logPattern = $"{Path.GetFileName(logfile)}.*.gz";
+                foreach (var expiredArchive in Directory.GetFiles(logDirectory, logPattern)
+                    .OrderByDescending(x => x, StringComparer.Ordinal)
+                    .Skip(retainedLogCount))
+                    File.Delete(expiredArchive);
+
+                return archivePath;
+            }
+            finally
+            {
+                File.Delete(logfile);
             }
         }
 
@@ -192,7 +294,16 @@ namespace Duplicati.UnitTest
                 opts["dbpath"] = DBFILE;
                 opts["blocksize"] = "10kb";
                 opts["backup-test-samples"] = "0";
+#if DEBUG
+                // The "unittest-mode" option only exists in DEBUG builds,
+                // passing it to a release build causes an unsupported option warning
                 opts["unittest-mode"] = "true";
+#endif
+                opts["allow-sleep"] = "true";
+                opts["snapshot-policy"] = "Off";
+
+                // With the default of 10s, a test that runs out of retries waits for 50 seconds
+                opts["retry-delay"] = "1s";
 
                 return opts;
             }
@@ -220,26 +331,26 @@ namespace Duplicati.UnitTest
                             systemIO.PathGetFullPath(systemIO.PathCombine(destinationDirectoryName, entry.FullName));
                         if (isDirectory)
                         {
-                            systemIO.DirectoryCreate(destination);
+                            systemIO.DirectoryCreate(new PathString(destination));
                         }
                         else
                         {
                             // Not every directory is recorded separately,
                             // so create directories if needed
-                            systemIO.DirectoryCreate(systemIO.PathGetDirectoryName(destination));
+                            systemIO.DirectoryCreate(new PathString(systemIO.PathGetDirectoryName(destination)));
                             // Extract file to temporary file, then move to
                             // the (possibly) long path destination
                             var tempFile = Path.GetTempFileName();
                             try
                             {
                                 entry.ExtractToFile(tempFile, true);
-                                systemIO.FileMove(tempFile, destination);
+                                systemIO.FileMove(new PathString(tempFile), new PathString(destination));
                             }
                             finally
                             {
-                                if (systemIO.FileExists(tempFile))
+                                if (systemIO.FileExists(new PathString(tempFile)))
                                 {
-                                    systemIO.FileDelete(tempFile);
+                                    systemIO.FileDelete(new PathString(tempFile));
                                 }
                             }
                         }

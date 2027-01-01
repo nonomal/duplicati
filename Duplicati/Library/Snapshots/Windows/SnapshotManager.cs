@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -23,22 +23,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Versioning;
-using Alphaleonis.Win32.Vss;
 using Duplicati.Library.Common.IO;
+using Duplicati.Library.Interface;
 
 namespace Duplicati.Library.Snapshots.Windows
 {
-    /// <summary>
-    /// Metadata from a writer instance
-    /// </summary>
-    public class WriterMetaData
-    {
-        public string Name { get; set; }
-        public string LogicalPath { get; set; }
-        public Guid Guid { get; set; }
-        public List<string> Paths { get; set; }
-    }
-
     /// <summary>
     /// The manager for the Windows snapshot
     /// </summary>
@@ -51,43 +40,63 @@ namespace Duplicati.Library.Snapshots.Windows
         private static readonly string LOGTAG = Logging.Log.LogTagFromType<SnapshotManager>();
 
         /// <summary>
+        /// The VSS operation timeout used for short-lived writer metadata queries,
+        /// such as enumerating MSSQL databases or Hyper-V guests, where waiting
+        /// for the full provider default would stall the caller for too long
+        /// </summary>
+        public static readonly TimeSpan WriterMetadataQueryTimeout = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// The default time to wait as a time string
+        /// </summary>
+        public const string DefaultMaxWaitTime = "10m";
+
+        /// <summary>
         /// The snapshot implementation
         /// </summary>
-        private ISnapshotProvider _snapshotProvider;
+        private ISnapshotProvider? _snapshotProvider;
+
+        /// <summary>
+        /// The snapshot provider, until the manager is disposed
+        /// </summary>
+        private ISnapshotProvider Provider => _snapshotProvider ?? throw new ObjectDisposedException(nameof(SnapshotManager));
 
         /// <summary>
         /// The list of snapshot ids for each volume, key is the path root, e.g. C:\.
         /// The dictionary is case insensitive
         /// </summary>
-        private Dictionary<string, Guid> _volumes;
+        private Dictionary<string, Guid> _volumes = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// The mapping of snapshot sources to their snapshot entries , key is the path root, e.g. C:\.
         /// The dictionary is case insensitive
         /// </summary>
-        private Dictionary<string, string> _volumeMap;
+        private Dictionary<string, string> _volumeMap = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// Reverse mapping for speed up.
         /// </summary>
-        private Dictionary<string, string> _volumeReverseMap;
+        private Dictionary<string, string> _volumeReverseMap = new();
 
         /// <summary>
         /// A list of mapped drives
         /// </summary>
-        private List<DefineDosDevice> _mappedDrives;
+        private List<DefineDosDevice> _mappedDrives = new();
 
         /// <summary>
         /// Creates a new snapshot manager
         /// </summary>
         /// <param name="provider">The provider to use</param>
-        public SnapshotManager(SnapshotProvider provider)
+        /// <param name="vssTimeout">The maximum time to wait for asynchronous VSS operations</param>
+        /// <param name="providerId">The VSS provider to use, or <see cref="Guid.Empty"/> for automatic selection</param>
+        public SnapshotManager(WindowsSnapshotProvider provider, TimeSpan vssTimeout, Guid providerId)
+            : this(WindowsShimLoader.GetSnapshotProvider(provider, vssTimeout, providerId))
         {
-            _snapshotProvider = provider switch {
-                SnapshotProvider.AlphaVSS => AlphaVssBackup.Create(),
-                SnapshotProvider.Wmic => new WmicVssBackup(),
-                _ => throw new ArgumentException($"Invalid provider: {provider}")
-            };
+        }
+
+        public SnapshotManager(ISnapshotProvider snapshotProvider)
+        {
+            _snapshotProvider = snapshotProvider;
         }
 
         /// <summary>
@@ -95,22 +104,15 @@ namespace Duplicati.Library.Snapshots.Windows
         /// </summary>
         /// <param name="includedWriters">The explicitly included writers</param>
         /// <param name="excludedWriters">The explicitly excluded writers</param>
-        public void SetupWriters(Guid[] includedWriters, Guid[] excludedWriters)
+        public void SetupWriters(Guid[]? includedWriters, Guid[]? excludedWriters)
         {
             if (includedWriters != null && includedWriters.Length > 0)
-                _snapshotProvider.EnableWriterClasses(includedWriters);
+                Provider.EnableWriterClasses(includedWriters);
 
             if (excludedWriters != null && excludedWriters.Length > 0)
-                _snapshotProvider.DisableWriterClasses(excludedWriters);
+                Provider.DisableWriterClasses(excludedWriters);
 
-            try
-            {
-                _snapshotProvider.GatherWriterMetadata();
-            }
-            finally
-            {
-                _snapshotProvider.FreeWriterMetadata();
-            }
+            Provider.GatherWriterMetadata();
 
             if (includedWriters == null)
             {
@@ -118,7 +120,7 @@ namespace Duplicati.Library.Snapshots.Windows
             }
 
             // check if writers got enabled
-            _snapshotProvider.VerifyWriters(includedWriters);
+            Provider.VerifyWriters(includedWriters);
         }
 
         /// <summary>
@@ -133,7 +135,7 @@ namespace Duplicati.Library.Snapshots.Windows
                 {
                     DefineDosDevice d = new DefineDosDevice(_volumeMap[k]);
                     _mappedDrives.Add(d);
-                    _volumeMap[k] = Util.AppendDirSeparator(d.Drive);
+                    _volumeMap[k] = Util.AppendDirSeparator(d.Drive ?? throw new InvalidOperationException("The volume was not mapped to a drive"));
                 }
                 catch (Exception ex)
                 {
@@ -150,11 +152,22 @@ namespace Duplicati.Library.Snapshots.Windows
             _volumeMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var kvp in _volumes)
             {
+                var deviceObject = Provider.GetSnapshotProperties(kvp.Value).SnapshotDeviceObject;
+
+                // If the snapshot device path is empty, translating a source path would produce
+                // a path relative to an empty root (e.g., "\Tools"), which the path helpers then
+                // interpret as a UNC path ("\\?\UNC\Tools"). Fail early with a descriptive error
+                // instead of enumerating an invalid path later.
+                if (string.IsNullOrWhiteSpace(deviceObject))
+                    throw new UserInformationException(Strings.SnapshotManager.SnapshotDeviceEmptyError(kvp.Key, Provider.GetType().Name), "SnapshotDeviceEmpty");
+
                 // The snapshot path has the format of "\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy1"
                 // Attempting to get attributes on this path will fail, so we need to append a double backslash
                 // Strangely, the double backslash is not needed when acessing a subfolder, here a single backslash is enough,
                 // but double backslash works for both cases due to path normalization.
-                _volumeMap.Add(kvp.Key, Util.AppendDirSeparator(_snapshotProvider.GetSnapshotProperties(kvp.Value).SnapshotDeviceObject) + "\\");
+                var snapshotPath = Util.AppendDirSeparator(deviceObject) + "\\";
+                Logging.Log.WriteVerboseMessage(LOGTAG, "VssSnapshotDeviceMap", "Mapped volume {0} (snapshot {1}) to snapshot device {2}", kvp.Key, kvp.Value, snapshotPath);
+                _volumeMap.Add(kvp.Key, snapshotPath);
             }
 
             _volumeReverseMap = _volumeMap.ToDictionary(x => x.Value, x => x.Key);
@@ -163,7 +176,7 @@ namespace Duplicati.Library.Snapshots.Windows
         /// <summary>
         /// Returns the map of snapshot path and logical path
         /// </summary>
-        public Dictionary<string, string> SnapshotDeviceAndVolumes 
+        public Dictionary<string, string> SnapshotDeviceAndVolumes
             => _volumeReverseMap;
 
         /// <summary>
@@ -173,7 +186,7 @@ namespace Duplicati.Library.Snapshots.Windows
         /// <returns>Anonymous object containing GUID, component name, logical path and paths of the component.</returns>
         /// <param name="writers">Writers.</param>
         public IEnumerable<WriterMetaData> ParseWriterMetaData(Guid[] writers)
-            => _snapshotProvider.ParseWriterMetaData(writers);
+            => Provider.ParseWriterMetaData(writers);
 
         /// <summary>
         /// Prepares the snapshot and notifies all writers
@@ -181,15 +194,20 @@ namespace Duplicati.Library.Snapshots.Windows
         /// <param name="sources">The soruces to include</param>
         public void InitShadowVolumes(IEnumerable<string> sources)
         {
-            _snapshotProvider.StartSnapshotSet();
+            // The writer metadata is no longer needed once writers have been
+            // verified, and GatherWriterMetadata can only be called once per
+            // backup components object, so free it before creating snapshots
+            Provider.FreeWriterMetadata();
+
+            Provider.StartSnapshotSet();
 
             CheckAndAddSupportedVolumes(sources);
 
             //Make all writers aware that we are going to do the backup
-            _snapshotProvider.PrepareForBackup();
+            Provider.PrepareForBackup();
 
             //Create the shadow volumes
-            _snapshotProvider.DoSnapshotSet();
+            Provider.DoSnapshotSet();
         }
 
         /// <summary>
@@ -206,6 +224,14 @@ namespace Duplicati.Library.Snapshots.Windows
         }
 
         /// <summary>
+        /// Checks whether there is a snapshot of a volume
+        /// </summary>
+        /// <param name="root">The root of the volume</param>
+        /// <returns><c>true</c> if the volume is in the snapshot</returns>
+        public bool HasVolume(string root)
+            => _volumeMap.ContainsKey(root);
+
+        /// <summary>
         /// Checks if the volumes can be added and creates snapshots as needed
         /// </summary>
         /// <param name="sources">The sources to create snapshots for</param>
@@ -215,15 +241,13 @@ namespace Duplicati.Library.Snapshots.Windows
             _volumes = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
             foreach (var s in sources)
             {
-                var drive = SystemIO.IO_OS.GetPathRoot(s);
+                var drive = SystemIO.IO_OS.GetPathRoot(s) ?? throw new InvalidOperationException($"The path has no root: {s}");
                 if (!_volumes.ContainsKey(drive))
                 {
-                    if (!_snapshotProvider.IsVolumeSupported(drive))
-                    {
-                        throw new VssVolumeNotSupportedException(drive);
-                    }
+                    if (!Provider.IsVolumeSupported(drive))
+                        throw new ArgumentException($"Drive not supported for snapshot: {drive}");
 
-                    _volumes.Add(drive, _snapshotProvider.AddToSnapshotSet(drive));
+                    _volumes.Add(drive, Provider.AddToSnapshotSet(drive));
                 }
             }
         }
@@ -240,12 +264,21 @@ namespace Duplicati.Library.Snapshots.Windows
                         d.Dispose();
                     }
 
-                    _mappedDrives = null;
+                    _mappedDrives.Clear();
                 }
             }
             catch (Exception ex)
             {
                 Logging.Log.WriteVerboseMessage(LOGTAG, "MappedDriveCleanupError", ex, "Failed during VSS mapped drive unmapping");
+            }
+
+            try
+            {
+                _snapshotProvider?.FreeWriterMetadata();
+            }
+            catch (Exception ex)
+            {
+                Logging.Log.WriteVerboseMessage(LOGTAG, "VSSFreeMetadataError", ex, "Failed to free VSS writer metadata");
             }
 
             try
@@ -259,7 +292,7 @@ namespace Duplicati.Library.Snapshots.Windows
 
             try
             {
-                if (_snapshotProvider != null)
+                if (_snapshotProvider != null && _volumes != null)
                 {
                     foreach (var g in _volumes.Values)
                     {
@@ -276,7 +309,11 @@ namespace Duplicati.Library.Snapshots.Windows
             }
             catch (Exception ex)
             {
-                Logging.Log.WriteVerboseMessage(LOGTAG, "VSSSnapShotDeleteCleanError", ex, "Failed during VSS esnapshot closing");
+                Logging.Log.WriteVerboseMessage(LOGTAG, "VSSSnapShotDeleteCleanError", ex, "Failed during VSS snapshot closing");
+            }
+            finally
+            {
+                _volumes.Clear();
             }
 
             if (_snapshotProvider != null)

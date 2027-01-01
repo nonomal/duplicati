@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -59,12 +59,12 @@ namespace Duplicati.Library.Utility.Power
                 {
                     if (!reply)
                     {
-                        string sourceType = File.ReadLines(Path.Combine(source, "type")).FirstOrDefault();
+                        string? sourceType = File.ReadLines(Path.Combine(source, "type")).FirstOrDefault();
                         if (String.Equals(sourceType, "Mains", StringComparison.Ordinal))
                         {
                             haveMains = true;
 
-                            string isOnline = File.ReadLines(Path.Combine(source, "online")).FirstOrDefault();
+                            string? isOnline = File.ReadLines(Path.Combine(source, "online")).FirstOrDefault();
                             reply = String.Equals(isOnline, "1", StringComparison.Ordinal);
                         }
                     }
@@ -91,12 +91,12 @@ namespace Duplicati.Library.Utility.Power
                 {
                     if (allOffline)
                     {
-                        string sourceType = File.ReadLines(Path.Combine(source, "type")).FirstOrDefault();
+                        string? sourceType = File.ReadLines(Path.Combine(source, "type")).FirstOrDefault();
                         if (String.Equals(sourceType, "Mains", StringComparison.Ordinal))
                         {
                             haveMains = true;
 
-                            string isOnline = File.ReadLines(Path.Combine(source, "online")).FirstOrDefault();
+                            string? isOnline = File.ReadLines(Path.Combine(source, "online")).FirstOrDefault();
                             allOffline &= String.Equals(isOnline, "0", StringComparison.Ordinal);
                         }
                     }

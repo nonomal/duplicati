@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -26,63 +26,60 @@ using System.Runtime.Versioning;
 
 namespace Duplicati.Library.Snapshots.Windows
 {
-    public class MSSQLDB : IEquatable<MSSQLDB>
+    /// <summary>
+    /// An MSSQL instance
+    /// </summary>
+    public sealed record MSSQLDB
     {
-        public string Name { get; }
-        public string ID { get; }
-        public List<string> DataPaths { get; }
+        /// <summary>
+        /// The database name
+        /// </summary>
+        public required string Database { get; init; }
+        /// <summary>
+        /// The server name
+        /// </summary>
+        public required string Server { get; init; }
+        /// <summary>
+        /// The instance id (empty for default instance)
+        /// </summary>
+        public required string InstanceId { get; init; }
+        /// <summary>
+        /// The paths related to the database
+        /// </summary>
+        public required List<string> DataPaths { get; init; }
 
-        public MSSQLDB(string Name, string ID, List<string> DataPaths)
-        {
-            this.Name = Name;
-            this.ID = ID;
-            this.DataPaths = DataPaths;
-        }
+        /// <summary>
+        /// The server instance id, e.g. "Server\Instance" or just "Server"
+        /// </summary>
+        public string ServerInstanceId => string.IsNullOrEmpty(InstanceId) ? Server : $"{Server}\\{InstanceId}";
+    }
 
-        bool IEquatable<MSSQLDB>.Equals(MSSQLDB other)
-        {
-            return ID.Equals(other.ID);
-        }
+    public interface IMSSQLUtility
+    {
+        /// <summary>
+        /// The MS SQL VSS Writer Guid
+        /// </summary>
+        Guid MSSQLWriterGuid { get; }
+        /// <summary>
+        /// MS SQL is supported only on Windows platform
+        /// </summary>
+        bool IsMSSQLInstalled { get; }
+        /// <summary>
+        /// Enumerated MS SQL DBs
+        /// </summary>
+        List<MSSQLDB> DBs { get; }
 
-        public override int GetHashCode()
-        {
-            return ID.GetHashCode();
-        }
-
-        public override bool Equals(object obj)
-        {
-            MSSQLDB db = obj as MSSQLDB;
-            if (db != null)
-            {
-                return Equals(db);
-            }
-            else
-            {
-                return false;
-            }
-        }
-
-        public static bool operator ==(MSSQLDB db1, MSSQLDB db2)
-        {
-            if (object.ReferenceEquals(db1, db2)) return true;
-            if (object.ReferenceEquals(db1, null)) return false;
-            if (object.ReferenceEquals(db2, null)) return false;
-
-            return db1.Equals(db2);
-        }
-
-        public static bool operator !=(MSSQLDB db1, MSSQLDB db2)
-        {
-            if (object.ReferenceEquals(db1, db2)) return false;
-            if (object.ReferenceEquals(db1, null)) return true;
-            if (object.ReferenceEquals(db2, null)) return true;
-
-            return !db1.Equals(db2);
-        }
+        /// <summary>
+        /// For all MS SQL databases it enumerate all associated paths using VSS data
+        /// </summary>
+        /// <param name="provider">The snapshot provider to use</param>
+        /// <param name="providerId">The providerId or <c>Guid.Empty</c> for default</param>
+        /// <returns>A collection of DBs and paths</returns>
+        void QueryDBsInfo(WindowsSnapshotProvider provider, Guid providerId);
     }
 
     [SupportedOSPlatform("windows")]
-    public class MSSQLUtility
+    public class MSSQLUtility : IMSSQLUtility
     {
         /// <summary>
         /// The tag used for logging
@@ -91,7 +88,11 @@ namespace Duplicati.Library.Snapshots.Windows
         /// <summary>
         /// The MS SQL VSS Writer Guid
         /// </summary>
-        public static readonly Guid MSSQLWriterGuid = new Guid("a65faa63-5ea8-4ebc-9dbd-a0c4db26912a");
+        private static readonly Guid _MSSQLWriterGuid = new Guid("a65faa63-5ea8-4ebc-9dbd-a0c4db26912a");
+        /// <summary>
+        /// The MS SQL VSS Writer Guid
+        /// </summary>
+        public Guid MSSQLWriterGuid => _MSSQLWriterGuid;
         /// <summary>
         /// MS SQL is supported only on Windows platform
         /// </summary>
@@ -100,19 +101,17 @@ namespace Duplicati.Library.Snapshots.Windows
         /// Enumerated MS SQL DBs
         /// </summary>
         public List<MSSQLDB> DBs { get { return m_DBs; } }
-        private readonly List<MSSQLDB> m_DBs;
+        private readonly List<MSSQLDB> m_DBs = new();
 
         public MSSQLUtility()
         {
-            m_DBs = new List<MSSQLDB>();
-
             if (!OperatingSystem.IsWindows())
             {
                 IsMSSQLInstalled = false;
                 return;
             }
 
-            string[] arrInstalledInstances = null;
+            string[]? arrInstalledInstances = null;
 
             var installed = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Microsoft SQL Server", "InstalledInstances", "");
             if (installed is string s)
@@ -126,21 +125,21 @@ namespace Duplicati.Library.Snapshots.Windows
                 try { arrInstalledInstances = (string[])installed; }
                 catch { }
 
-            if(Environment.Is64BitOperatingSystem && arrInstalledInstances == null)
+            if (Environment.Is64BitOperatingSystem && arrInstalledInstances == null)
             {
                 var installed32on64 = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Wow6432Node\Microsoft\Microsoft SQL Server", "InstalledInstances", "");
                 if (installed32on64 is string on64)
                 {
                     if (!string.IsNullOrWhiteSpace(on64))
                         arrInstalledInstances = new string[] { on64 };
-                }         
+                }
                 else if (installed32on64 is string[] strings)
                     arrInstalledInstances = strings;
                 else if (installed32on64 != null)
                     try { arrInstalledInstances = (string[])installed32on64; }
                     catch { }
             }
-            
+
             IsMSSQLInstalled = arrInstalledInstances != null && arrInstalledInstances.Length > 0;
 
             if (!IsMSSQLInstalled)
@@ -150,17 +149,19 @@ namespace Duplicati.Library.Snapshots.Windows
         /// <summary>
         /// For all MS SQL databases it enumerate all associated paths using VSS data
         /// </summary>
+        /// <param name="provider">The snapshot provider to use</param>
+        /// <param name="providerId">The providerId or <c>Guid.Empty</c> for default</param>
         /// <returns>A collection of DBs and paths</returns>
-        public void QueryDBsInfo(SnapshotProvider provider)
+        public void QueryDBsInfo(WindowsSnapshotProvider provider, Guid providerId)
         {
             if (!IsMSSQLInstalled)
                 return;
 
             m_DBs.Clear();
 
-            using (var vssBackupComponents = new SnapshotManager(provider))
+            using (var vssBackupComponents = new SnapshotManager(provider, SnapshotManager.WriterMetadataQueryTimeout, providerId))
             {
-                var writerGUIDS = new [] { MSSQLWriterGuid };
+                var writerGUIDS = new[] { _MSSQLWriterGuid };
                 try
                 {
                     vssBackupComponents.SetupWriters(writerGUIDS, null);
@@ -170,11 +171,24 @@ namespace Duplicati.Library.Snapshots.Windows
                     throw new Interface.UserInformationException("Microsoft SQL Server VSS Writer not found - cannot backup SQL databases.", "NoMsSqlVssWriter");
                 }
 
-                foreach (var o in  vssBackupComponents.ParseWriterMetaData(writerGUIDS))
+                foreach (var o in vssBackupComponents.ParseWriterMetaData(writerGUIDS))
                 {
-                    m_DBs.Add(new MSSQLDB(o.Name, o.LogicalPath + "\\" + o.Name, o.Paths.ConvertAll(m => m[0].ToString().ToUpperInvariant() + m.Substring(1))
-                                           .Distinct(Utility.Utility.ClientFilenameStringComparer)
-                                          .OrderBy(a => a).ToList()));
+                    if (string.IsNullOrWhiteSpace(o.LogicalPath))
+                        continue;
+
+                    // The logical path is in the format "SERVERNAME\INSTANCENAME" or "SERVERNAME"
+                    // We need to split it into the server name and the instance name (if any)
+                    var pathcomp = o.LogicalPath.Split(['\\'], 2, StringSplitOptions.RemoveEmptyEntries);
+                    m_DBs.Add(new MSSQLDB()
+                    {
+                        Database = o.Name,
+                        Server = pathcomp[0],
+                        InstanceId = pathcomp.Length > 1 ? pathcomp[1] : string.Empty,
+                        DataPaths = o.Paths
+                            .ConvertAll(m => m[0].ToString().ToUpperInvariant() + m.Substring(1))
+                            .Distinct(Utility.Utility.ClientFilenameStringComparer)
+                            .OrderBy(a => a).ToList()
+                    });
                 }
             }
         }

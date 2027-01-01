@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -53,12 +53,18 @@ namespace Duplicati.Library.Backend.Strings
         public static string DescriptionAnyFingerprintShort => LC.L(@"Disable fingerprint validation");
         public static string DescriptionSshkeyfileLong => LC.L(@"Point to a valid OpenSSH keyfile. If the file is encrypted, the password supplied is used to decrypt it. If the keyfile is specified, the password is not used to authenticate.");
         public static string DescriptionSshkeyfileShort => LC.L(@"Use a SSH private key to authenticate");
-        public static string DescriptionSshkeyLong(string urlprefix) { return LC.L(@"An url-encoded SSH private key. The private key must be prefixed with {0}. If the key is encrypted, the password supplied is used to decrypt it. If the private key is specified, the password is not used to authenticate.", urlprefix); }
+        public static string DescriptionSshkeyLong => LC.L(@"An url-encoded SSH private key. If the key is encrypted, the password supplied is used to decrypt it. If the private key is specified, the password is not used to authenticate.");
         public static string DescriptionSshkeyShort => LC.L(@"Use a SSH private key to authenticate");
         public static string DescriptionSshtimeoutLong => LC.L(@"Use this option to manage the internal timeout for SSH operations. If the value is set to zero, the operations will not time out.");
         public static string DescriptionSshtimeoutShort => LC.L(@"Set the operation timeout value");
         public static string DescriptionSshkeepaliveLong => LC.L(@"Use this option to enable the keep-alive interval for the SSH connection. If the connection is idle, aggressive firewalls might close the connection. Using keep-alive will keep the connection open in this scenario. If this value is set to zero, the keep-alive is disabled.");
         public static string DescriptionSshkeepaliveShort => LC.L(@"Set a keepalive value");
+        public static string DescriptionDisableAgentShort => LC.L(@"Disable ssh-agent authentication");
+        private static string MacOSAgentNotes => OperatingSystem.IsMacOS()
+            ? LC.L(@"On macOS, the ssh-agent is used, and an attempt is made to use the keychain to load private key passphrases. If the private key itself is stored in the keychain, it will not be available.")
+            : string.Empty;
+
+        public static string DescriptionDisableAgentLong => LC.L(@"Prevent using ssh-agent for authentication. When not set and no password or keyfile is supplied, the agent will be used. {0}", MacOSAgentNotes);
         public static string DescriptionRelativePathShort => LC.L(@"Treat source path as relative to the initial path");
         public static string DescriptionRelativePathLong => LC.L(@"Use this option to treat the source path as relative to the initial path. This is useful when the full path of the system is not known.");
         public static string FolderNotFoundManagedError(string foldername, string message) { return LC.L(@"Unable to set folder to {0}, error message: {1}", foldername, message); }

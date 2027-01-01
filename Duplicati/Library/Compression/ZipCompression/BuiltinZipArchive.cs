@@ -1,4 +1,4 @@
-// Copyright (C) 2025, The Duplicati Team
+// Copyright (C) 2026, The Duplicati Team
 // https://duplicati.com, hello@duplicati.com
 // 
 // Permission is hereby granted, free of charge, to any person obtaining a 
@@ -19,7 +19,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER 
 // DEALINGS IN THE SOFTWARE.
 
-#nullable enable
 
 using System;
 using System.Collections.Generic;
@@ -133,13 +132,11 @@ public class BuiltinZipArchive : IZipArchive
 
     public long FlushBufferSize => m_flushBufferSize;
 
-    public long Size => m_archive.Mode == ZipArchiveMode.Read
-        ? m_stream.Length
-        : m_stream.Length + m_flushBufferSize;
+    public long Size => m_stream.Length;
 
     public Stream CreateFile(string file, CompressionHint hint, DateTime lastWrite)
     {
-        m_flushBufferSize = Constants.CENTRAL_HEADER_ENTRY_SIZE;
+        m_flushBufferSize += Constants.CENTRAL_HEADER_ENTRY_SIZE + System.Text.Encoding.UTF8.GetByteCount(file);
         if (m_useZip64)
             m_flushBufferSize += Constants.CENTRAL_HEADER_ENTRY_SIZE_ZIP64_EXTRA;
         return m_archive.CreateEntry(file, hint == CompressionHint.Noncompressible ? CompressionLevel.NoCompression : m_compressionLevel).Open();
@@ -156,7 +153,7 @@ public class BuiltinZipArchive : IZipArchive
         return m_entries.GetValueOrDefault(file);
     }
 
-    private bool MatchesPrefix(string file, string prefix)
+    private bool MatchesPrefix(string file, string? prefix)
         => string.IsNullOrWhiteSpace(prefix)
             || file.StartsWith(prefix, Utility.Utility.ClientFilenameStringComparison)
             || file.Replace('\\', '/').StartsWith(prefix, Utility.Utility.ClientFilenameStringComparison);
@@ -167,14 +164,24 @@ public class BuiltinZipArchive : IZipArchive
     public DateTime GetLastWriteTime(string file)
         => GetEntry(file)?.LastWriteTime.DateTime ?? new DateTime(0, DateTimeKind.Utc);
 
-    public string[] ListFiles(string prefix)
+    public string[] ListFiles(string? prefix)
         => m_entries.Keys.Where(x => MatchesPrefix(x, prefix))
             .ToArray();
 
-    public IEnumerable<KeyValuePair<string, long>> ListFilesWithSize(string prefix)
+    public IEnumerable<KeyValuePair<string, long>> ListFilesWithSize(string? prefix)
         => m_entries.Select(e => new KeyValuePair<string, long>(e.Key, e.Value.Length))
             .Where(x => MatchesPrefix(x.Key, prefix));
 
     public Stream? OpenRead(string file)
-        => m_archive.GetEntry(file)?.Open();
+        => GetEntry(file)?.Open();
+
+    public CompressionHint GetCompressionHint(string file)
+    {
+        // An entry that did not get smaller was stored, or did not compress, so it is not compressed again.
+        // The built-in library does not tell the compression method, so the sizes are compared.
+        var entry = GetEntry(file);
+        if (entry == null)
+            return CompressionHint.Default;
+        return entry.CompressedLength >= entry.Length ? CompressionHint.Noncompressible : CompressionHint.Compressible;
+    }
 }
